@@ -6,14 +6,16 @@ extension WorkspaceSurfaceCoordinator {
     /// Starts the native overlay's explicit Restart gesture.
     func beginRestartIncompatibleTerminal(paneID: UUID) {
         guard incompatibleTerminalRestartTasksByPaneID[paneID] == nil,
-            let plan = incompatibleTerminalPlansByPaneID[paneID]
+            let plan = incompatibleTerminalPlansByPaneID[paneID], let pane = store.paneAtom.pane(paneID)
         else { return }
+        publishRestorePhase(.restoring, for: pane)
         incompatibleTerminalRestartTasksByPaneID[paneID] = Task { [weak self] in
             guard let self else { return }
             defer { incompatibleTerminalRestartTasksByPaneID.removeValue(forKey: paneID) }
             do {
                 try await restartIncompatibleTerminal(paneID: paneID, plan: plan)
             } catch {
+                if !Task.isCancelled { publishRestorePhase(.restoreFailed, for: pane) }
                 let failureName = (error as? ZmxSessionControlFailure)?.rawValue ?? String(reflecting: type(of: error))
                 Self.logger.error(
                     "Incompatible terminal restart could not finish; preserving notice: \(failureName, privacy: .public)"
@@ -45,7 +47,7 @@ extension WorkspaceSurfaceCoordinator {
         guard explicitRecoveryTarget(paneID) == target else { return }
 
         incompatibleTerminalPlansByPaneID.removeValue(forKey: paneID)
-        coldRestartPlansByPaneID[paneID] = freshPlan
+        coldRestartPlansByPaneID[paneID] = .init(plan: freshPlan, observationOwner: .coordinator)
         if createViewForRepair(for: pane) == nil {
             _ = registerTerminalPlaceholderIfNeeded(for: pane, mode: .failedToStart)
         }

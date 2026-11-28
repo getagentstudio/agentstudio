@@ -77,18 +77,23 @@ package struct RepoExplorerPaneRowVariants: Equatable, Sendable {
         recencyText: String = "—", recencyTier: RepoExplorerPaneRecencyTier = .grey,
         agentLine: AgentLineDetail? = nil,
         sessionPresentation: PaneAgentStatusPresentation? = nil,
+        runtimeStatus: StatusLine? = nil,
         scopedPrompt: (source: PaneId, prompt: CompactProviderPrompt)? = nil,
         counts: PaneMessageKindCounts = .zero,
         activityDate: Date? = nil,
         now: Date
     ) -> Self {
-        let status = PaneContextPresentationRules.statusLine(sessionPresentation, scopedPrompt: scopedPrompt)
+        let status =
+            runtimeStatus ?? PaneContextPresentationRules.statusLine(sessionPresentation, scopedPrompt: scopedPrompt)
         var lines: [RepoExplorerPaneRowLine] = [
             .title(PaneContextPresentationRules.displayTitle(raw: title, cwd: nil, shell: nil))
         ]
         if let branchContext { lines.append(.worktreeBranch(branchContext)) }
         if let note { lines.append(.note(note)) }
-        if let status, let rendered = RepoExplorerPaneContextLine.status(status, presentation: sessionPresentation) {
+        if let status,
+            let rendered = RepoExplorerPaneContextLine.status(
+                status, presentation: runtimeStatus == nil ? sessionPresentation : nil)
+        {
             lines.append(.sessionStatus(rendered))
         }
         if let agentLine { lines.append(.agentLine(.agent(agentLine, now: now))) }

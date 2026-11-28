@@ -24,6 +24,7 @@ final class AtomRegistry {
     let sessionStatus: SessionStatusAtom
     let sessionsPaneViewedMailbox: SessionsPaneViewedMailbox
     var paneContextPresentation: PaneContextPresentationAtom { core.paneContextPresentation }
+    var agentApprovalPresentation: AgentApprovalPresentationAtom { core.agentApprovalPresentation }
 
     init(
         core: CoreAtoms = .init(),

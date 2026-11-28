@@ -113,7 +113,7 @@ struct RepoExplorerPaneRowFacts: Equatable, Sendable {
 
     var sidebarTerminalTitle: String {
         PaneContextPresentationRules.displayTitle(
-            raw: terminalTitle, agentTitle: contextDisplay?.agentTitle, cwd: nil, shell: nil)
+            raw: terminalTitle, agentTitle: contextDisplay?.presentationTitle, cwd: nil, shell: nil)
     }
 
     private func normalizedSecondaryText(_ text: String?) -> String? {

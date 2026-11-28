@@ -81,6 +81,7 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
         principalRegistry: AgentStudioIPCPrincipalRegistry,
         credentialContinuityPort: any AgentStudioIPCCredentialContinuityPort,
         cliStoreReadThroughPort: (any AppIPCCLIStoreReadThroughPort)?,
+        actionApprovalObserver: (any AppIPCActionApprovalObserver)? = nil,
         approvalPolicyStore: any ApprovalPolicyStore = StaticApprovalPolicyStore(),
         peerCredentialProvider: any PeerCredentialProviding = DarwinPeerCredentialProvider(),
         currentUserIdentifier: uid_t = getuid(),
@@ -98,9 +99,14 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
         self.methodRegistry = service.methodRegistry
         self.principalRegistry = principalRegistry
         self.grantLedger = principalRegistry.grantLedger
-        let timedGrantLedger = IPCTimedGrantLedger()
+        let timedGrantLedger = IPCTimedGrantLedger(activeGrantsDidChange: { grants in
+            actionApprovalObserver?.activeGrantsDidChange(grants)
+        })
         self.timedGrantLedger = timedGrantLedger
-        self.actionApprovalBroker = ActionApprovalBroker(grantLedger: timedGrantLedger)
+        self.actionApprovalBroker = ActionApprovalBroker(
+            grantLedger: timedGrantLedger,
+            pendingPromptsDidChange: { prompts in actionApprovalObserver?.pendingApprovalsDidChange(prompts) },
+            actionDidSettle: { settlement in actionApprovalObserver?.actionDidSettle(settlement) })
         self.authenticator = AgentStudioIPCAuthenticator(registry: principalRegistry)
         self.credentialPersistenceLane = AgentStudioIPCCredentialPersistenceLane(
             continuityPort: credentialContinuityPort
@@ -167,6 +173,10 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
             stopListenerAndConnections()
             throw error
         }
+    }
+
+    package func revokeTimedActionGrant(grantId: UUID) async {
+        await timedGrantLedger.revoke(grantId: grantId)
     }
 
     public func stop() {

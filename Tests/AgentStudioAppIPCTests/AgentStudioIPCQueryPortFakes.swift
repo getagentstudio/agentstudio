@@ -7,14 +7,17 @@ struct FakeQueryPort: AppIPCQueryPort {
     let runtimeId: UUID
     let panes: [IPCPaneSummary]
     private let workspaceId: UUID
+    private let workspaceIdsByPaneId: [UUID: UUID]
 
     nonisolated init(
         runtimeId: UUID = UUID(),
-        panes: [IPCPaneSummary] = [], workspaceId: UUID = UUIDv7.generate()
+        panes: [IPCPaneSummary] = [], workspaceId: UUID = UUIDv7.generate(),
+        workspaceIdsByPaneId: [UUID: UUID] = [:]
     ) {
         self.runtimeId = runtimeId
         self.panes = panes
         self.workspaceId = workspaceId
+        self.workspaceIdsByPaneId = workspaceIdsByPaneId
     }
 
     func systemIdentify() throws -> IPCSystemIdentifyResult {
@@ -57,7 +60,8 @@ struct FakeQueryPort: AppIPCQueryPort {
         guard let pane = panes.first(where: { $0.id == paneId }) else {
             throw AppIPCQueryError(reason: .targetNotFound)
         }
-        return makePaneSnapshotResult(pane: pane, paneCount: panes.count, workspaceId: workspaceId)
+        return makePaneSnapshotResult(
+            pane: pane, paneCount: panes.count, workspaceId: workspaceIdsByPaneId[paneId] ?? workspaceId)
     }
 }
 

@@ -70,6 +70,11 @@ package actor ActionApprovalBroker {
         package let sessionGrantToken: String?
     }
 
+    package enum Settlement: Sendable {
+        case receipt(Receipt)
+        case failed(requestId: UUID, correlationId: UUID, reason: IPCActionFailureReason)
+    }
+
     package enum Status: Sendable {
         case pending(IPCApprovalPromptModel)
         case executing(requestId: UUID)
@@ -87,6 +92,11 @@ package actor ActionApprovalBroker {
     }
 
     private typealias Action = @Sendable () async throws -> JSONValue
+
+    private struct TimedApproval: Sendable {
+        let scope: IPCGrantScope
+        let time: IPCTimedGrantLedger.ApprovalTime
+    }
     private typealias Outcome = Result<Receipt, any Error>
 
     private struct Pending {
@@ -123,7 +133,7 @@ package actor ActionApprovalBroker {
     private let clock: IPCApprovalClock
     private let wallNow: @Sendable () -> Date
     private let pendingPromptsDidChange: @Sendable ([IPCApprovalPromptModel]) -> Void
-    private let receiptDidSettle: @Sendable (Receipt) -> Void
+    private let actionDidSettle: @Sendable (Settlement) -> Void
     private let maximumEntries: Int
     private var entries: [UUID: Entry] = [:]
     private var correlationIdsByRequestId: [UUID: UUID] = [:]
@@ -137,7 +147,7 @@ package actor ActionApprovalBroker {
         wallNow: @escaping @Sendable () -> Date = { Date() },
         maximumEntries: Int = 256,
         pendingPromptsDidChange: @escaping @Sendable ([IPCApprovalPromptModel]) -> Void = { _ in },
-        receiptDidSettle: @escaping @Sendable (Receipt) -> Void = { _ in }
+        actionDidSettle: @escaping @Sendable (Settlement) -> Void = { _ in }
     ) {
         precondition(maximumEntries > 0)
         self.grantLedger = grantLedger
@@ -145,7 +155,7 @@ package actor ActionApprovalBroker {
         self.wallNow = wallNow
         self.maximumEntries = maximumEntries
         self.pendingPromptsDidChange = pendingPromptsDidChange
-        self.receiptDidSettle = receiptDidSettle
+        self.actionDidSettle = actionDidSettle
     }
 
     package func submitOrAwaitApproval(
@@ -223,12 +233,13 @@ package actor ActionApprovalBroker {
 
         switch decision {
         case .approveOnce:
-            approve(correlationId: correlationId, entry: entry, pending: pending, decision: decision, scope: nil)
+            approve(correlationId: correlationId, entry: entry, pending: pending, decision: decision, timed: nil)
         case .allowForWindow(let durationSeconds, let scope):
             guard durationSeconds == IPCTimedGrantLedger.lifetimeSeconds,
                 scope == pending.prompt.defaultScope || (scope == .app && pending.prompt.offersWholeAppScope)
             else { throw Refusal.invalidDecision }
-            approve(correlationId: correlationId, entry: entry, pending: pending, decision: decision, scope: scope)
+            let timed = TimedApproval(scope: scope, time: grantLedger.captureApprovalTime())
+            approve(correlationId: correlationId, entry: entry, pending: pending, decision: decision, timed: timed)
         case .deny:
             finishPending(correlationId: correlationId, decision: decision, refusal: .approvalDenied)
         case .cancelled:
@@ -315,24 +326,24 @@ package actor ActionApprovalBroker {
     }
 
     private func approve(
-        correlationId: UUID, entry: Entry, pending: Pending, decision: IPCApprovalDecision, scope: IPCGrantScope?
+        correlationId: UUID, entry: Entry, pending: Pending, decision: IPCApprovalDecision, timed: TimedApproval?
     ) {
         pending.expiryTask.cancel()
         entries[correlationId]?.phase = .executing
         entries[correlationId]?.decision = decision
         publishPendingPrompts()
-        if scope != nil, let originPaneId = entry.requester.originPaneId {
+        if timed != nil, let originPaneId = entry.requester.originPaneId {
             originPaneIdsByMintingRequest[entry.requestId] = originPaneId
         }
-        executeAction(correlationId: correlationId, execute: pending.execute, scope: scope)
+        executeAction(correlationId: correlationId, execute: pending.execute, timed: timed)
     }
 
-    private func executeAction(correlationId: UUID, execute: @escaping Action, scope: IPCGrantScope? = nil) {
+    private func executeAction(correlationId: UUID, execute: @escaping Action, timed: TimedApproval? = nil) {
         Task {
             let issuance: IPCTimedGrantLedger.Issuance?
             do {
-                if let scope {
-                    issuance = try await mintTimedGrant(correlationId: correlationId, scope: scope)
+                if let timed {
+                    issuance = try await mintTimedGrant(correlationId: correlationId, approval: timed)
                 } else {
                     issuance = nil
                 }
@@ -362,7 +373,8 @@ package actor ActionApprovalBroker {
         }
     }
 
-    private func mintTimedGrant(correlationId: UUID, scope: IPCGrantScope) async throws -> IPCTimedGrantLedger.Issuance
+    private func mintTimedGrant(correlationId: UUID, approval: TimedApproval) async throws
+        -> IPCTimedGrantLedger.Issuance
     {
         guard let entry = entries[correlationId], !isShutdown,
             entry.requester.originPaneId == originPaneIdsByMintingRequest[entry.requestId]
@@ -370,7 +382,7 @@ package actor ActionApprovalBroker {
         defer { originPaneIdsByMintingRequest.removeValue(forKey: entry.requestId) }
         let issuance = try await grantLedger.mintTimedGrant(
             claim: entry.requester.claim, originPaneId: entry.requester.originPaneId,
-            requesterLabel: entry.requester.label, scope: scope)
+            requesterLabel: entry.requester.label, scope: approval.scope, approvedAt: approval.time)
         let mintingOrigin = originPaneIdsByMintingRequest[entry.requestId]
         guard !isShutdown, entry.requester.originPaneId == mintingOrigin else {
             await grantLedger.revoke(grantId: issuance.grant.grantId)
@@ -393,12 +405,23 @@ package actor ActionApprovalBroker {
     }
 
     private func settle(correlationId: UUID, result: Outcome, token: String? = nil) {
-        guard let waiters = entries[correlationId]?.waiters else { return }
+        guard let entry = entries[correlationId] else { return }
         entries[correlationId]?.phase = .settled(result)
         entries[correlationId]?.waiters.removeAll()
         settlementOrder.append(correlationId)
-        if case .success(let receipt) = result { receiptDidSettle(receipt) }
-        for (index, waiter) in waiters.enumerated() {
+        switch result {
+        case .success(let receipt):
+            actionDidSettle(.receipt(receipt))
+        case .failure(let error):
+            let reason: IPCActionFailureReason =
+                switch error as? Refusal {
+                case .approvalDenied?: .approvalDenied
+                case .approvalExpired?: .approvalExpired
+                default: .executionFailed
+                }
+            actionDidSettle(.failed(requestId: entry.requestId, correlationId: correlationId, reason: reason))
+        }
+        for (index, waiter) in entry.waiters.enumerated() {
             if index == 0, let token, case .success(let receipt) = result {
                 waiter.continuation.yield(
                     .success(

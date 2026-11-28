@@ -612,6 +612,7 @@ extension RepoExplorerMaterializationSnapshot {
                         recencyTier: paneFacts?.recencyTier ?? .grey,
                         agentLine: paneFacts?.contextDisplay?.agentLine,
                         sessionPresentation: paneFacts?.sessionPresentation,
+                        runtimeStatus: paneFacts?.contextDisplay?.runtimeStatus?.line,
                         counts: paneFacts?.contextDisplay?.own.kinds ?? .zero,
                         activityDate: paneFacts?.activityAt, now: inputs.snapshot.referenceDate
                     ).compact,

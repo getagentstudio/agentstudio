@@ -11,6 +11,16 @@ package struct AskAnswerForm: View {
     }
 
     package enum Layout: Sendable, CaseIterable, Hashable { case messages, card }
+    package struct ReviewAction {
+        let control: PaneContextControlModel
+        let perform: @MainActor () -> Void
+
+        package init(_ control: PaneContextControlModel, perform: @escaping @MainActor () -> Void) {
+            self.control = control
+            self.perform = perform
+        }
+    }
+
     private let layout: Layout
     private let form: AskFormModel
     private let submitControl: PaneContextControlModel
@@ -38,7 +48,34 @@ package struct AskAnswerForm: View {
         self.onSubmit = onSubmit
     }
     package var body: some View {
-        formContent
+        Self.formSurface(formContent)
+    }
+
+    package static func approvalReview<ScopeContent: View>(
+        approveOnce: ReviewAction,
+        allowForWindow: ReviewAction,
+        deny: ReviewAction,
+        reason: PaneContextControlModel,
+        denialReason: Binding<String>,
+        @ViewBuilder grantScope: () -> ScopeContent
+    ) -> some View {
+        formSurface(
+            VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
+                grantScope()
+                TextField(reason.label, text: denialReason)
+                    .accessibilityLabel(reason.label)
+                    .accessibilityIdentifier(reason.identifier)
+                    .controlHelp(reason.tooltip)
+                HStack(spacing: AppStyles.General.Spacing.standard) {
+                    PaneContextActionButton(approveOnce.control, role: .commit, action: approveOnce.perform)
+                    PaneContextActionButton(allowForWindow.control, role: .alternative, action: allowForWindow.perform)
+                    PaneContextActionButton(deny.control, role: .alternative, action: deny.perform)
+                }
+            })
+    }
+
+    private static func formSurface(_ content: some View) -> some View {
+        content
             .font(.system(size: AppStyles.General.Typography.textSm))
             .padding(AppStyles.Components.PopoverPanel.contentPadding)
             .frame(maxWidth: .infinity, alignment: .leading)

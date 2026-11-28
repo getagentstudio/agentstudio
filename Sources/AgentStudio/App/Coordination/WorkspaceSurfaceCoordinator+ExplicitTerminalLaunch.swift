@@ -194,19 +194,23 @@ extension WorkspaceSurfaceCoordinator {
                     prepareTerminalPaneSlot(pane)
                     if let sessionId = pane.terminalState?.zmxSessionID {
                         coldStartAttachExitBinding.register(paneID: pane.id, observer: observer)
-                        coldRestartPlansByPaneID[pane.id] = TerminalColdRestorePlan(
+                        let plan = TerminalColdRestorePlan(
                             zmxExecutable: zmxExecutable, zmxDirectory: zmxDirectory, sessionID: sessionId,
                             loginShell: loginShell, folderCandidates: [launch.cwd],
                             notice: .init(linesByCandidateIndex: [""]), replayFile: nil,
                             resume: .cliLaunch(label: launch.label, argv: launch.startupArgv, cwd: launch.cwd.path),
                             attemptID: attemptId)
+                        coldRestartPlansByPaneID[pane.id] = .init(plan: plan, observationOwner: .caller)
                     }
                 })
         } catch {
             return .failed(reason: .executionFailed)
         }
 
+        let paneIdentity = PaneId(existingUUID: pane.id)
         defer { coldStartAttachExitBinding.unregister(paneID: pane.id) }
+        paneStatusReconciliation?.submitLaunch(launch.label, for: paneIdentity)
+        await paneStatusReconciliation?.publishPendingTerminalStatus()
         guard let sessionId = pane.terminalState?.zmxSessionID,
             let tabId = store.tabLayoutAtom.tabContaining(paneId: pane.parentPaneId ?? pane.id)?.id
         else { return .uncertain(paneId: pane.id) }
@@ -218,15 +222,28 @@ extension WorkspaceSurfaceCoordinator {
             // The pane is already durable. Tell the caller that the complete
             // launch and resume-record outcome could not be established.
             ensureTerminalPaneView(pane)
+            paneStatusReconciliation?.submitLaunchOutcome(.unconfirmed, for: paneIdentity)
             return .uncertain(paneId: pane.id)
         }
 
         guard isCurrentTerminalPane(pane) else { return .uncertain(paneId: pane.id) }
         traceTerminalLayoutInsertedAndViewCreateStarted(pane)
         ensureTerminalPaneView(pane)
-        guard viewRegistry.terminalView(for: pane.id)?.surfaceId != nil else { return .uncertain(paneId: pane.id) }
+        guard let surfaceId = viewRegistry.terminalView(for: pane.id)?.surfaceId else {
+            paneStatusReconciliation?.submitLaunchOutcome(.failed, for: paneIdentity)
+            return .uncertain(paneId: pane.id)
+        }
         let outcome = await Self.observeExplicitTerminalHandoff(
             observer, directory: zmxDirectory, sessionId: sessionId, attemptId: attemptId)
+        if isCurrentTerminalPane(pane), viewRegistry.terminalView(for: pane.id)?.surfaceId == surfaceId {
+            let presentationOutcome: CLILaunchPresentationOutcome =
+                switch outcome {
+                case .handedOff: .handedOff
+                case .failed: .failed
+                case .unobservable: .unconfirmed
+                }
+            paneStatusReconciliation?.submitLaunchOutcome(presentationOutcome, for: paneIdentity)
+        }
         switch outcome {
         case .handedOff:
             guard isCurrentTerminalPane(pane) else { return .uncertain(paneId: pane.id) }

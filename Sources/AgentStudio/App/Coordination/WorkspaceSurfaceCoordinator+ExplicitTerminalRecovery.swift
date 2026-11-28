@@ -67,6 +67,7 @@ extension WorkspaceSurfaceCoordinator {
         }
         switch state {
         case .healthy:
+            if let pane = store.paneAtom.pane(paneId) { publishRestorePhase(.settled, for: pane) }
             return .alreadyHealthy(paneId: paneId)
         case .incompatibleDaemon:
             guard allowLiveDaemonStop else {
@@ -116,9 +117,10 @@ extension WorkspaceSurfaceCoordinator {
         resolveColdResume: ColdResumePlanResolution?
     ) async -> IPCActionEntryOutcome {
         let paneId = target.paneId
-        guard incompatibleTerminalRestartTasksByPaneID[paneId] == nil else {
+        guard incompatibleTerminalRestartTasksByPaneID[paneId] == nil, let pane = store.paneAtom.pane(paneId) else {
             return .skippedStale(targetId: paneId.uuidString, reason: .targetStale)
         }
+        publishRestorePhase(.restoring, for: pane)
 
         var stopFailure: (any Error)?
         let stopTask = Task { @MainActor [self] in
@@ -132,6 +134,7 @@ extension WorkspaceSurfaceCoordinator {
         await stopTask.value
         incompatibleTerminalRestartTasksByPaneID.removeValue(forKey: paneId)
         if let stopFailure {
+            if explicitRecoveryTarget(paneId) == target { publishRestorePhase(.restoreFailed, for: pane) }
             if (stopFailure as? ZmxSessionControlFailure) == .identityMismatch {
                 return .skippedStale(targetId: paneId.uuidString, reason: .targetStale)
             }
@@ -139,11 +142,15 @@ extension WorkspaceSurfaceCoordinator {
         }
         let stoppedState = await observeRecoveryState(target)
         guard stoppedState == .missingSession || stoppedState == .staleSocket, explicitRecoveryTarget(paneId) == target
-        else { return .uncertain(reason: .executionUncertain, detail: "Daemon stopped", paneId: paneId) }
+        else {
+            if explicitRecoveryTarget(paneId) == target { publishRestorePhase(.restoreFailed, for: pane) }
+            return .uncertain(reason: .executionUncertain, detail: "Daemon stopped", paneId: paneId)
+        }
 
         let outcome = await restoreMissingTerminal(
             target, state: stoppedState, restarted: true, resolveColdResume: resolveColdResume)
         if case .skippedStale = outcome {
+            if explicitRecoveryTarget(paneId) == target { publishRestorePhase(.restoreFailed, for: pane) }
             return .uncertain(reason: .executionUncertain, detail: "Daemon stopped", paneId: paneId)
         }
         return outcome
@@ -156,7 +163,10 @@ extension WorkspaceSurfaceCoordinator {
         guard let router = terminalActivityRouter,
             terminalSurfaceCreationAuthority(for: pane) != nil,
             !windowLifecycleStore.terminalContainerBounds.isEmpty
-        else { return .failed(reason: .executionFailed, detail: nil, paneId: paneId) }
+        else {
+            publishRestorePhase(.restoreFailed, for: pane)
+            return .failed(reason: .executionFailed, detail: nil, paneId: paneId)
+        }
         let marker = await TerminalRecoveryOutcomeMarker.reserve()
         let outcome = await mountObservedRecovery(
             target, pane: pane, plan: plan, restarted: restarted, marker: marker, router: router)
@@ -172,12 +182,16 @@ extension WorkspaceSurfaceCoordinator {
         guard explicitRecoveryTarget(paneId) == target else {
             return .skippedStale(targetId: paneId.uuidString, reason: .targetStale)
         }
+        publishRestorePhase(.restoring, for: pane)
         let generation = allocateRestoreGeneration()
         let acknowledgment = await router.armRestorePhase(
             paneID: paneId, restoreGeneration: generation, resumeInvocation: plan.resume)
         guard acknowledgment == .armed, explicitRecoveryTarget(paneId) == target,
             terminalSurfaceCreationAuthority(for: pane) != nil
-        else { return .skippedStale(targetId: paneId.uuidString, reason: .targetStale) }
+        else {
+            if explicitRecoveryTarget(paneId) == target { publishRestorePhase(.restoreFailed, for: pane) }
+            return .skippedStale(targetId: paneId.uuidString, reason: .targetStale)
+        }
 
         teardownView(for: paneId)
         let observer = ColdStartObserver()
@@ -185,17 +199,22 @@ extension WorkspaceSurfaceCoordinator {
         defer { coldStartAttachExitBinding.unregister(paneID: paneId) }
         pendingRestorePhaseLatchesByPaneID[paneId] = generation
         incompatibleTerminalPlansByPaneID.removeValue(forKey: paneId)
-        coldRestartPlansByPaneID[paneId] = marker.map { plan.recordingOutcome(at: $0.file) } ?? plan
+        let observedPlan = marker.map { plan.recordingOutcome(at: $0.file) } ?? plan
+        coldRestartPlansByPaneID[paneId] = .init(plan: observedPlan, observationOwner: .caller)
         guard createViewForContentUsingCurrentGeometry(pane: pane, treatAsRestoredSessionStart: true) != nil,
-            viewRegistry.terminalView(for: paneId)?.surfaceId != nil
+            let surfaceId = viewRegistry.terminalView(for: paneId)?.surfaceId
         else {
             // A later native retry has no IPC observer or marker directory.
-            coldRestartPlansByPaneID[paneId] = plan
+            coldRestartPlansByPaneID[paneId] = .init(plan: plan, observationOwner: .coordinator)
+            publishRestorePhase(.restoreFailed, for: pane)
             return .uncertain(reason: .executionUncertain, detail: nil, paneId: paneId)
         }
 
         let outcome = await Self.observeExplicitTerminalHandoff(
             observer, directory: plan.zmxDirectory, sessionId: plan.sessionID, attemptId: plan.attemptID)
+        if explicitRecoveryTarget(paneId) == target, viewRegistry.terminalView(for: paneId)?.surfaceId == surfaceId {
+            publishRestorePhase(outcome.restorePresentationPhase, for: pane)
+        }
         switch outcome {
         case .handedOff:
             // The shell publishes the marker before the observed final exec.

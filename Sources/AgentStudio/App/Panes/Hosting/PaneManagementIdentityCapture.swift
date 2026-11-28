@@ -97,7 +97,8 @@ enum PaneManagementIdentityCapture {
         -> [RepoExplorerPaneRowLine]
     {
         let title = PaneContextPresentationRules.displayTitle(
-            raw: input.terminalTitle, agentTitle: input.agentTitle, cwd: input.cwd,
+            raw: input.terminalTitle, agentTitle: input.contextDisplay?.presentationTitle ?? input.agentTitle,
+            cwd: input.cwd,
             shell: input.shellExecutablePath)
         return RepoExplorerPaneRowVariants.informationLines(
             title: title, note: input.note, agentLine: input.agentLine,

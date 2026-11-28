@@ -21,6 +21,7 @@ struct IPCActionControlCLITests {
         let paneID = UUIDv7.generate()
         let pending = IPCActionApprovalPending(
             requestId: requestID, correlationId: correlationID, workspaceId: workspaceID, timeoutSeconds: 120)
+        let progressObservation = CLIApprovalProgressObservation(expected: pending)
         let receipt = IPCPaneStartReceipt(
             requestId: requestID, correlationId: correlationID, grantedSessionToken: "fixture-grant",
             grantExpiresAt: now.addingTimeInterval(300),
@@ -42,7 +43,8 @@ struct IPCActionControlCLITests {
                         JSONRPCNotification(
                             method: IPCActionApprovalPending.methodName, params: JSONRPCCodec.encodeJSONValue(pending))),
                     maxFrameBytes: 65_536)
-                try connection.send(progress + makeIPCDescriptorClientResponseFrame(id: request.id, result: receipt))
+                try progressObservation.sendPendingAndHoldFinalReply(progress, connection: connection)
+                try connection.send(makeIPCDescriptorClientResponseFrame(id: request.id, result: receipt))
             case "actions.status":
                 let status = IPCActionStatusResult(phase: .settled, requestId: requestID, correlationId: correlationID)
                 try connection.send(makeIPCDescriptorClientResponseFrame(id: request.id, result: status))
@@ -57,7 +59,12 @@ struct IPCActionControlCLITests {
             correlationId: correlationID)
         let first = await runControlCLI(
             endpoint: endpoint, arguments: ["pane", "start", "--stdin"], sessionID: "caller-a",
-            input: try JSONEncoder().encode(parameters), cacheDirectory: directory, now: now)
+            input: try JSONEncoder().encode(parameters),
+            runtime: .init(cacheDirectory: directory, now: now, approvalProgress: progressObservation))
+        try #require(
+            progressObservation.outcome == .reportedBeforeFinalReply,
+            "Expected the correlated stderr line before releasing final reply, observed \(String(describing: progressObservation.outcome))"
+        )
         #expect(first.exitCode == 0)
         #expect(first.stdout.count == 1)
         let stdout = try #require(first.stdout.first)
@@ -71,7 +78,7 @@ struct IPCActionControlCLITests {
         for sessionID in ["caller-a", "caller-b", nil] {
             let followup = await runControlCLI(
                 endpoint: endpoint, arguments: ["actions", "status", "--correlation-id", correlationID.uuidString],
-                sessionID: sessionID, cacheDirectory: directory, now: now)
+                sessionID: sessionID, runtime: .init(cacheDirectory: directory, now: now))
             #expect(followup.exitCode == 0)
             #expect(followup.stderr.isEmpty)
         }
@@ -131,7 +138,7 @@ struct IPCActionControlCLITests {
                 "terminal.send", "--handle", paneID.uuidString, "--input", "echo ok\n",
                 "--correlation-id", correlationID.uuidString,
             ],
-            sessionID: claim.sessionId, cacheDirectory: directory, now: now)
+            sessionID: claim.sessionId, runtime: .init(cacheDirectory: directory, now: now))
         #expect(invocation.exitCode == 0)
         #expect(attemptedTokens.value() == ["old-grant", nil])
         #expect(submittedMethods.value() == ["terminal.send"])
@@ -263,19 +270,36 @@ private func acceptControlAuthentication(_ connection: UnixSocketConnection, req
     try connection.send(makeIPCDescriptorClientResponseFrame(id: request.id, result: authResult))
 }
 
+private struct CLIControlTestRuntime: Sendable {
+    let cacheDirectory: URL
+    let now: Date
+    let approvalProgress: CLIApprovalProgressObservation?
+
+    init(cacheDirectory: URL, now: Date, approvalProgress: CLIApprovalProgressObservation? = nil) {
+        self.cacheDirectory = cacheDirectory
+        self.now = now
+        self.approvalProgress = approvalProgress
+    }
+}
+
 private func runControlCLI(
     endpoint: UnixSocketEndpoint, arguments: [String], sessionID: String?, input: Data = Data(),
-    cacheDirectory: URL, now: Date
+    runtime: CLIControlTestRuntime
 ) async -> (exitCode: Int32, stdout: [String], stderr: [String]) {
     let output = IPCDescriptorClientLockedBox<[String]>([])
     let progress = IPCDescriptorClientLockedBox<[String]>([])
     let environment = sessionID.map { ["CODEX_THREAD_ID": $0] } ?? [:]
+    let stderrSink: @Sendable (String) -> Void = { line in
+        progress.set(progress.value() + [line])
+        runtime.approvalProgress?.recordStandardError(line)
+    }
     let props = AgentStudioIPCClientCommandLineRunner.Props(
         arguments: ["--socket", endpoint.path] + arguments, environment: environment,
         executablePath: "agentstudio", bundleExecutableURL: nil, standardInput: { input },
         identifierGenerator: { UUIDv7.generate() }, standardOutputSink: { output.set(output.value() + [$0]) },
-        standardErrorSink: { progress.set(progress.value() + [$0]) }, now: { now },
-        sessionTokenCacheDirectory: cacheDirectory)
+        standardErrorSink: stderrSink, now: { runtime.now }, deadlineTiming: runtime.approvalProgress,
+        sessionTokenCacheDirectory: runtime.cacheDirectory)
     let exitCode = await valueFromDedicatedThread { AgentStudioIPCClientCommandLineRunner.run(props: props) }
+    runtime.approvalProgress?.finish(exitCode: exitCode)
     return (exitCode, output.value(), progress.value())
 }

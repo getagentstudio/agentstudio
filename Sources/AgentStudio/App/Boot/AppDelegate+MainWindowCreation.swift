@@ -145,6 +145,7 @@ extension AppDelegate {
             store: dependencies.store,
             octiconLoader: dependencies.octiconLoader,
             paneContextReaders: dependencies.paneContextReaders,
+            sidebarApprovalActions: makeSidebarApprovalActions(),
             workspaceActionExecutor: dependencies.executor,
             runtimeCommandDispatcher: dependencies.workspaceSurfaceCoordinator,
             commandDispatcher: dependencies.commandDispatcher,

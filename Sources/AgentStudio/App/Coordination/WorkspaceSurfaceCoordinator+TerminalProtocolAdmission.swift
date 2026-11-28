@@ -38,10 +38,13 @@ extension WorkspaceSurfaceCoordinator {
             }
             if case .incompatible(_, let plan) = kind {
                 incompatibleTerminalPlansByPaneID[pane.id] = plan
+                publishRestorePhase(.incompatibleDaemon, for: currentPane)
                 _ = registerTerminalPlaceholderIfNeeded(for: currentPane, mode: .incompatibleSessionVersion)
                 return
             }
-            if case .cold(let plan) = kind { coldRestartPlansByPaneID[pane.id] = plan }
+            if case .cold(let plan) = kind {
+                coldRestartPlansByPaneID[pane.id] = .init(plan: plan, observationOwner: .coordinator)
+            }
             let frames = resolveInitialFramesByTabId(in: windowLifecycleStore.terminalContainerBounds)
             guard let frame = initialFrame(for: currentPane, resolvedPaneFramesByTabId: frames) else { return }
             if mountCurrentTerminalContent(

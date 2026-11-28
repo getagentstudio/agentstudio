@@ -11,6 +11,7 @@ struct SidebarRootViewDependencies {
     let store: WorkspaceStore
     let octiconLoader: OcticonLoader
     var paneContextReaders: PaneContextUIReaders?
+    var sidebarApprovalActions: SidebarApprovalActions?
     let commandDispatcher: any AppCommandDispatching
     let resolveCommandCapabilities: RepoExplorerCommandCapabilityResolver
     let executionOwnerIdentities: @MainActor () -> CommandExecutionOwnerIdentities
@@ -57,6 +58,11 @@ class MainSplitViewController: NSSplitViewController {
                 octiconLoader: dependencies.octiconLoader,
                 paneActivityStatusAtom: dependencies.paneActivityStatusAtom,
                 paneContextReaders: dependencies.paneContextReaders,
+                sidebarApprovalAttention: dependencies.sidebarApprovalActions.map { actions in
+                    SidebarApprovalAttention(
+                        presentation: atom(\.agentApprovalPresentation), actions: actions,
+                        octiconLoader: dependencies.octiconLoader)
+                },
                 applicationLifecycleMonitor: dependencies.applicationLifecycleMonitor,
                 sidebarTimeInvalidationConsumerID: dependencies.sidebarTimeInvalidationConsumerID,
                 sidebarState: dependencies.sidebarState,
@@ -88,6 +94,7 @@ class MainSplitViewController: NSSplitViewController {
     // MARK: - Dependencies (injected)
 
     private let paneContextReaders: PaneContextUIReaders?
+    private let sidebarApprovalActions: SidebarApprovalActions?
     private let store: WorkspaceStore
     private let octiconLoader: OcticonLoader
     private let workspaceWindowId: UUID?
@@ -138,6 +145,7 @@ class MainSplitViewController: NSSplitViewController {
         store: WorkspaceStore,
         octiconLoader: OcticonLoader,
         paneContextReaders: PaneContextUIReaders? = nil,
+        sidebarApprovalActions: SidebarApprovalActions? = nil,
         workspaceWindowId: UUID? = nil,
         workspaceActionExecutor: WorkspaceActionExecutor,
         runtimeCommandDispatcher: any PaneRuntimeCommandDispatching,
@@ -167,6 +175,7 @@ class MainSplitViewController: NSSplitViewController {
         paneTabRegistersAsCommandHandler: Bool = true
     ) {
         self.paneContextReaders = paneContextReaders
+        self.sidebarApprovalActions = sidebarApprovalActions
         self.store = store
         self.octiconLoader = octiconLoader
         self.workspaceWindowId = workspaceWindowId
@@ -303,6 +312,7 @@ class MainSplitViewController: NSSplitViewController {
                 store: store,
                 octiconLoader: octiconLoader,
                 paneContextReaders: paneContextReaders,
+                sidebarApprovalActions: sidebarApprovalActions,
                 commandDispatcher: commandDispatcher,
                 resolveCommandCapabilities: resolveCommandCapabilities,
                 executionOwnerIdentities: executionOwnerIdentities,

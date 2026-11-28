@@ -199,16 +199,20 @@ extension AppDelegate {
             return .initializationCancelled
         }
 
+        let approvalPort = AgentStudioIPCHumanApprovalPort()
         do {
             guard
                 let composition = try await makeAppIPCServer(
-                    sessionsComposition: sessionsComposition, datastore: workspaceSQLiteDatastore)
+                    sessionsComposition: sessionsComposition, datastore: workspaceSQLiteDatastore,
+                    approvalPort: approvalPort)
             else {
                 if appIPCServer == nil { await restoreResumeReadiness.shutdown() }
                 return Task.isCancelled ? .initializationCancelled : nil
             }
             try composition.server.start()
             appIPCServer = composition.server
+            appIPCHumanApprovalPort = approvalPort
+            approvalPort.startPublishing(server: composition.server, presentation: atomStore.agentApprovalPresentation)
             if !(await Self.prepareAppCLIOrderingStore(
                 at: composition.server.paths.cliStoreURL, channel: cliStoreChannel))
             {
@@ -374,6 +378,7 @@ extension AppDelegate {
                 // rules exclude. Counts reach no sink until a scrubbed probe exists.
                 paneViewedMailbox: viewedMailbox,
                 presentationAtom: atomStore.paneContextPresentation,
+                statusReconciliation: workspaceSurfaceCoordinator?.paneStatusReconciliation,
                 performanceTraceRecorder: traceRecorder,
                 ingestionProbe: { _ in },
                 statusSink: { batch in
@@ -481,6 +486,8 @@ extension AppDelegate {
             return
         }
         await server.joinConnectionHandlers()
+        await appIPCHumanApprovalPort?.finishPublishing()
+        appIPCHumanApprovalPort = nil
         let result = await server.drainCredentialPersistence()
         appIPCServer = nil
         await finishAppIPCSessionsPaneContext()
@@ -493,7 +500,8 @@ extension AppDelegate {
 
     private func makeAppIPCServer(
         sessionsComposition: SessionsPaneContextComposition,
-        datastore: WorkspaceSQLiteDatastoreActor
+        datastore: WorkspaceSQLiteDatastoreActor,
+        approvalPort: AgentStudioIPCHumanApprovalPort
     ) async throws -> (server: AgentStudioAppIPCServer, socketURL: URL)? {
         let runtimeId = appIPCRuntimeID!
         let accessMode = Self.appIPCAccessMode()
@@ -550,7 +558,7 @@ extension AppDelegate {
                 sidebarState: atomStore.core.workspaceSidebarState
             ),
             sessionsPort: sessionsComposition.liveSessionsAdapter,
-            permissionApprovalPort: AgentStudioIPCHumanApprovalPort(),
+            permissionApprovalPort: approvalPort,
             ownPaneScopePort: WorkspaceOwnPaneScopePort(
                 workspaceStore: store, performanceTraceRecorder: performanceTraceRecorder),
             agentAuthorizationTelemetry: AgentStudioIPCAgentAuthorizationTelemetry(
@@ -589,7 +597,8 @@ extension AppDelegate {
                 principalRegistry: appIPCPrincipalRegistry,
                 credentialContinuityPort: appIPCContinuityRepository,
                 cliStoreReadThroughPort: AppCLIStoreReadThroughReader(
-                    storeURL: paths.cliStoreURL, expectedChannel: cliStoreChannel, datastore: datastore)
+                    storeURL: paths.cliStoreURL, expectedChannel: cliStoreChannel, datastore: datastore),
+                actionApprovalObserver: approvalPort
             ),
             paths.socketURL
         )
@@ -607,6 +616,18 @@ extension AppDelegate {
                 notices: PaneContextDrawerBrowserNotices(service: { [weak self] in
                     self?.workspaceSurfaceCoordinator?.paneContextService
                 })))
+    }
+
+    func makeSidebarApprovalActions() -> SidebarApprovalActions {
+        SidebarApprovalActions(
+            submitDecision: { [weak self] requestId, decision in
+                guard let port = self?.appIPCHumanApprovalPort else { return }
+                Task { await port.submitDecision(requestId: requestId, decision: decision) }
+            },
+            revokeGrant: { [weak self] grantId in
+                guard let port = self?.appIPCHumanApprovalPort else { return }
+                Task { await port.revokeGrant(grantId: grantId) }
+            })
     }
 
     private func makeAppIPCMethodRegistry(

@@ -9,6 +9,11 @@ package struct StatusLine: Sendable, Equatable {
     package enum Kind: Sendable, Equatable { case working, monitoring, needsYou, failed, idle }
     package let kind: Kind
     package let text: String
+
+    package init(kind: Kind, text: String) {
+        self.kind = kind
+        self.text = text
+    }
 }
 
 package enum MessageKind: Sendable, Equatable { case failure, needsYou, done, info }

@@ -183,7 +183,7 @@ extension PaneContextService {
         }
     }
 
-    package func stop() async {
+    package func stop(shutdownPresentation: Bool = true) async {
         guard !isStopping else { return }
         isStopping = true
         finishInvalidations()
@@ -198,7 +198,7 @@ extension PaneContextService {
         await membershipReconcile?.value
         await membershipDrain?.value
         membershipDrain = nil
-        await presentationLane?.shutdown()
+        if shutdownPresentation { await presentationLane?.shutdown() }
         retirementWake.finish()
         retirementDrain?.cancel()
         await retirementDrain?.value

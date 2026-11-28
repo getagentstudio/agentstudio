@@ -22,7 +22,9 @@ struct IPCActionBatchExecutionTests {
         let notice = Mutex<[JSONValue]>([])
         let broker = ActionApprovalBroker(
             grantLedger: IPCTimedGrantLedger(clock: clock), clock: clock,
-            receiptDidSettle: { receipt in notice.withLock { $0.append(receipt.result) } })
+            actionDidSettle: { settlement in
+                if case .receipt(let receipt) = settlement { notice.withLock { $0.append(receipt.result) } }
+            })
         let batch = IPCPreparedActionBatch(steps: [
             .init(stepIndex: 1, dependsOnStep: nil, action: apply(firstPane, to: destination)),
             .init(stepIndex: 2, dependsOnStep: nil, action: apply(stalePane, to: destination)),

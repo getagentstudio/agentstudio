@@ -33,6 +33,10 @@ public enum IPCApprovalDecision: Hashable, Codable, Sendable {
     case cancelled
 }
 
+package enum IPCActionTimedGrantPolicy {
+    package static let lifetimeSeconds = 300
+}
+
 package enum IPCActionApprovalWait {
     package static func seconds(requested: Int?) -> Int {
         min(max(requested ?? 120, 1), 300)

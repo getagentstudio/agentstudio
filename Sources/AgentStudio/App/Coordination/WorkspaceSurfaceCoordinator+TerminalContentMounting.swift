@@ -37,6 +37,15 @@ enum TopologyIndependentTerminalMountResult {
     case failed(TopologyIndependentTerminalMountFailure)
 }
 
+struct PendingColdTerminalMount {
+    enum ObservationOwner: Equatable {
+        case coordinator, caller
+    }
+
+    let plan: TerminalColdRestorePlan
+    let observationOwner: ObservationOwner
+}
+
 @MainActor
 extension WorkspaceSurfaceCoordinator: PreparedTerminalMountHandling {
     /// Mount a terminal selected by a steady-state user action.
@@ -66,8 +75,10 @@ extension WorkspaceSurfaceCoordinator: PreparedTerminalMountHandling {
         }
         viewRegistry.ensureSlot(for: pane.id)
 
-        let restartKind =
-            coldRestartPlansByPaneID[pane.id].map { TerminalRestoreKind.cold($0) } ?? classifiedRestoreKind
+        let pendingMount = coldRestartPlansByPaneID[pane.id]
+        let restartKind = pendingMount.map { TerminalRestoreKind.cold($0.plan) } ?? classifiedRestoreKind
+        let nativeColdStart = prepareNativeColdStart(
+            pane: pane, restoreKind: restartKind, observationOwner: pendingMount?.observationOwner)
 
         let mountedView: NSView?
         if let worktreeID = pane.worktreeId,
@@ -112,10 +123,32 @@ extension WorkspaceSurfaceCoordinator: PreparedTerminalMountHandling {
                 mountedView = nil
             }
         }
+        if let nativeColdStart {
+            if let surfaceID = viewRegistry.terminalView(for: pane.id)?.surfaceId {
+                beginObservingColdStart(
+                    paneID: pane.id, plan: nativeColdStart.plan, observer: nativeColdStart.observer,
+                    surfaceID: surfaceID)
+            } else {
+                coldStartAttachExitBinding.unregister(paneID: pane.id)
+                if initialFrame != nil { publishRestorePhase(.restoreFailed, for: pane) }
+            }
+        }
         guard let mountedView else { return nil }
         coldRestartPlansByPaneID.removeValue(forKey: pane.id)
         registerPaneFilesystemContextIfNeeded(for: pane)
         return mountedView
+    }
+
+    private func prepareNativeColdStart(
+        pane: Pane, restoreKind: TerminalRestoreKind?, observationOwner: PendingColdTerminalMount.ObservationOwner?
+    ) -> (plan: TerminalColdRestorePlan, observer: ColdStartObserver)? {
+        guard observationOwner != .caller, case .cold(let plan) = restoreKind,
+            viewRegistry.terminalView(for: pane.id)?.surfaceId == nil
+        else { return nil }
+        publishRestorePhase(.restoring, for: pane)
+        let observer = ColdStartObserver()
+        coldStartAttachExitBinding.register(paneID: pane.id, observer: observer)
+        return (plan, observer)
     }
 
     /// Mount a terminal from accepted composition without consulting repository
@@ -136,6 +169,7 @@ extension WorkspaceSurfaceCoordinator: PreparedTerminalMountHandling {
         }
         if case .incompatible(_, let plan) = admission.restoreKind {
             incompatibleTerminalPlansByPaneID[pane.id] = plan
+            publishRestorePhase(.incompatibleDaemon, for: pane)
             _ = registerTerminalPlaceholderIfNeeded(for: pane, mode: .incompatibleSessionVersion)
             return .failed(failure: .surfaceCreationFailed(code: "incompatible_session_version"), retry: .doNotRetry)
         }
@@ -154,12 +188,14 @@ extension WorkspaceSurfaceCoordinator: PreparedTerminalMountHandling {
         var coldStartObserver: ColdStartObserver?
         var coldStartPlan: TerminalColdRestorePlan?
         if case .cold(let plan) = admission.restoreKind {
+            publishRestorePhase(.restoring, for: pane)
             let generation = allocateRestoreGeneration()
             let acknowledgment = await terminalActivityRouter?.armRestorePhase(
                 paneID: pane.id,
                 restoreGeneration: generation, resumeInvocation: plan.resume
             )
             guard acknowledgment == .armed else {
+                publishRestorePhase(.restoreFailed, for: pane)
                 return .failed(
                     failure: .surfaceCreationFailed(code: "restore_phase_unarmed"),
                     retry: .doNotRetry
@@ -191,7 +227,9 @@ extension WorkspaceSurfaceCoordinator: PreparedTerminalMountHandling {
             ) {
             case .mounted(let mountedContent):
                 if let coldStartObserver, let coldStartPlan {
-                    beginObservingColdStart(paneID: pane.id, plan: coldStartPlan, observer: coldStartObserver)
+                    beginObservingColdStart(
+                        paneID: pane.id, plan: coldStartPlan, observer: coldStartObserver,
+                        surfaceID: mountedContent.surfaceID)
                 } else {
                     beginPostAttachRecreationCheckIfNeeded(pane: pane, restoreKind: admission.restoreKind)
                 }
@@ -199,6 +237,7 @@ extension WorkspaceSurfaceCoordinator: PreparedTerminalMountHandling {
             case .failed(.surfaceAttachmentFailed):
                 if coldStartObserver != nil {
                     coldStartAttachExitBinding.unregister(paneID: pane.id)
+                    publishRestorePhase(.restoreFailed, for: pane)
                 }
                 return .failed(
                     failure: .surfaceAttachmentFailed(code: "prepared_surface_attachment_failed"),
@@ -207,6 +246,7 @@ extension WorkspaceSurfaceCoordinator: PreparedTerminalMountHandling {
             case .failed:
                 if coldStartObserver != nil {
                     coldStartAttachExitBinding.unregister(paneID: pane.id)
+                    publishRestorePhase(.restoreFailed, for: pane)
                 }
                 return .failed(
                     failure: .surfaceCreationFailed(code: "prepared_mount_failed"),
@@ -235,7 +275,8 @@ extension WorkspaceSurfaceCoordinator: PreparedTerminalMountHandling {
     func beginObservingColdStart(
         paneID: UUID,
         plan: TerminalColdRestorePlan,
-        observer: ColdStartObserver
+        observer: ColdStartObserver,
+        surfaceID: UUID? = nil
     ) {
         let observationTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -253,6 +294,11 @@ extension WorkspaceSurfaceCoordinator: PreparedTerminalMountHandling {
             }
             coldStartAttachExitBinding.unregister(paneID: paneID)
             self.coldStartObservationTasksByPaneID.removeValue(forKey: paneID)
+            if !Task.isCancelled, let surfaceID, viewRegistry.terminalView(for: paneID)?.surfaceId == surfaceID,
+                let pane = store.paneAtom.pane(paneID)
+            {
+                publishRestorePhase(outcome.restorePresentationPhase, for: pane)
+            }
             self.handleColdStartOutcome(outcome, paneID: paneID)
         }
         coldStartObservationTasksByPaneID[paneID] = observationTask

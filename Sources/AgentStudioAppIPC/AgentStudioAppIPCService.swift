@@ -211,6 +211,12 @@ public protocol AppIPCPermissionApprovalPort: Sendable {
     func decision(for record: PermissionRecord, requester: IPCPrincipal) -> ApprovalPolicyDecision
 }
 
+package protocol AppIPCActionApprovalObserver: Sendable {
+    func pendingApprovalsDidChange(_ approvals: [IPCApprovalPromptModel])
+    func activeGrantsDidChange(_ grants: [IPCTimedSessionGrant])
+    func actionDidSettle(_ settlement: ActionApprovalBroker.Settlement)
+}
+
 public struct AppIPCUIPresentationError: Error, Equatable, Sendable {
     public enum Reason: String, Equatable, Sendable {
         case noActiveWindow

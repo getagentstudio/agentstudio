@@ -315,7 +315,8 @@ extension RepoExplorerProjection {
             title: title, branchContext: row.branchContextText, note: facts?.secondaryLine?.text,
             isDrawer: row.isDrawerPane, branchStatus: row.branchStatus, isActive: row.isActive,
             recencyText: row.recencyText, recencyTier: row.recencyTier, agentLine: facts?.contextDisplay?.agentLine,
-            sessionPresentation: facts?.sessionPresentation, scopedPrompt: prompt,
+            sessionPresentation: facts?.sessionPresentation, runtimeStatus: facts?.contextDisplay?.runtimeStatus?.line,
+            scopedPrompt: prompt,
             counts: counts, activityDate: facts?.activityAt, now: now)
         return pinnedRow
     }

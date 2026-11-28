@@ -104,7 +104,7 @@ nonisolated(nonsending) private func tearDownLiveServer(
 struct LiveServerFixture: Sendable {
     let runtimeId = UUID()
     let boundPaneId = UUID()
-    let workspaceId = UUIDv7.generate()
+    let workspaceId: UUID
     let rootURL: URL
     let paths: AgentStudioIPCPaths
     let server: LiveServerFixtureServer
@@ -115,6 +115,7 @@ struct LiveServerFixture: Sendable {
         channel: AgentStudioIPCChannel = .debug,
         separateSocketDirectory: Bool = false,
         panes: [IPCPaneSummary] = [],
+        workspaceId: UUID = UUIDv7.generate(),
         queryPort: (any AppIPCQueryPort)? = nil,
         runtimePort: any AppIPCRuntimePort = FakeRuntimePort(),
         bridgePort: (any AppIPCBridgePort)? = nil,
@@ -123,6 +124,7 @@ struct LiveServerFixture: Sendable {
         sidebarPort: any AppIPCSidebarPort = FakeSidebarPort(),
         sessionsPort: any AppIPCSessionsPort = RecordingSessionsPort(),
         paneContextPort: any AppIPCPaneContextPort = UnavailableAppIPCPaneContextPort(),
+        actionControlPort: (any AppIPCActionControlPort)? = nil,
         commandComposition: IPCCommandMethodComposition? = nil,
         credentialResolver: (any AgentStudioIPCCredentialResolving)? = nil,
         credentialContinuityPort: any AgentStudioIPCCredentialContinuityPort = TestCredentialContinuityPort(),
@@ -139,6 +141,7 @@ struct LiveServerFixture: Sendable {
             AgentStudioAppIPCConnectionWriter(io: $0, maxFrameBytes: $1)
         }
     ) throws {
+        self.workspaceId = workspaceId
         let resolvedCredentialResolver = credentialResolver ?? IPCFixtureCredentialResolver()
         testCredentialResolver = resolvedCredentialResolver as? IPCFixtureCredentialResolver
         rootURL = URL(
@@ -171,7 +174,8 @@ struct LiveServerFixture: Sendable {
                 // terminal with an empty drawer, so its own pane is itself.
                 ownPaneScopePort: StaticOwnPaneScopePort(scopes: ownPaneScopes),
                 agentAuthorizationTelemetry: RecordingAgentAuthorizationTelemetry(),
-                paneContextPort: paneContextPort, paneClaimAdmission: paneClaimAdmission
+                paneContextPort: paneContextPort, paneClaimAdmission: paneClaimAdmission,
+                actionControlPort: actionControlPort
             )
             let catalog = try makeLiveServerBuiltInCatalog(
                 runtimeId: runtimeId,

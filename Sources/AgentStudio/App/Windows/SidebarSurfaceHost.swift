@@ -48,6 +48,7 @@ struct SidebarSurfaceHost: View {
     let store: WorkspaceStore
     let octiconLoader: OcticonLoader
     let paneContextReaders: PaneContextUIReaders?
+    let sidebarApprovalAttention: SidebarApprovalAttention?
     let paneActivityStatusAtom: PaneActivityStatusAtom
     let applicationLifecycleMonitor: ApplicationLifecycleMonitor
     let sidebarTimeInvalidationConsumerID: UUID
@@ -73,6 +74,7 @@ struct SidebarSurfaceHost: View {
         octiconLoader: OcticonLoader,
         paneActivityStatusAtom: PaneActivityStatusAtom,
         paneContextReaders: PaneContextUIReaders? = nil,
+        sidebarApprovalAttention: SidebarApprovalAttention? = nil,
         applicationLifecycleMonitor: ApplicationLifecycleMonitor,
         sidebarTimeInvalidationConsumerID: UUID,
         sidebarState: WorkspaceSidebarState,
@@ -96,6 +98,7 @@ struct SidebarSurfaceHost: View {
         self.resolveCommandCapabilities = resolveCommandCapabilities
         self.executionOwnerIdentities = executionOwnerIdentities
         self.paneContextReaders = paneContextReaders
+        self.sidebarApprovalAttention = sidebarApprovalAttention
         self.store = store
         self.octiconLoader = octiconLoader
         self.paneActivityStatusAtom = paneActivityStatusAtom
@@ -122,74 +125,81 @@ struct SidebarSurfaceHost: View {
 
     var body: some View {
         SidebarSurfaceChrome {
-            RepoExplorerView(
-                store: store,
-                octiconLoader: octiconLoader,
-                repoExplorerPrefs: repoExplorerSidebarPrefs,
-                isProjectionDemanded: !sidebarState.sidebarCollapsed,
-                bridgeAttendanceSnapshot: bridgeAttendanceSnapshot,
-                commandDispatcher: commandDispatcher,
-                commandPresentationDelta: repoCommandPresentationBatch?.latestDelta,
-                visibleSnapshotConsumerToken: repoCommandPresentationBatch?.consumerToken,
-                onRefocusActivePane: onRefocusActivePane,
-                onSelectedPaneTargetChange: onSelectedPaneTargetChange,
-                onPreviewEligibilityLoss: onPreviewEligibilityLoss,
-                onPreviewCommit: onPreviewCommit,
-                onSidebarVisibleWorktreesChanged: onSidebarVisibleWorktreesChanged,
-                onVisibleWorktreeSnapshotChanged: { snapshot in
-                    repoCommandPresentationBatch?.acceptVisibleWorktreeSnapshot(snapshot)
-                    for (repoID, attemptID) in snapshot.settledUpdateAttemptByRepositoryID {
-                        onRepositoryFactUpdateProgressPresented(repoID, attemptID)
-                    }
-                },
-                onPerformanceProofReadback: onPerformanceProofReadback,
-                paneContextControl: { pane, presentation in
-                    guard let paneContextReaders else { return nil }
-                    let entry = PaneContextPopoverEntry(presentation)
-                    return AnyView(
-                        PaneContextPreparedPopoverHost(
-                            paneId: pane, presentation: entry, sizing: entry.sizing,
-                            location: .sidebar, bindings: paneContextReaders.popoverBindings,
-                            octiconLoader: octiconLoader,
-                            onGoToPane: { target in
-                                commandDispatcher.dispatch(.focusPane, target: target, targetType: .pane)
-                            }))
-                },
-                latestPaneMessageSnapshot: { paneId in
-                    paneActivityStatusAtom.status(for: paneId)
-                },
-                sessionStatusForPane: { paneContextReaders?.sessionStatusForPane($0) },
-                contextDisplayForPane: { paneContextReaders?.contextDisplayForPane($0) },
-                performanceTraceRecorder: performanceTraceRecorder,
-                initialProjectionTrigger: "data_refresh",
-                installSystemTimeInvalidationHandler: { handler in
-                    applicationLifecycleMonitor.installSidebarTimeInvalidationHandler(
-                        consumerID: sidebarTimeInvalidationConsumerID,
-                        handler: handler
-                    )
-                },
-                removeSystemTimeInvalidationHandler: {
-                    applicationLifecycleMonitor.removeSidebarTimeInvalidationHandler(
-                        consumerID: sidebarTimeInvalidationConsumerID
-                    )
+            VStack(spacing: 0) {
+                sidebarApprovalAttention
+                repoExplorer
+            }
+        }
+    }
+
+    private var repoExplorer: some View {
+        RepoExplorerView(
+            store: store,
+            octiconLoader: octiconLoader,
+            repoExplorerPrefs: repoExplorerSidebarPrefs,
+            isProjectionDemanded: !sidebarState.sidebarCollapsed,
+            bridgeAttendanceSnapshot: bridgeAttendanceSnapshot,
+            commandDispatcher: commandDispatcher,
+            commandPresentationDelta: repoCommandPresentationBatch?.latestDelta,
+            visibleSnapshotConsumerToken: repoCommandPresentationBatch?.consumerToken,
+            onRefocusActivePane: onRefocusActivePane,
+            onSelectedPaneTargetChange: onSelectedPaneTargetChange,
+            onPreviewEligibilityLoss: onPreviewEligibilityLoss,
+            onPreviewCommit: onPreviewCommit,
+            onSidebarVisibleWorktreesChanged: onSidebarVisibleWorktreesChanged,
+            onVisibleWorktreeSnapshotChanged: { snapshot in
+                repoCommandPresentationBatch?.acceptVisibleWorktreeSnapshot(snapshot)
+                for (repoID, attemptID) in snapshot.settledUpdateAttemptByRepositoryID {
+                    onRepositoryFactUpdateProgressPresented(repoID, attemptID)
                 }
-            )
-            .task {
-                guard repoCommandPresentationBatch == nil else { return }
-                let batch = RepoExplorerCommandPresentationBatch(
-                    store: store,
-                    repoExplorerPrefs: repoExplorerSidebarPrefs,
-                    resolveCommandCapabilities: resolveCommandCapabilities,
-                    executionOwnerIdentities: executionOwnerIdentities,
-                    performanceTraceRecorder: performanceTraceRecorder
+            },
+            onPerformanceProofReadback: onPerformanceProofReadback,
+            paneContextControl: { pane, presentation in
+                guard let paneContextReaders else { return nil }
+                let entry = PaneContextPopoverEntry(presentation)
+                return AnyView(
+                    PaneContextPreparedPopoverHost(
+                        paneId: pane, presentation: entry, sizing: entry.sizing,
+                        location: .sidebar, bindings: paneContextReaders.popoverBindings,
+                        octiconLoader: octiconLoader,
+                        onGoToPane: { target in
+                            commandDispatcher.dispatch(.focusPane, target: target, targetType: .pane)
+                        }))
+            },
+            latestPaneMessageSnapshot: { paneId in
+                paneActivityStatusAtom.status(for: paneId)
+            },
+            sessionStatusForPane: { paneContextReaders?.sessionStatusForPane($0) },
+            contextDisplayForPane: { paneContextReaders?.contextDisplayForPane($0) },
+            performanceTraceRecorder: performanceTraceRecorder,
+            initialProjectionTrigger: "data_refresh",
+            installSystemTimeInvalidationHandler: { handler in
+                applicationLifecycleMonitor.installSidebarTimeInvalidationHandler(
+                    consumerID: sidebarTimeInvalidationConsumerID,
+                    handler: handler
                 )
-                repoCommandPresentationBatch = batch
-                batch.start()
+            },
+            removeSystemTimeInvalidationHandler: {
+                applicationLifecycleMonitor.removeSidebarTimeInvalidationHandler(
+                    consumerID: sidebarTimeInvalidationConsumerID
+                )
             }
-            .onDisappear {
-                repoCommandPresentationBatch?.stop()
-                repoCommandPresentationBatch = nil
-            }
+        )
+        .task {
+            guard repoCommandPresentationBatch == nil else { return }
+            let batch = RepoExplorerCommandPresentationBatch(
+                store: store,
+                repoExplorerPrefs: repoExplorerSidebarPrefs,
+                resolveCommandCapabilities: resolveCommandCapabilities,
+                executionOwnerIdentities: executionOwnerIdentities,
+                performanceTraceRecorder: performanceTraceRecorder
+            )
+            repoCommandPresentationBatch = batch
+            batch.start()
+        }
+        .onDisappear {
+            repoCommandPresentationBatch?.stop()
+            repoCommandPresentationBatch = nil
         }
     }
 

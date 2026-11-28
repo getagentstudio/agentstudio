@@ -84,6 +84,7 @@ package struct SessionStatusPublicationCounts: Sendable {
 package actor SessionStatusPublicationLane {
     package nonisolated let mailbox: SessionStatusPublicationMailbox
     private let sink: @MainActor @Sendable ([PaneId: SessionStatusPublication]) async -> Void
+    private let beforePublication: (@Sendable ([PaneId: SessionStatusPublication]) async -> Void)?
     private var drainTask: Task<Void, Never>?
     private var isApplying = false
     private var isClosed = false
@@ -95,11 +96,13 @@ package actor SessionStatusPublicationLane {
     package init(
         mailbox: SessionStatusPublicationMailbox,
         sink: @escaping @MainActor @Sendable ([PaneId: SessionStatusPublication]) async -> Void,
+        beforePublication: (@Sendable ([PaneId: SessionStatusPublication]) async -> Void)? = nil,
         measurement: SessionStatusApplyMeasurement = .init(),
         probe: @escaping @Sendable (SessionStatusApplySnapshot) -> Void = { _ in }
     ) {
         self.mailbox = mailbox
         self.sink = sink
+        self.beforePublication = beforePublication
         self.measurement = measurement
         self.probe = probe
     }
@@ -111,6 +114,7 @@ package actor SessionStatusPublicationLane {
         while !isClosed {
             let batch = mailbox.takeBatch()
             guard !batch.isEmpty else { break }
+            await beforePublication?(batch)
             await sink(batch)
             let held = measurement.takeHeldDuration()
             totalHeld += held

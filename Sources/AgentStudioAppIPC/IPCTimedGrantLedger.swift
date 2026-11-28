@@ -16,6 +16,11 @@ package actor IPCTimedGrantLedger {
         let token: String
     }
 
+    struct ApprovalTime: Sendable {
+        let wallTime: Date
+        let deadline: Duration
+    }
+
     enum IssuanceError: Error {
         case randomBytesUnavailable
         case unavailable
@@ -29,10 +34,10 @@ package actor IPCTimedGrantLedger {
         let expiryTask: Task<Void, Never>
     }
 
-    static let lifetimeSeconds = 300
+    static let lifetimeSeconds = IPCActionTimedGrantPolicy.lifetimeSeconds
 
-    private let clock: IPCApprovalClock
-    private let wallNow: @Sendable () -> Date
+    private nonisolated let clock: IPCApprovalClock
+    private nonisolated let wallNow: @Sendable () -> Date
     private let randomBytes: @Sendable () throws -> Data
     private let activeGrantsDidChange: @Sendable ([IPCTimedSessionGrant]) -> Void
     private var recordsById: [UUID: Record] = [:]
@@ -60,22 +65,29 @@ package actor IPCTimedGrantLedger {
         self.activeGrantsDidChange = activeGrantsDidChange
     }
 
+    nonisolated func captureApprovalTime() -> ApprovalTime {
+        ApprovalTime(wallTime: wallNow(), deadline: clock.now + .seconds(Self.lifetimeSeconds))
+    }
+
     func mintTimedGrant(
-        claim: IPCSessionClaim?, originPaneId: UUID?, requesterLabel: String, scope: IPCGrantScope
+        claim: IPCSessionClaim?, originPaneId: UUID?, requesterLabel: String, scope: IPCGrantScope,
+        approvedAt: ApprovalTime? = nil
     ) throws -> Issuance {
         guard !isShutdown else { throw IssuanceError.unavailable }
+        let approvalTime = approvedAt ?? captureApprovalTime()
         let entropy = try randomBytes()
         guard entropy.count == 32 else { throw IssuanceError.randomBytesUnavailable }
         let token = entropy.base64EncodedString()
         let verifier = Self.verifier(for: token)
         guard grantIdByVerifier[verifier] == nil else { throw IssuanceError.randomBytesUnavailable }
+        guard clock.now < approvalTime.deadline else { throw IssuanceError.unavailable }
 
         let grantId = UUIDv7.generate()
-        let grantedAt = wallNow()
+        let grantedAt = approvalTime.wallTime
         let grant = IPCTimedSessionGrant(
             grantId: grantId, requesterLabel: requesterLabel, scope: scope, grantedAt: grantedAt,
             expiresAt: grantedAt.addingTimeInterval(TimeInterval(Self.lifetimeSeconds)))
-        let deadline = clock.now + .seconds(Self.lifetimeSeconds)
+        let deadline = approvalTime.deadline
         let expiryTask = Task { [weak self, clock] in
             guard (try? await clock.sleep(until: deadline)) != nil, !Task.isCancelled else { return }
             await self?.expire(grantId: grantId)
@@ -111,6 +123,12 @@ package actor IPCTimedGrantLedger {
 
     package func revoke(grantId: UUID) {
         if removeRecord(grantId: grantId) { publishActiveGrants() }
+    }
+
+    /// Join the scheduled wake without taking ownership of the task or its cancellation.
+    func expiryWakeCompletion(grantId: UUID) -> (@Sendable () async -> Void)? {
+        guard let task = recordsById[grantId]?.expiryTask else { return nil }
+        return { await task.value }
     }
 
     package func revoke(originPaneId: UUID) {
