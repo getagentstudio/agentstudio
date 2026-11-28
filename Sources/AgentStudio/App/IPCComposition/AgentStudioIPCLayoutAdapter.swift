@@ -2,6 +2,7 @@ import AgentStudioAppIPC
 import AgentStudioCore
 import AgentStudioInfrastructure
 import AgentStudioProgrammaticControl
+import AgentStudioTerminal
 import Foundation
 
 @MainActor
@@ -39,6 +40,38 @@ struct AgentStudioIPCLayoutAdapter: AppIPCLayoutPort, @unchecked Sendable {
         self.paneFocusControl = paneFocusControl
         self.workspaceActionExecutor = workspaceActionExecutor
         self.drawerBrowserShows = drawerBrowserShows
+    }
+
+    func preparePaneStart(
+        _ parameters: IPCPaneStartParams,
+        coordinator: WorkspaceSurfaceCoordinator,
+        executor: WorkspaceActionExecutor,
+        resumeCandidateStore: PaneResumeCandidateStore?
+    ) async -> IPCPreparedPaneStart {
+        let launch: ExplicitTerminalLaunch
+        do {
+            launch = try await ExplicitTerminalLaunchAdmission.resolve(parameters)
+        } catch let reason as IPCActionFailureReason {
+            return IPCPreparedPaneStart(targets: []) { .refused(reason: reason) }
+        } catch {
+            return IPCPreparedPaneStart(targets: []) { .failed(reason: .executionFailed) }
+        }
+        guard let placement = coordinator.reviewedTerminalLaunchPlacement(parameters.placement) else {
+            return IPCPreparedPaneStart(targets: []) { .refused(reason: .targetNotFound) }
+        }
+        let target = IPCReviewedActionTarget(
+            workspaceId: placement.workspaceId,
+            preview: .init(
+                method: "pane.start", destination: placement.destinationId.uuidString,
+                summary: "Start \(launch.argv[0]) in \(launch.cwd.path)"))
+        return IPCPreparedPaneStart(targets: [target]) {
+            let unavailable = IPCPaneStartResult.failed(reason: .executionFailed)
+            return await executor.executeExplicitTerminalAction(unavailable: unavailable) { coordinator in
+                await coordinator.launchExplicitTerminal(
+                    parameters, reviewedPlacement: placement, reviewedLaunch: launch,
+                    resumeCandidateStore: resumeCandidateStore)
+            }
+        }
     }
 
     /// Opens an admitted page in a main pane's drawer browser in the

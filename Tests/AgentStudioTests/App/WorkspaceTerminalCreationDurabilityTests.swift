@@ -274,6 +274,8 @@ struct WorkspaceTerminalCreationDurabilityTests {
     @Test("a delayed creation request cannot recreate a permanently discarded pane")
     func discardedPaneCannotBeCreatedFromOldCapture() async throws {
         let workspaceID = UUIDv7.generate()
+        let time = WorkspaceUndoJournalTime(
+            utc: Date(timeIntervalSince1970: 1000), bootID: UUIDv7.generate().uuidString, uptimeNanoseconds: 0)
         let fixture = try makeWorkspaceSQLiteBridgeFixture(workspaceId: workspaceID)
         let datastore = try preparedWorkspaceSQLiteDatastore(from: fixture.backend)
         let store = WorkspaceStore(
@@ -292,7 +294,7 @@ struct WorkspaceTerminalCreationDurabilityTests {
             terminalSurfaceOperations: makeAppTerminalFixtureMountOperations(surfaceManager: manager),
             runtimeRegistry: RuntimeRegistry(),
             windowLifecycleStore: WindowLifecycleAtom(), ipcLifecycle: .testUnavailable,
-            bridgePaneAttendance: BridgePaneAttendanceAtom())
+            bridgePaneAttendance: BridgePaneAttendanceAtom(), undoClock: { time })
         coordinator.sessionConfig = SessionConfiguration(
             isEnabled: true, zmxPath: "/test/zmx", zmxDir: "/tmp/unused-creation-regression",
             healthCheckInterval: 30, maxCheckpointAge: 3600)

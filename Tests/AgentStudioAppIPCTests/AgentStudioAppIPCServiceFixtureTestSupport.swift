@@ -288,6 +288,10 @@ final class LiveServerFixtureServer: Sendable {
     var principalRegistry: AgentStudioIPCPrincipalRegistry { owner.principalRegistry }
     var trackedConnectionHandlerCount: Int { owner.trackedConnectionHandlerCount }
 
+    func resolveActionApproval(requestId: UUID, decision: IPCApprovalDecision) async throws -> IPCApprovalDecision? {
+        try await owner.actionApprovalBroker.resolve(requestId: requestId, decision: decision)
+    }
+
     func start(
         processIdentifier: Int32 = Int32(ProcessInfo.processInfo.processIdentifier),
         startedAt: Date = Date()
@@ -415,12 +419,14 @@ func makePaneSummary(
     )
 }
 
-func makePaneSnapshotResult(pane: IPCPaneSummary, paneCount: Int) -> IPCPaneSnapshotResult {
+func makePaneSnapshotResult(
+    pane: IPCPaneSummary, paneCount: Int, workspaceId: UUID = UUIDv7.generate()
+) -> IPCPaneSnapshotResult {
     IPCPaneSnapshotResult(
         pane: pane,
         tab: nil,
         workspace: IPCWorkspaceSummary(
-            id: UUID(),
+            id: workspaceId,
             ordinal: 1,
             name: "Test Workspace",
             tabCount: 1,

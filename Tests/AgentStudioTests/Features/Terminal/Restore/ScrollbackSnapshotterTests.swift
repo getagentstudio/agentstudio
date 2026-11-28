@@ -3,6 +3,7 @@ import AgentStudioInfrastructure
 import AgentStudioTestHarness
 import AgentStudioTestSupport
 import Foundation
+import Synchronization
 import Testing
 
 @testable import AgentStudioTerminal
@@ -82,6 +83,34 @@ struct ScrollbackSnapshotterTests {
             #expect(
                 await fixture.store.load(paneId: binding.paneID) == .present(ScrollbackStore.resetPrefix + original))
             await snapshotter.shutdown()
+        }
+    }
+
+    @Test("Pre-stop capture keeps prior scrollback after a refused live history read")
+    func refusedRestartCapturePreservesPreviousOutput() async throws {
+        let fixture = try ScrollbackSnapshotterFixture()
+        let binding = makeBinding()
+        let original = Data("prior saved output".utf8)
+        _ = try await fixture.store.store(paneId: binding.paneID, capture: original)
+        let backend = ScrollbackCaptureFixtureBackend(
+            bindings: [binding], results: [binding.sessionID: .exitedNonZero(1)], inventory: .unavailable(.unparsable))
+        let candidateCaptures = Mutex<[ScrollbackPaneBinding: Int32]>([:])
+        let snapshotter = ScrollbackSnapshotter(
+            clock: fixture.clock, store: fixture.store, performanceRecorder: nil,
+            inventory: { await backend.discoverInventory() }, paneBindings: { await backend.paneBindings() },
+            capture: { await backend.capture($0) },
+            captureResumeCandidate: { target, wrapperPID in
+                candidateCaptures.withLock { $0[target] = wrapperPID }
+            }, factSink: fixture.source.sink)
+        try await withSnapshotter(snapshotter, fixture: fixture) {
+            await snapshotter.captureSinglePaneBeforeStop(
+                paneId: binding.paneID, sessionId: binding.sessionID, wrapperPID: 10)
+            #expect(await backend.callCount(for: binding.sessionID) == 1)
+            let capture = try await fixture.nextCapture(binding)
+            try await fixture.recorder.expectNext(in: capture, .captureFinished(.exitedNonZero(1)))
+            #expect(
+                await fixture.store.load(paneId: binding.paneID) == .present(ScrollbackStore.resetPrefix + original))
+            #expect(candidateCaptures.withLock { $0 } == [binding: 10])
         }
     }
 

@@ -134,6 +134,8 @@ struct BuiltInMethodRegistrationsFixture {
         switch principal.kind {
         case .spawnedPaneAgent:
             return .pane(recordID: UUIDv7.generate())
+        case .sameUIDLocal:
+            return .localSession(connectionID: UUIDv7.generate())
         case .automationClient, .futureMCPClient, .unsafeDebugClient, .paneClaim:
             return .diagnostic(generationID: UUIDv7.generate())
         }

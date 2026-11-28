@@ -1,3 +1,4 @@
+import AgentStudioPrimitives
 import Foundation
 
 /// Shared root for all app-owned on-disk state.
@@ -7,28 +8,12 @@ import Foundation
 /// - debug builds use `~/.agentstudio-db`
 /// - `AGENTSTUDIO_DATA_DIR` overrides both when set
 package enum AppDataPaths {
-    package static let dataDirectoryEnvironmentKey = "AGENTSTUDIO_DATA_DIR"
+    package static let dataDirectoryEnvironmentKey = AgentStudioDataPathPolicy.dataDirectoryEnvironmentKey
     package static let traceProofTokenEnvironmentKey = "AGENTSTUDIO_TRACE_PROOF_TOKEN"
 
-    package enum ReleaseChannel: String {
-        case stable
-        case beta
+    package typealias ReleaseChannel = AgentStudioDataPathPolicy.ReleaseChannel
 
-        package static var current: Self {
-            guard let rawValue = Bundle.main.object(forInfoDictionaryKey: "AgentStudioReleaseChannel") as? String else {
-                return .stable
-            }
-            return Self(rawValue: rawValue) ?? .stable
-        }
-    }
-
-    package static var isDebugBuild: Bool {
-        #if DEBUG
-            true
-        #else
-            false
-        #endif
-    }
+    package static var isDebugBuild: Bool { AgentStudioDataPathPolicy.isDebugBuild }
 
     package static func allowsDebugHarnessEnvironmentOverrides(
         environment: [String: String] = ProcessInfo.processInfo.environment,
@@ -47,16 +32,9 @@ package enum AppDataPaths {
         isDebugBuild: Bool = Self.isDebugBuild,
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> URL {
-        if let override = environment[dataDirectoryEnvironmentKey]?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-            !override.isEmpty
-        {
-            return expandPath(override, homeDirectory: homeDirectory).standardized
-        }
-
-        let baseName = rootDirectoryName(releaseChannel: releaseChannel, isDebugBuild: isDebugBuild)
-        // Keep normalization lexical: standardizedFileURL can infer directory-ness from disk.
-        return homeDirectory.appending(path: baseName, directoryHint: .isDirectory).standardized
+        AgentStudioDataPathPolicy.rootDirectory(
+            environment: environment, releaseChannel: releaseChannel, isDebugBuild: isDebugBuild,
+            homeDirectory: homeDirectory)
     }
 
     package static func globalPreferencesURL(
@@ -151,29 +129,12 @@ package enum AppDataPaths {
         .standardized
     }
 
-    private static func expandPath(_ rawPath: String, homeDirectory: URL) -> URL {
-        if rawPath == "~" {
-            return homeDirectory
-        }
+}
 
-        if rawPath.hasPrefix("~/") {
-            let relativePath = String(rawPath.dropFirst(2))
-            return homeDirectory.appending(path: relativePath, directoryHint: .isDirectory)
-        }
-
-        return URL(filePath: rawPath, directoryHint: .isDirectory)
-    }
-
-    private static func rootDirectoryName(releaseChannel: ReleaseChannel, isDebugBuild: Bool) -> String {
-        if isDebugBuild {
-            return ".agentstudio-db"
-        }
-
-        switch releaseChannel {
-        case .stable:
-            return ".agentstudio"
-        case .beta:
-            return ".agent-studio-b"
-        }
+extension AgentStudioDataPathPolicy.ReleaseChannel {
+    package static var current: Self {
+        Self(
+            infoValue: Bundle.main.object(forInfoDictionaryKey: AgentStudioDataPathPolicy.releaseChannelInfoKey)
+                as? String)
     }
 }

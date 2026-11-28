@@ -44,6 +44,8 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
     public let channel: AgentStudioIPCChannel
     public let principalRegistry: AgentStudioIPCPrincipalRegistry
     public let grantLedger: GrantLedger
+    let timedGrantLedger: IPCTimedGrantLedger
+    package let actionApprovalBroker: ActionApprovalBroker
 
     private let listener: UnixSocketListener
     private let methodRegistry: AppIPCMethodRegistry
@@ -70,6 +72,7 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
     /// completion (in `unregisterConnection`) removes its entry, so
     /// `joinConnectionHandlers()` can prove every handler has drained.
     private var connectionHandlerTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
+    private var approvalShutdown: Task<Void, Never>?
 
     package init(
         service: AgentStudioAppIPCService,
@@ -95,6 +98,9 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
         self.methodRegistry = service.methodRegistry
         self.principalRegistry = principalRegistry
         self.grantLedger = principalRegistry.grantLedger
+        let timedGrantLedger = IPCTimedGrantLedger()
+        self.timedGrantLedger = timedGrantLedger
+        self.actionApprovalBroker = ActionApprovalBroker(grantLedger: timedGrantLedger)
         self.authenticator = AgentStudioIPCAuthenticator(registry: principalRegistry)
         self.credentialPersistenceLane = AgentStudioIPCCredentialPersistenceLane(
             continuityPort: credentialContinuityPort
@@ -165,6 +171,7 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
 
     public func stop() {
         markStopping()
+        stopApprovals()
         principalRegistry.shutdown()
         stopListenerAndConnections()
         principalRegistry.revokeAllGrants()
@@ -178,6 +185,7 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
     /// caller may run it before persisting other state.
     package func stopAcceptingConnections() {
         markStopping()
+        stopApprovals()
         let shutdownSnapshot = principalRegistry.beginGracefulShutdownAndSnapshotUnsavedCredentials()
         schedulePersistence(of: shutdownSnapshot)
         stopListenerAndConnections()
@@ -212,6 +220,8 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
 
     package func finalRevokePrincipals(boundToPaneID paneID: UUID) {
         principalRegistry.finalRevokePane(paneID)
+        let broker = actionApprovalBroker
+        Task { await broker.retire(originPaneId: paneID) }
         closeConnections(boundToPaneID: paneID.uuidString)
         credentialPersistenceLane.enqueueFinalRevoke(paneID: paneID)
     }
@@ -288,7 +298,7 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
             throw AgentStudioAppIPCRequestError.methodNotFound
         }
         if connectionState.principal == nil, !connectionState.authenticationFailed,
-            request.method != "auth.login", allowsUnsafeDebugNoAuthentication
+            !AgentStudioIPCPreAuthMethods.isAuthentication(request.method), allowsUnsafeDebugNoAuthentication
         {
             let principal = IPCPrincipal(
                 principalId: UUIDv7.generate(), runtimeId: service.configuration.runtimeId,
@@ -304,19 +314,13 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
             connectionState.setAuthenticatedContext(context)
         }
         if let authenticatedContext = connectionState.authenticatedContext,
-            request.method != "auth.login",
             !AgentStudioIPCPreAuthMethods.isAllowed(request.method),
             !isExplicitUnsafeNoAuthenticationContext(authenticatedContext),
             !(await principalRegistry.contextRemainsAuthorized(authenticatedContext))
         {
             throw AgentStudioAppIPCRequestError.unauthenticated
         }
-        if let principal = connectionState.principal, case .spawnedPaneAgent = principal.kind,
-            let refusal = authorizationService.paneAgentRoutingRefusal(
-                methodName: request.method, parameters: request.params)
-        {
-            throw refusal
-        }
+        try checkAgentRouting(request, principal: connectionState.principal)
         guard let registration else { throw AgentStudioAppIPCRequestError.methodNotFound }
         // The descriptor declares whether a method runs before authentication, the
         // same source the typed registration enforces; only status intent may use a claim.
@@ -349,7 +353,15 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
             },
             replyEnvelopeOverheadBytes: replyEnvelopeOverheadBytes,
             paneClaimAdmission: service.ports.paneClaimAdmission, runtimeId: service.configuration.runtimeId,
-            peerProcess: connectionState.peerProcess
+            peerProcess: connectionState.peerProcess,
+            claimLocalSession: { [self] params in
+                try await establishAuthentication(connection: connection, connectionState: connectionState) {
+                    try await claimedContext(params)
+                }
+            },
+            actionApprovalBroker: actionApprovalBroker, timedGrantLedger: timedGrantLedger,
+            actionPolicy: AppIPCActionPolicy(
+                queryPort: service.ports.queryPort, ownPaneScopePort: service.ports.ownPaneScopePort)
         )
         let tools = AppIPCTargetResolutionTools { [self] rawHandle in
             try await canonicalHandle(fromRawHandle: rawHandle, principal: context.principal)
@@ -373,10 +385,82 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
         _ params: IPCAuthLoginParams, connection: UnixSocketConnection,
         connectionState: AgentStudioAppIPCConnectionState
     ) async throws -> IPCAuthStatusResult {
-        do {
-            let authenticatedContext = try await authenticator.login(
+        try await establishAuthentication(connection: connection, connectionState: connectionState) {
+            if let grant = await timedGrantLedger.authenticate(token: params.token, claim: params.claim) {
+                return try await localSessionContext(claim: params.claim, paneToken: params.paneToken, grant: grant)
+            }
+            let context = try await authenticator.login(
                 subjectToken: AgentStudioIPCSubjectToken(rawValue: params.token)
             ).authenticatedContext
+            return context.withSession(claim: params.claim, grant: nil)
+        }
+    }
+
+    private func checkAgentRouting(_ request: JSONRPCRequest, principal: IPCPrincipal?) throws {
+        guard let principal else { return }
+        switch principal.kind {
+        case .spawnedPaneAgent, .sameUIDLocal:
+            if let refusal = methodRegistry.agentDiagnosticRefusal(
+                methodName: request.method, parameters: request.params)
+            {
+                throw refusal
+            }
+        case .automationClient, .futureMCPClient, .unsafeDebugClient, .paneClaim:
+            return
+        }
+        if case .spawnedPaneAgent = principal.kind,
+            !AppIPCActionPolicy.guardedMethods.contains(request.method),
+            !AppIPCActionPolicy.actionControlMethods.contains(request.method),
+            request.method != AppIPCMethodNames.commandExecute,
+            let refusal = authorizationService.paneAgentRoutingRefusal(
+                methodName: request.method, parameters: request.params)
+        {
+            throw refusal
+        }
+    }
+
+    private func claimedContext(_ params: IPCClaimLocalSessionParams) async throws -> AgentStudioIPCAuthenticatedContext
+    {
+        let grant: IPCTimedGrantLedger.ActiveGrant?
+        if let token = params.sessionToken {
+            guard let authenticatedGrant = await timedGrantLedger.authenticate(token: token, claim: params.claim) else {
+                throw AgentStudioIPCAuthenticationError(reason: .unauthenticated)
+            }
+            grant = authenticatedGrant
+        } else {
+            grant = nil
+        }
+        return try await localSessionContext(claim: params.claim, paneToken: params.paneToken, grant: grant)
+    }
+
+    private func localSessionContext(
+        claim: IPCSessionClaim?, paneToken: String?, grant: IPCTimedGrantLedger.ActiveGrant?
+    ) async throws -> AgentStudioIPCAuthenticatedContext {
+        let context: AgentStudioIPCAuthenticatedContext
+        if let paneToken {
+            context = try await authenticator.login(
+                subjectToken: AgentStudioIPCSubjectToken(rawValue: paneToken)
+            ).authenticatedContext
+            guard case .spawnedPaneAgent(let paneId, _) = context.principal.kind,
+                grant == nil || grant?.originPaneId == UUID(uuidString: paneId)
+            else {
+                principalRegistry.releaseLease(context)
+                throw AgentStudioIPCAuthenticationError(reason: .unauthenticated)
+            }
+        } else {
+            context = try principalRegistry.localSessionContext()
+        }
+        return context.withSession(
+            claim: claim,
+            grant: grant.map { IPCAuthenticatedSessionGrant(key: $0.grant.sessionKey, originPaneId: $0.originPaneId) })
+    }
+
+    private func establishAuthentication(
+        connection: UnixSocketConnection, connectionState: AgentStudioAppIPCConnectionState,
+        resolve: () async throws -> AgentStudioIPCAuthenticatedContext
+    ) async throws -> IPCAuthStatusResult {
+        do {
+            let authenticatedContext = try await resolve()
             guard authenticatedContextIsAllowedOnChannel(authenticatedContext) else {
                 principalRegistry.releaseLease(authenticatedContext)
                 throw AgentStudioIPCAuthenticationError(reason: .unauthenticated)
@@ -392,7 +476,10 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
                 schedulePersistence(of: [candidate])
             }
             let principal = authenticatedContext.principal
-            let readThrough = await cliStoreReadThroughPort?.readThrough()
+            let readThrough: IPCCLIStoreReadThrough? =
+                if case .sameUIDLocal = principal.kind {
+                    nil
+                } else { await cliStoreReadThroughPort?.readThrough() }
             return .authenticated(
                 principalId: principal.principalId, runtimeId: principal.runtimeId,
                 accessMode: principal.accessMode, cliStoreReadThrough: readThrough)
@@ -513,7 +600,7 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
         _ context: AgentStudioIPCAuthenticatedContext
     ) -> Bool {
         switch context.principal.kind {
-        case .spawnedPaneAgent:
+        case .spawnedPaneAgent, .sameUIDLocal:
             true
         case .paneClaim:
             false
@@ -576,6 +663,17 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
         for task in tasks {
             await task.value
         }
+        let shutdown = lifecycleLock.withLock { approvalShutdown }
+        await shutdown?.value
+    }
+
+    private func stopApprovals() {
+        let broker = actionApprovalBroker
+        lifecycleLock.withLock {
+            if approvalShutdown == nil {
+                approvalShutdown = Task { await broker.shutdown() }
+            }
+        }
     }
 
     /// Test-observable count of connection handlers still tracked, so
@@ -623,6 +721,8 @@ extension IPCPrincipal {
         switch kind {
         case .spawnedPaneAgent(let boundPaneId, _):
             boundPaneId == paneId
+        case .sameUIDLocal:
+            sessionGrant?.originPaneId == UUID(uuidString: paneId)
         case .automationClient, .futureMCPClient, .unsafeDebugClient, .paneClaim:
             false
         }
@@ -632,7 +732,7 @@ extension IPCPrincipal {
         switch kind {
         case .spawnedPaneAgent(let boundPaneId, let boundWorkspaceID):
             boundPaneId == paneId && boundWorkspaceID == workspaceID
-        case .automationClient, .futureMCPClient, .unsafeDebugClient, .paneClaim:
+        case .automationClient, .futureMCPClient, .unsafeDebugClient, .paneClaim, .sameUIDLocal:
             false
         }
     }

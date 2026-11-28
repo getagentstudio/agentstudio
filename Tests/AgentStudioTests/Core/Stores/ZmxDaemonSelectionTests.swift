@@ -16,6 +16,24 @@ struct ZmxDaemonSelectionTests {
         #expect(actual.pid == 42)
     }
 
+    @Test("the reviewed endpoint carries the daemon and its unique PTY leader incarnations")
+    func verifiedSessionIncludesLeader() throws {
+        let unrelatedGroup = Self.evidence(pid: 44, parent: 42, group: 42)
+        let actual = try ZmxIncompatibleSessionStop.selectVerifiedSession(
+            processes: [creator, daemon, leader, unrelatedGroup], holders: [daemon])
+        #expect(actual.daemon == daemon.incarnation)
+        #expect(actual.terminalLeader == leader.incarnation)
+    }
+
+    @Test("two independent groups under the listener make the PTY leader ambiguous")
+    func ambiguousLeaderCannotBeReviewed() throws {
+        let secondLeader = Self.evidence(pid: 44, parent: 42, group: 44)
+        #expect(throws: ZmxSessionControlFailure.processUnverifiable) {
+            try ZmxIncompatibleSessionStop.selectVerifiedSession(
+                processes: [creator, daemon, leader, secondLeader], holders: [daemon])
+        }
+    }
+
     @Test("an uninspectable owned process prevents verification")
     func failedProcessInspectionRefuses() {
         #expect(throws: ZmxSessionControlFailure.processUnverifiable) {

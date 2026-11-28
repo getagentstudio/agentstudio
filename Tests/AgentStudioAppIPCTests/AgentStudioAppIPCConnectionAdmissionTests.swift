@@ -1,5 +1,6 @@
 import AgentStudioAppIPC
 import AgentStudioIPCTransport
+import AgentStudioInfrastructure
 import AgentStudioProgrammaticControl
 import AgentStudioTestHarness
 import Foundation
@@ -7,6 +8,80 @@ import Testing
 
 @Suite("App IPC connection admission")
 struct AgentStudioAppIPCConnectionAdmissionTests {
+    @Test("A same-user caller can claim a connection and discover workspaces without a pane credential")
+    func localClaimAllowsDiscovery() async throws {
+        try await withLiveServer(
+            makeFixture: { try LiveServerFixture() },
+            body: { fixture in
+                try fixture.server.start()
+                let connection = try await connectWithoutBlockingCooperativePool(
+                    socketPath: fixture.paths.socketURL.path)
+                defer { connection.close() }
+                var reader = TestFrameReader()
+
+                try await sendRequestWithoutBlockingCooperativePool(
+                    connection: connection,
+                    request: JSONRPCClientRequest(
+                        id: .number(1), method: "auth.claimLocalSession", params: .object([:])))
+                let login = try await reader.receiveResponseWithoutBlockingMainActor(connection: connection)
+                #expect(login.error == nil)
+
+                try await sendRequestWithoutBlockingCooperativePool(
+                    connection: connection, request: connectionContractRequest("workspace.list", id: 2))
+                let discovery = try await reader.receiveResponseWithoutBlockingMainActor(connection: connection)
+                #expect(discovery.id == .number(2))
+                #expect(discovery.error == nil)
+                let result = try #require(discovery.result)
+                _ = try JSONDecoder().decode(IPCWorkspaceListResult.self, from: JSONEncoder().encode(result))
+            })
+    }
+
+    @Test("A pane-less terminal read reports pending approval before its result")
+    func guardedReadPublishesPendingBeforeResult() async throws {
+        let paneId = UUIDv7.generate()
+        let workspaceId = UUIDv7.generate()
+        let pane = IPCPaneSummary(
+            id: paneId, ordinal: 1, contentKind: .terminal, residency: .active,
+            tabId: UUIDv7.generate(), repoId: nil, worktreeId: nil, isActive: true, isDrawerChild: false)
+        try await withLiveServer(
+            makeFixture: {
+                try LiveServerFixture(
+                    channel: .stable, panes: [pane], queryPort: FakeQueryPort(panes: [pane], workspaceId: workspaceId),
+                    runtimePort: FakeRuntimePort(successfulPaneId: paneId))
+            },
+            body: { fixture in
+                try fixture.server.start()
+                let connection = try await connectWithoutBlockingCooperativePool(
+                    socketPath: fixture.paths.socketURL.path)
+                defer { connection.close() }
+                var reader = TestFrameReader()
+                try await sendRequestWithoutBlockingCooperativePool(
+                    connection: connection,
+                    request: JSONRPCClientRequest(
+                        id: .number(1), method: "auth.claimLocalSession", params: .object([:])))
+                #expect(try await reader.receiveResponseWithoutBlockingMainActor(connection: connection).error == nil)
+
+                try await sendRequestWithoutBlockingCooperativePool(
+                    connection: connection,
+                    request: JSONRPCClientRequest(
+                        id: .number(2), method: "terminal.status",
+                        params: .object(["handle": .string(paneId.uuidString)])))
+                let progress = try await reader.receiveApprovalProgress(connection: connection)
+                #expect(progress.workspaceId == workspaceId)
+                #expect((1...120).contains(progress.timeoutSeconds))
+
+                let decision = try await fixture.server.resolveActionApproval(
+                    requestId: progress.requestId, decision: .approveOnce)
+                #expect(decision == .approveOnce)
+                let reply = try await reader.receiveResponseWithoutBlockingMainActor(connection: connection)
+                #expect(reply.id == .number(2))
+                #expect(reply.error == nil)
+                let result = try #require(reply.result)
+                let status = try JSONDecoder().decode(IPCTerminalStatusResult.self, from: JSONEncoder().encode(result))
+                #expect(status.paneId == paneId)
+            })
+    }
+
     @Test("write-side EOF drains accepted reply bytes before the server closes")
     func halfClosePreservesLegacyReplyBytes() async throws {
         let heldWrite = HeldStep<Data>("half-closed peer's accepted reply on the I/O queue")

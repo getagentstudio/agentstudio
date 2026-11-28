@@ -105,14 +105,14 @@ struct ResumeReadinessSchedulerTests {
     func duplicateReleaseIsInert() async throws {
         let descriptor = resumeReadinessDescriptor()
         let base = try resumeReadinessBasePlan(descriptor)
-        let invocation = ResumeInvocation(
-            provider: .codex, sessionId: try ProviderSessionId(rawValue: UUIDv7.generate().uuidString))
+        let sessionId = try ProviderSessionId(rawValue: UUIDv7.generate().uuidString)
+        let invocation = ResumeInvocation(provider: .codex, sessionId: sessionId)
         let decided = TerminalColdRestorePlanBuilder.applyingResumeEvidence(
             .interruptedCandidate(invocation),
-            providerIdentifier: "codex", providerSessionId: invocation.sessionId.rawValue, to: base)
+            providerIdentifier: "codex", providerSessionId: sessionId.rawValue, to: base)
         let deadline = TerminalColdRestorePlanBuilder.applyingResumeEvidence(
             .unknown(.reportsNotRead),
-            providerIdentifier: "codex", providerSessionId: invocation.sessionId.rawValue, to: base)
+            providerIdentifier: "codex", providerSessionId: sessionId.rawValue, to: base)
         let port = try ResumeReadinessAdmissionPort(entries: [descriptor])
         let scheduler = await resumeReadinessScheduler(
             entries: [descriptor], port: port, kinds: [descriptor.paneID: .cold(base)])

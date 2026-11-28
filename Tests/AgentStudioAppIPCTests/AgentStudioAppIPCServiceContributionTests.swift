@@ -53,8 +53,8 @@ struct AgentStudioAppIPCServiceContributionTests {
             })
     }
 
-    @Test("typed pane snapshot reaches a pane agent's own pane and refuses another pane by name")
-    func typedPaneSnapshotAdmitsOnlyTheAgentsOwnPane() async throws {
+    @Test("typed pane snapshot exposes metadata for the caller's pane and another pane")
+    func typedPaneSnapshotAdmitsExplicitDiscovery() async throws {
         let ownPaneId = UUIDv7.generate()
         let otherPaneId = UUIDv7.generate()
         let queryPort = RecordingSnapshotQueryPort(
@@ -73,11 +73,8 @@ struct AgentStudioAppIPCServiceContributionTests {
 
                 #expect(own.error == nil)
                 #expect(try decodeResponseResult(IPCPaneSnapshotResult.self, from: own).pane.id == ownPaneId)
-                #expect(other.result == nil)
-                #expect(other.error?.code == -32_011)
-                #expect(
-                    other.error?.data
-                        == .object(["reason": .string("notYetAllowed"), "name": .string("pane.snapshot")]))
+                #expect(other.error == nil)
+                #expect(try decodeResponseResult(IPCPaneSnapshotResult.self, from: other).pane.id == otherPaneId)
             })
     }
 

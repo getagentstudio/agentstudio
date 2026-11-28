@@ -25,20 +25,36 @@ package struct ProviderSessionId: Equatable, Hashable, Sendable {
 
 package enum ProviderSessionIdError: Error { case invalidUUID }
 
-// The agent-resume argv run before the fresh login shell's interactive handoff.
-package struct ResumeInvocation: Equatable, Sendable {
-    /// The command line the shell runs before the interactive handoff.
-    package let argv: [String]
-    package let provider: ResumeProvider
-    package let sessionId: ProviderSessionId
+package enum DetectedResumeTool: String, Codable, Sendable {
+    case claude, codex, agy, cursor, ssh
+}
+
+/// The invocation that runs before the fresh login shell's interactive handoff.
+package enum ResumeInvocation: Equatable, Sendable {
+    case providerSession(provider: ResumeProvider, sessionId: ProviderSessionId, argv: [String])
+    case detectedCommand(tool: DetectedResumeTool, argv: [String], cwd: String)
+    case cliLaunch(label: String, argv: [String], cwd: String)
 
     package init(provider: ResumeProvider, sessionId: ProviderSessionId) {
-        self.provider = provider
-        self.sessionId = sessionId
         // Codex 0.163 defaults to a shared app-server daemon (daemon_auto_start on) running
         // the agent outside the pane, so --no-daemon keeps a bound session's resume pane-local.
-        argv =
+        let argv =
             provider == .claudeCode
             ? ["claude", "--resume", sessionId.rawValue] : ["codex", "resume", "--no-daemon", sessionId.rawValue]
+        self = .providerSession(provider: provider, sessionId: sessionId, argv: argv)
+    }
+
+    package var argv: [String] {
+        switch self {
+        case .providerSession(_, _, let argv), .detectedCommand(_, let argv, _), .cliLaunch(_, let argv, _): argv
+        }
+    }
+
+    package var label: String {
+        switch self {
+        case .providerSession(let provider, _, _): provider.displayName
+        case .detectedCommand(let tool, _, _): tool.rawValue
+        case .cliLaunch(let label, _, _): label
+        }
     }
 }

@@ -49,7 +49,7 @@ enum IPCAuthLoginMethodSyntax: CaseIterable {
     var inputDescription: String {
         switch self {
         case .resolvedCredential:
-            "\(commandLine) uses the resolved credential: the pane's inherited token, or a raw token from agentstudio --token-stdin \(Self.methodName)."
+            "\(commandLine) uses the resolved session or pane credential. Supply a raw token with agentstudio --token-stdin \(Self.methodName)."
         case .jsonStandardInput:
             "\(commandLine) reads the JSON parameter object from standard input."
         }
@@ -65,11 +65,14 @@ package enum AgentStudioIPCClientArguments {
     package static func parseGlobal(
         _ arguments: [String],
         environment: [String: String],
+        now: Date = Date(),
+        sessionTokenCacheDirectory: URL? = nil,
         standardInputProvider: () throws -> Data
     ) throws -> IPCClientGlobalArguments {
         var index = 0
         var explicitSocketPath: String?
         var metadataURL: URL?
+        var explicitSessionID: String?
         var consumesTokenInput = false
         while index < arguments.count, arguments[index].hasPrefix("--") {
             let option = arguments[index]
@@ -79,6 +82,12 @@ package enum AgentStudioIPCClientArguments {
                 explicitSocketPath = try takeValue(arguments, index: &index)
             case "--metadata":
                 metadataURL = URL(fileURLWithPath: try takeValue(arguments, index: &index))
+            case "--session-id":
+                guard explicitSessionID == nil,
+                    let sessionID = try Self.nonblankSessionID(takeValue(arguments, index: &index)),
+                    !sessionID.hasPrefix("--")
+                else { throw invalidArguments() }
+                explicitSessionID = sessionID
             case "--token-stdin":
                 guard !consumesTokenInput else { throw invalidArguments() }
                 consumesTokenInput = true
@@ -87,10 +96,10 @@ package enum AgentStudioIPCClientArguments {
             }
         }
         guard index < arguments.count else { throw invalidArguments() }
-        let methodArguments = Array(arguments[index...])
-        if let method = methodArguments.first, PaneSessionReportingPolicy.isPaneReportingMethod(method),
-            PaneSessionReportingPolicy.isBackgroundSession(environment: environment)
-        {
+        let methodArguments = IPCControlCLIVerb.canonicalArguments(Array(arguments[index...]))
+        let method = methodArguments[0]
+        let isPaneReporting = PaneSessionReportingPolicy.isPaneReportingMethod(method)
+        if isPaneReporting, PaneSessionReportingPolicy.isBackgroundSession(environment: environment) {
             throw PaneCLICommandFailure.backgroundSession
         }
         guard !(consumesTokenInput && methodArguments.dropFirst().first == "--stdin") else {
@@ -104,20 +113,37 @@ package enum AgentStudioIPCClientArguments {
             ?? AgentStudioIPCClientDiscovery.socketPath(
                 explicitSocketPath: explicitSocketPath, environment: environment, metadataURL: metadataURL
             )
-        let token: String?
-        if consumesTokenInput {
-            guard
-                let value = String(data: try standardInputProvider(), encoding: .utf8)?
-                    .trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty
-            else { throw invalidArguments() }
-            token = value
+        let claim = callerClaim(explicitSessionID: explicitSessionID, environment: environment)
+        let stdinToken = try consumesTokenInput ? readToken(standardInputProvider) : nil
+        let paneToken = nonempty(environment["AGENTSTUDIO_PANE_TOKEN"])
+        let cache = IPCClientSessionTokenCache(socketPath: socket, claim: claim, directory: sessionTokenCacheDirectory)
+        let explicitSessionToken = nonempty(environment["AGENTSTUDIO_SESSION_TOKEN"])
+        let authentication: IPCClientSessionAuthentication?
+        let hasDebugEscrow = debugEscrowCredential != nil
+        // Legacy pane status claims need to reach the app without a principal.
+        let usesPaneReportingFallback = paneToken == nil && isPaneReporting
+        let isAnonymousPreAuth = claim == nil && (method == "system.ping" || method == "auth.status")
+        let canClaim =
+            !hasDebugEscrow && !usesPaneReportingFallback && !isAnonymousPreAuth
+            && (claim != nil || paneToken == nil)
+        if stdinToken != nil {
+            authentication = .stdin(claim: claim, paneToken: paneToken)
+        } else if let explicitSessionToken {
+            authentication = .claim(
+                claim, paneToken: paneToken, sessionToken: explicitSessionToken, usesCachedToken: false)
+        } else if canClaim {
+            let cachedToken = cache?.token(now: now)
+            authentication = .claim(
+                claim, paneToken: paneToken, sessionToken: cachedToken, usesCachedToken: cachedToken != nil)
         } else {
-            token = environment["AGENTSTUDIO_PANE_TOKEN"] ?? debugEscrowCredential?.token
+            authentication = nil
         }
         return IPCClientGlobalArguments(
-            configuration: .init(socketPath: socket, authToken: token),
+            configuration: .init(
+                socketPath: socket, authToken: stdinToken ?? paneToken ?? debugEscrowCredential?.token,
+                sessionAuthentication: authentication, sessionTokenCache: cache),
             methodArguments: methodArguments, consumesTokenInput: consumesTokenInput,
-            endpointCameFromDebugEscrow: debugEscrowCredential != nil
+            endpointCameFromDebugEscrow: hasDebugEscrow
         )
     }
 
@@ -141,13 +167,18 @@ package enum AgentStudioIPCClientArguments {
         correlationIDGenerator: @Sendable () -> UUID,
         standardInputProvider: () throws -> Data
     ) throws -> AgentStudioIPCClientInvocation {
+        if global.methodArguments.first == IPCClientSessionAuthentication.claimMethodName,
+            global.methodArguments != [IPCClientSessionAuthentication.claimMethodName, "--stdin"]
+        {
+            throw invalidArguments()
+        }
         if global.methodArguments.first == IPCAuthLoginMethodSyntax.methodName {
             guard let syntax = IPCAuthLoginMethodSyntax(arguments: global.methodArguments) else {
                 throw invalidArguments()
             }
             switch syntax {
             case .resolvedCredential:
-                guard let token = global.configuration.authToken,
+                guard let token = global.configuration.resolvedLoginToken,
                     let descriptor = descriptors.first(where: {
                         $0.metadata.name == IPCAuthLoginMethodSyntax.methodName
                     })
@@ -157,7 +188,7 @@ package enum AgentStudioIPCClientArguments {
                     descriptorInvocation: IPCDescriptorInvocation(
                         descriptor: descriptor,
                         normalizedParameters: descriptor.normalizeParameters(
-                            JSONEncoder().encode(IPCAuthLoginParams(token: token))),
+                            JSONEncoder().encode(global.configuration.loginParameters(token: token))),
                         presentation: .tooling))
             case .jsonStandardInput:
                 break
@@ -181,6 +212,38 @@ package enum AgentStudioIPCClientArguments {
         guard index < arguments.count else { throw invalidArguments() }
         defer { index += 1 }
         return arguments[index]
+    }
+
+    private static func callerClaim(explicitSessionID: String?, environment: [String: String]) -> IPCSessionClaim? {
+        let providerClaims = [
+            ("codex", "CODEX_THREAD_ID"), ("claude-code", "CLAUDE_CODE_SESSION_ID"),
+            ("cursor", "CURSOR_CONVERSATION_ID"), ("agy", "AGY_CONVERSATION_ID"),
+        ].compactMap { provider, variable in
+            nonblankSessionID(environment[variable]).map { IPCSessionClaim(provider: provider, sessionId: $0) }
+        }
+        let providerClaim = providerClaims.count == 1 ? providerClaims.first : nil
+        if let override = explicitSessionID ?? nonblankSessionID(environment["AGENTSTUDIO_AGENT_SESSION_ID"]) {
+            return IPCSessionClaim(provider: providerClaim?.provider ?? "local", sessionId: override)
+        }
+        // A nested provider can inherit its parent's session variable. An
+        // ambiguous environment must not silently reuse either named grant.
+        return providerClaim
+    }
+
+    private static func readToken(_ standardInputProvider: () throws -> Data) throws -> String {
+        guard let token = nonempty(String(data: try standardInputProvider(), encoding: .utf8)) else {
+            throw invalidArguments()
+        }
+        return token
+    }
+
+    private static func nonblankSessionID(_ value: String?) -> String? {
+        nonempty(value) == nil ? nil : value
+    }
+
+    private static func nonempty(_ value: String?) -> String? {
+        guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+        return value
     }
 
     private static func invalidArguments() -> AgentStudioIPCClientError {

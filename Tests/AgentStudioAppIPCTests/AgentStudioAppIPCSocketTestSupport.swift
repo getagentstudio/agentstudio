@@ -263,6 +263,21 @@ struct TestFrameReader {
     }
 }
 
+extension TestFrameReader {
+    mutating func receiveApprovalProgress(connection: UnixSocketConnection) async throws -> IPCActionApprovalPending {
+        let frame = try await receiveFrameWithoutBlockingCooperativePool(connection: connection)
+        let frameJSON = try JSONDecoder().decode(JSONValue.self, from: Data(frame.utf8))
+        let isPendingEvent =
+            if case .object(let fields) = frameJSON {
+                fields["method"] == .string(IPCActionApprovalPending.methodName) && fields["id"] == nil
+            } else { false }
+        try #require(isPendingEvent, "Expected approval progress, received \(frame)")
+        let event = try JSONRPCCodec.decodeRequest(frame, maxBytes: 65_536)
+        let payload = try #require(event.params)
+        return try JSONDecoder().decode(IPCActionApprovalPending.self, from: JSONEncoder().encode(payload))
+    }
+}
+
 /// `AgentStudioIPCClient` is synchronous: every call sends a frame and then
 /// blocks in `UnixSocketConnection.receive` until the app answers. From a test
 /// body that block lands on the cooperative executor, which is where the

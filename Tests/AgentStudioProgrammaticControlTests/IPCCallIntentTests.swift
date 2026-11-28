@@ -12,11 +12,13 @@ struct IPCCallIntentTests {
             .identity: ["session.event", "session.refusal"],
             .message: ["pane.message.send", "pane.message.ask", "pane.message.withdraw"],
             .read: [
-                "pane.list", "pane.current", "pane.snapshot", "terminal.status", "terminal.snapshot", "terminal.wait",
+                "tab.list", "pane.list", "pane.current", "pane.snapshot", "terminal.status", "terminal.snapshot",
+                "terminal.wait",
                 "pane.message.changes", "pane.context.get", "session.query", "bridge.diff.getPackage",
                 "bridge.diff.renderState", "bridge.fileView.getContent", "window.render",
             ],
             .control: [
+                "actions.run", "actions.status", "auth.claimLocalSession", "pane.restore", "pane.start",
                 "auth.login", "auth.status", "bridge.diff.collapseFile", "bridge.diff.expandFile", "bridge.diff.load",
                 "bridge.diff.refresh", "bridge.diff.scrollToFile", "bridge.diff.selectFile",
                 "bridge.fileTree.revealPath",

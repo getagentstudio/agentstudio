@@ -68,7 +68,10 @@ struct AgentStudioAppIPCConnectionReader: Sendable {
                             hasWaitingChild = false
                         }
 
-                        if methodRegistry.registration(named: request.method)?.execution == .waitsBesideReader {
+                        if methodRegistry.registration(named: request.method)?.execution == .waitsBesideReader
+                            || AppIPCActionPolicy.guardedMethods.contains(request.method)
+                            || request.method == AppIPCMethodNames.commandExecute
+                        {
                             connectionState.beginWaitingRequest()
                             hasWaitingChild = true
                             taskGroup.addTask { [self] in

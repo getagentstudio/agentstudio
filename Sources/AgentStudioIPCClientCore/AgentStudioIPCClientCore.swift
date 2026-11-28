@@ -5,6 +5,7 @@ import Foundation
 package struct AgentStudioIPCClient: Sendable {
     package let configuration: AgentStudioIPCClientConfiguration
     private let descriptors: [IPCAnyMethodDescriptor]
+    private let onApprovalPending: @Sendable (IPCActionApprovalPending) -> Void
     private let onCallCompletion: @Sendable (IPCCLIStoreReadThrough?) -> Void
     private let deadline: CallDeadline?
 
@@ -12,11 +13,13 @@ package struct AgentStudioIPCClient: Sendable {
         configuration: AgentStudioIPCClientConfiguration,
         descriptors: [IPCAnyMethodDescriptor],
         deadline: CallDeadline? = nil,
+        onApprovalPending: @escaping @Sendable (IPCActionApprovalPending) -> Void = { _ in },
         onCallCompletion: @escaping @Sendable (IPCCLIStoreReadThrough?) -> Void = { _ in }
     ) {
         self.configuration = configuration
         self.descriptors = descriptors
         self.deadline = deadline
+        self.onApprovalPending = onApprovalPending
         self.onCallCompletion = onCallCompletion
     }
 
@@ -55,14 +58,12 @@ package struct AgentStudioIPCClient: Sendable {
             throw failure(.notSubmitted, .localRequestEncoding)
         }
         let prepared = try prepareExchange(invocation, requestID: requestID)
-        let connection = try connect()
-        var readThrough: IPCCLIStoreReadThrough?
+        let (connection, reader, authenticatedReadThrough) = try authenticatedConnection(prepared)
+        var readThrough = authenticatedReadThrough
         defer {
             connection.close()
             onCallCompletion(readThrough)
         }
-        var reader = AgentStudioIPCClientFrameReader(maxFrameBytes: configuration.maxResponseFrameBytes)
-        readThrough = try authenticateIfNeeded(prepared, connection: connection, reader: &reader)
         var exchange = IPCAuthenticatedExchange(
             owner: self, connection: connection, reader: reader,
             requestID: prepared.commandRequestID, firstInvocation: invocation, firstFrame: prepared.commandFrame,
@@ -80,14 +81,12 @@ package struct AgentStudioIPCClient: Sendable {
             throw failure(.notSubmitted, .localRequestEncoding)
         }
         let exchange = try prepareExchange(invocation, requestID: requestID)
-        let connection = try connect()
-        var readThrough: IPCCLIStoreReadThrough?
+        let (connection, authenticatedReader, readThrough) = try authenticatedConnection(exchange)
         defer {
             connection.close()
             onCallCompletion(readThrough)
         }
-        var reader = AgentStudioIPCClientFrameReader(maxFrameBytes: configuration.maxResponseFrameBytes)
-        readThrough = try authenticateIfNeeded(exchange, connection: connection, reader: &reader)
+        var reader = authenticatedReader
         try submit(exchange.commandFrame, connection: connection)
         let initial = try receiveResponse(id: exchange.commandRequestID, connection: connection, reader: &reader)
         switch try normalizedResponse(initial, descriptor: invocation.descriptor, requestID: exchange.commandRequestID)
@@ -156,14 +155,12 @@ package struct AgentStudioIPCClient: Sendable {
         let exchange = PreparedDescriptorExchange(
             commandFrame: frame, commandRequestID: commandID, authentication: authentication
         )
-        let connection = try connect()
-        var readThrough: IPCCLIStoreReadThrough?
+        let (connection, authenticatedReader, readThrough) = try authenticatedConnection(exchange)
         defer {
             connection.close()
             onCallCompletion(readThrough)
         }
-        var reader = AgentStudioIPCClientFrameReader(maxFrameBytes: configuration.maxResponseFrameBytes)
-        readThrough = try authenticateIfNeeded(exchange, connection: connection, reader: &reader)
+        var reader = authenticatedReader
         try submit(frame, connection: connection)
         let responseFrame: String
         do { responseFrame = try reader.receiveFrame(connection: connection) } catch {
@@ -200,34 +197,87 @@ package struct AgentStudioIPCClient: Sendable {
 
     private func authenticationExchange(requestID: Int, forMethod method: String) throws -> DescriptorAuthentication? {
         guard requestID > 0, requestID < Int.max else { throw failure(.notSubmitted, .localRequestEncoding) }
-        guard let token = configuration.authToken, method != "auth.login" else { return nil }
-        let matches = descriptors.filter { $0.metadata.name == "auth.login" }
+        guard let authenticationMethod = configuration.authenticationMethod,
+            method != IPCAuthLoginMethodSyntax.methodName, method != IPCClientSessionAuthentication.claimMethodName
+        else { return nil }
+        let matches = descriptors.filter { $0.metadata.name == authenticationMethod }
         guard matches.count == 1, let descriptor = matches.first else {
             throw failure(.notSubmitted, .authenticationResponse)
         }
         do {
-            let parameters = try descriptor.normalizeParameters(JSONEncoder().encode(IPCAuthLoginParams(token: token)))
-            let invocation = IPCDescriptorInvocation(
-                descriptor: descriptor, normalizedParameters: parameters, presentation: .tooling)
+            let encoder = JSONEncoder()
+            let parameters: Data
+            let fallback: Data?
+            switch configuration.sessionAuthentication {
+            case .claim(let claim, let paneToken, let sessionToken, let usesCachedToken):
+                parameters = try encoder.encode(
+                    IPCClaimLocalSessionParams(claim: claim, paneToken: paneToken, sessionToken: sessionToken))
+                fallback =
+                    try usesCachedToken
+                    ? encoder.encode(IPCClaimLocalSessionParams(claim: claim, paneToken: paneToken, sessionToken: nil))
+                    : nil
+            case .stdin, nil:
+                guard let token = configuration.authToken else { return nil }
+                parameters = try encoder.encode(configuration.loginParameters(token: token))
+                fallback = nil
+            }
             return try DescriptorAuthentication(
-                descriptor: descriptor,
-                requestID: requestID,
-                frame: NDJSONFrameEncoder.encode(
-                    requestFrame(invocation, requestID: requestID), maxFrameBytes: configuration.maxRequestFrameBytes
-                )
-            )
+                descriptor: descriptor, requestID: requestID,
+                frame: authenticationFrame(parameters, descriptor: descriptor, requestID: requestID),
+                fallbackFrame: fallback.map {
+                    try authenticationFrame($0, descriptor: descriptor, requestID: requestID)
+                })
         } catch { throw failure(.notSubmitted, .authenticationResponse) }
     }
 
+    private func authenticationFrame(
+        _ parameters: Data, descriptor: IPCAnyMethodDescriptor, requestID: Int
+    ) throws -> Data {
+        let invocation = try IPCDescriptorInvocation(
+            descriptor: descriptor, normalizedParameters: descriptor.normalizeParameters(parameters),
+            presentation: .tooling)
+        return try NDJSONFrameEncoder.encode(
+            requestFrame(invocation, requestID: requestID), maxFrameBytes: configuration.maxRequestFrameBytes)
+    }
+
+    private func authenticatedConnection(_ exchange: PreparedDescriptorExchange) throws
+        -> (UnixSocketConnection, AgentStudioIPCClientFrameReader, IPCCLIStoreReadThrough?)
+    {
+        func connectAndAuthenticate(frame: Data?) throws
+            -> (UnixSocketConnection, AgentStudioIPCClientFrameReader, IPCCLIStoreReadThrough?)
+        {
+            let connection = try connect()
+            var reader = AgentStudioIPCClientFrameReader(maxFrameBytes: configuration.maxResponseFrameBytes)
+            do {
+                let readThrough = try authenticateIfNeeded(
+                    exchange.authentication, frame: frame, connection: connection, reader: &reader)
+                return (connection, reader, readThrough)
+            } catch {
+                connection.close()
+                onCallCompletion(nil)
+                throw error
+            }
+        }
+
+        do {
+            return try connectAndAuthenticate(frame: exchange.authentication?.frame)
+        } catch let error as IPCDescriptorClientFailure where error.disposition == .authenticationRejected {
+            // Only an automatically reused token can be dropped after expiry,
+            // revocation, or app restart. No action request has reached the socket.
+            guard let fallback = exchange.authentication?.fallbackFrame else { throw error }
+            return try connectAndAuthenticate(frame: fallback)
+        }
+    }
+
     private func authenticateIfNeeded(
-        _ exchange: PreparedDescriptorExchange,
+        _ authentication: DescriptorAuthentication?, frame: Data?,
         connection: UnixSocketConnection,
         reader: inout AgentStudioIPCClientFrameReader
     ) throws -> IPCCLIStoreReadThrough? {
-        guard let authentication = exchange.authentication else { return nil }
+        guard let authentication, let frame else { return nil }
         let response: JSONRPCResponseMessage
         do {
-            try connection.send(authentication.frame)
+            try connection.send(frame)
             response = try receiveResponse(id: authentication.requestID, connection: connection, reader: &reader)
         } catch { throw failure(.notSubmitted, .authenticationTransport) }
         guard response.error == nil else { throw failure(.authenticationRejected, .authenticationResponse) }
@@ -256,11 +306,12 @@ package struct AgentStudioIPCClient: Sendable {
             )
         }
         do {
-            guard let result = response.result else { throw failure(.deliveryUncertain, .invalidResponse) }
+            guard var result = response.result else { throw failure(.deliveryUncertain, .invalidResponse) }
+            let handoff = try IPCLegacySessionGrantHandoff.extract(from: &result, method: descriptor.metadata.name)
             return try .success(
                 IPCDescriptorClientResponse(
                     descriptor: descriptor, requestID: requestID,
-                    normalizedResult: descriptor.normalizeResult(JSONEncoder().encode(result))
+                    normalizedResult: descriptor.normalizeResult(JSONEncoder().encode(result)), grantHandoff: handoff
                 ))
         } catch { throw failure(.deliveryUncertain, .invalidTypedResult) }
     }
@@ -281,11 +332,26 @@ package struct AgentStudioIPCClient: Sendable {
     }
 
     fileprivate func receiveResponse(
-        id: Int, connection: UnixSocketConnection, reader: inout AgentStudioIPCClientFrameReader
+        id: Int, connection: UnixSocketConnection, reader: inout AgentStudioIPCClientFrameReader,
+        reportsApprovalPending: Bool = false
     ) throws -> JSONRPCResponseMessage {
-        let frame: String
-        do { frame = try reader.receiveFrame(connection: connection) } catch {
-            throw failure(.deliveryUncertain, .commandResponseMissing)
+        func nextFrame() throws -> String {
+            do { return try reader.receiveFrame(connection: connection) } catch {
+                throw failure(.deliveryUncertain, .commandResponseMissing)
+            }
+        }
+        var frame = try nextFrame()
+        if reportsApprovalPending, let notification = try? JSONRPCCodec.decodeRequest(frame),
+            notification.id == nil, notification.method == IPCActionApprovalPending.methodName,
+            let parameters = notification.params
+        {
+            let pending: IPCActionApprovalPending
+            do {
+                pending = try JSONDecoder().decode(
+                    IPCActionApprovalPending.self, from: JSONEncoder().encode(parameters))
+            } catch { throw failure(.deliveryUncertain, .invalidResponse) }
+            onApprovalPending(pending)
+            frame = try nextFrame()
         }
         let response: JSONRPCResponseMessage
         do { response = try JSONRPCCodec.decodeResponse(frame) } catch {
@@ -308,6 +374,7 @@ private struct DescriptorAuthentication {
     let descriptor: IPCAnyMethodDescriptor
     let requestID: Int
     let frame: Data
+    let fallbackFrame: Data?
 }
 
 private struct PreparedDescriptorExchange {
@@ -377,9 +444,12 @@ package struct IPCAuthenticatedExchange {
                 maxFrameBytes: owner.configuration.maxRequestFrameBytes)
         }
         try owner.submit(frame, connection: connection)
-        let response = try owner.receiveResponse(id: requestID, connection: connection, reader: &reader)
+        let response = try owner.receiveResponse(
+            id: requestID, connection: connection, reader: &reader, reportsApprovalPending: true)
         let result = try owner.normalizedResponse(response, descriptor: invocation.descriptor, requestID: requestID)
-        if invocation.descriptor.metadata.name == "auth.login", case .success(let success) = result {
+        if [IPCAuthLoginMethodSyntax.methodName, IPCClientSessionAuthentication.claimMethodName]
+            .contains(invocation.descriptor.metadata.name), case .success(let success) = result
+        {
             let status = try JSONDecoder().decode(IPCAuthStatusResult.self, from: success.normalizedResult.data)
             if case .authenticated(_, _, _, let mark) = status { readThrough = mark }
         }

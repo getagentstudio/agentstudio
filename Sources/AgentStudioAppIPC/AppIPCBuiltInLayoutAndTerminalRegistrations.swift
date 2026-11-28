@@ -87,7 +87,7 @@ extension AppIPCBuiltInMethodRegistrations {
                 },
                 connectionHandler: { parameters, context, _ in
                     try await inputs.ports.layoutPort.closePane(
-                        parameters, ownPaneAssertion: AppIPCOwnPaneAssertion(principal: context.principal))
+                        parameters, ownPaneAssertion: context.ownPaneAssertion)
                 }
             ).erase(),
         ]
@@ -144,7 +144,7 @@ extension AppIPCBuiltInMethodRegistrations {
                 },
                 connectionHandler: { parameters, context, _ in
                     try await inputs.ports.layoutPort.addDrawerPane(
-                        parameters, ownPaneAssertion: AppIPCOwnPaneAssertion(principal: context.principal))
+                        parameters, ownPaneAssertion: context.ownPaneAssertion)
                 }
             ).erase(),
             AppIPCTypedMethodRegistration(
@@ -206,7 +206,7 @@ extension AppIPCBuiltInMethodRegistrations {
                         to: IPCHandle.parse(parameters.handle),
                         input: parameters.input,
                         correlationId: parameters.correlationId,
-                        ownPaneAssertion: AppIPCOwnPaneAssertion(principal: context.principal)
+                        ownPaneAssertion: context.ownPaneAssertion
                     )
                 }
             ).erase(),
@@ -241,7 +241,7 @@ extension AppIPCBuiltInMethodRegistrations {
                         condition: parameters.condition,
                         timeout: AppIPCBuiltInRegistrationSupport.duration(seconds: effective),
                         afterSequence: parameters.afterSequence,
-                        ownPaneAssertion: AppIPCOwnPaneAssertion(principal: context.principal)
+                        ownPaneAssertion: context.ownPaneAssertion
                     )
                     return IPCTerminalWaitResponse(
                         observation: observation, timeoutSeconds: effective,
@@ -271,7 +271,7 @@ extension AppIPCBuiltInMethodRegistrations {
             },
             connectionHandler: { parameters, context, _ in
                 try await handler(
-                    IPCHandle.parse(parameters.handle), AppIPCOwnPaneAssertion(principal: context.principal))
+                    IPCHandle.parse(parameters.handle), context.ownPaneAssertion)
             }
         ).erase()
     }

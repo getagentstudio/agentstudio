@@ -1,4 +1,5 @@
 import AgentStudioCLIStore
+import AgentStudioPrimitives
 import Foundation
 
 /// The ordering store's existing explicit or runtime-metadata discovery proofs.
@@ -16,7 +17,7 @@ struct CLIOrderingStoreLocation {
             return nil
         }
         let directory = URL(fileURLWithPath: socket).deletingLastPathComponent()
-        let discoveryURL = directory.appending(path: "runtime.json")
+        let discoveryURL = AgentStudioDataPathPolicy.ipcRuntimeMetadataURL(ipcDirectory: directory)
         let hasPointer = (try? FileManager.default.destinationOfSymbolicLink(atPath: discoveryURL.path)) != nil
         // A regular co-located document retains its existing path spelling.
         let metadataURL = hasPointer ? discoveryURL.resolvingSymlinksInPath() : discoveryURL

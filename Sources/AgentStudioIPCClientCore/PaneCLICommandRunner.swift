@@ -51,7 +51,8 @@ struct PaneCLICommandRunner: Sendable {
         let writer = writerClaim
         let inputs = IPCBuiltInMethodCatalogInputs(examples: .init(illustrativeIdentifier: props.identifierGenerator()))
         let descriptors = try IPCCompiledInvocationResolver().resolve(
-            arguments: global.methodArguments, authenticated: global.configuration.authToken != nil, inputs: inputs)
+            arguments: global.methodArguments, authenticationMethod: global.configuration.authenticationMethod,
+            inputs: inputs)
         let cleanup = CLIStoreCleanupHandler(
             environment: props.environment, now: props.now, migrationLockWaitBudget: { totalDeadline.remainingBudget })
         let completionMark = Mutex<IPCCLIStoreReadThrough?>(nil)

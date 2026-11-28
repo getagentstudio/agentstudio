@@ -1,3 +1,4 @@
+import AgentStudioIPCTransport
 import AgentStudioProgrammaticControl
 import Foundation
 
@@ -5,6 +6,38 @@ package struct IPCDescriptorClientResponse: Sendable {
     package let descriptor: IPCAnyMethodDescriptor
     package let requestID: Int
     package let normalizedResult: IPCValidatedJSON
+    let grantHandoff: IPCLegacySessionGrantHandoff?
+
+    func cliResult() throws -> Data {
+        guard let grantHandoff else { return normalizedResult.data }
+        guard case .object(var fields) = try JSONDecoder().decode(JSONValue.self, from: normalizedResult.data) else {
+            throw IPCDescriptorClientFailure(disposition: .deliveryUncertain, reason: .invalidTypedResult)
+        }
+        fields["grantedSessionToken"] = .string(grantHandoff.token)
+        fields["grantExpiresAt"] = .number(grantHandoff.expiresAt.timeIntervalSinceReferenceDate)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(JSONValue.object(fields))
+    }
+}
+
+/// A timed approval on an existing method adds a credential to its transport
+/// result. The method's typed result remains independently validated.
+struct IPCLegacySessionGrantHandoff: Sendable {
+    let token: String
+    let expiresAt: Date
+
+    static func extract(from result: inout JSONValue, method: String) throws -> Self? {
+        guard CLIPolicy.guardedLegacyMethods.contains(method), case .object(var fields) = result else { return nil }
+        let token = fields.removeValue(forKey: "grantedSessionToken")
+        let expiresAt = fields.removeValue(forKey: "grantExpiresAt")
+        guard token != nil || expiresAt != nil else { return nil }
+        guard case .string(let value) = token, !value.isEmpty,
+            case .number(let deadline) = expiresAt, deadline.isFinite
+        else { throw IPCDescriptorClientFailure(disposition: .deliveryUncertain, reason: .invalidTypedResult) }
+        result = .object(fields)
+        return Self(token: value, expiresAt: Date(timeIntervalSinceReferenceDate: deadline))
+    }
 }
 
 package enum IPCDescriptorClientCallResult: Sendable {

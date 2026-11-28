@@ -10,6 +10,7 @@ struct AgentStudioIPCQueryAdapter: AppIPCQueryPort, @unchecked Sendable {
     private let appVersion: String
     private let workspaceStore: WorkspaceStore
     private let paneActivityTime: PaneActivityTimeAtom
+    private let recoveryAdapter: AgentStudioIPCRecoveryAdapter?
     private let windowLifecycleReader: any WorkspaceWindowLifecycleReading
 
     init(
@@ -18,7 +19,8 @@ struct AgentStudioIPCQueryAdapter: AppIPCQueryPort, @unchecked Sendable {
         appVersion: String,
         workspaceStore: WorkspaceStore,
         paneActivityTime: PaneActivityTimeAtom,
-        windowLifecycleReader: any WorkspaceWindowLifecycleReading
+        windowLifecycleReader: any WorkspaceWindowLifecycleReading,
+        recoveryAdapter: AgentStudioIPCRecoveryAdapter? = nil
     ) {
         self.runtimeId = runtimeId
         self.accessMode = accessMode
@@ -26,6 +28,7 @@ struct AgentStudioIPCQueryAdapter: AppIPCQueryPort, @unchecked Sendable {
         self.workspaceStore = workspaceStore
         self.paneActivityTime = paneActivityTime
         self.windowLifecycleReader = windowLifecycleReader
+        self.recoveryAdapter = recoveryAdapter
     }
 
     func systemIdentify() throws -> IPCSystemIdentifyResult {
@@ -74,9 +77,35 @@ struct AgentStudioIPCQueryAdapter: AppIPCQueryPort, @unchecked Sendable {
         return IPCCurrentWorkspaceResult(workspace: workspaceSummary(isCurrent: true))
     }
 
+    func listTabs() throws -> IPCTabListResult {
+        let workspace = workspaceStore.programmaticControlSnapshot()
+        return IPCTabListResult(
+            tabs: workspace.tabs.enumerated().map { index, tab in
+                tabSummary(tab, ordinal: index + 1)
+            })
+    }
+
     func listPanes() throws -> IPCPaneListResult {
         let workspace = workspaceStore.programmaticControlSnapshot()
         return IPCPaneListResult(panes: paneSummaries(in: workspace))
+    }
+
+    func listPanesWithRecovery() async throws -> IPCPaneListResult {
+        let listed = try listPanes()
+        guard let recoveryAdapter else { return listed }
+        var summaries: [IPCPaneSummary] = []
+        summaries.reserveCapacity(listed.panes.count)
+        for pane in listed.panes {
+            let recovery = await recoveryAdapter.paneRecoverySnapshot(pane.id)
+            summaries.append(
+                IPCPaneSummary(
+                    id: pane.id, ordinal: pane.ordinal, contentKind: pane.contentKind, residency: pane.residency,
+                    tabId: pane.tabId, repoId: pane.repoId, worktreeId: pane.worktreeId, isActive: pane.isActive,
+                    isDrawerChild: pane.isDrawerChild, activity: pane.activity,
+                    recoveryState: recovery?.state, hasSavedScrollback: recovery?.hasSavedScrollback,
+                    detectedResumeLabel: recovery?.detectedResumeLabel))
+        }
+        return IPCPaneListResult(panes: summaries)
     }
 
     func currentPane() throws -> IPCPaneSnapshotResult {
@@ -115,7 +144,9 @@ struct AgentStudioIPCQueryAdapter: AppIPCQueryPort, @unchecked Sendable {
             throw AppIPCQueryError(reason: .targetNotFound)
         }
 
-        let tab = workspace.tabs.first { $0.id == pane.tabId }.map { tabSummary($0, in: workspace) }
+        let tab = workspace.tabs.firstIndex { $0.id == pane.tabId }.map { index in
+            tabSummary(workspace.tabs[index], ordinal: index + 1)
+        }
         return IPCPaneSnapshotResult(pane: pane, tab: tab, workspace: workspaceSummary(workspace, isCurrent: true))
     }
 
@@ -186,10 +217,9 @@ struct AgentStudioIPCQueryAdapter: AppIPCQueryPort, @unchecked Sendable {
 
     private func tabSummary(
         _ tab: ProgrammaticControlTabSnapshot,
-        in workspace: ProgrammaticControlWorkspaceSnapshot
+        ordinal: Int
     ) -> IPCTabSummary {
-        let ordinal = (workspace.tabs.firstIndex { $0.id == tab.id } ?? 0) + 1
-        return IPCTabSummary(
+        IPCTabSummary(
             id: tab.id,
             ordinal: ordinal,
             name: "",

@@ -18,9 +18,23 @@ package enum ScrollbackPerformanceObservation: Equatable, Sendable {
 
 package protocol ScrollbackPerformanceRecording: Sendable {
     func recordScrollbackPassObservation(_ observation: ScrollbackPerformanceObservation)
+    func recordPaneResumeCapture(duration: Duration, didFail: Bool)
+}
+
+extension ScrollbackPerformanceRecording {
+    package func recordPaneResumeCapture(duration: Duration, didFail: Bool) {}
 }
 
 extension AgentStudioPerformanceTraceRecorder: ScrollbackPerformanceRecording {
+    package func recordPaneResumeCapture(duration: Duration, didFail: Bool) {
+        recordDuration(
+            .scrollbackPass, duration: duration,
+            attributes: [
+                "agentstudio.performance.scrollback.pass.phase": .string("pane_resume_capture"),
+                "agentstudio.performance.scrollback.pane_resume.outcome": .string(didFail ? "failed" : "completed"),
+            ])
+    }
+
     package func recordScrollbackPassObservation(_ observation: ScrollbackPerformanceObservation) {
         switch observation {
         case .started(let reason):

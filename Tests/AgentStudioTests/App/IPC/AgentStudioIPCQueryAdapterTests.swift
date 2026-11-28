@@ -1,4 +1,5 @@
 import AgentStudioAppIPC
+import AgentStudioInfrastructure
 import AgentStudioProgrammaticControl
 import Foundation
 import Testing
@@ -58,6 +59,31 @@ struct AgentStudioIPCQueryAdapterTests {
         #expect(panes.first?.isActive == true)
         #expect(currentPane.pane.id == pane.id)
         #expect(currentPane.tab?.id == tab.id)
+    }
+
+    @Test("tab discovery preserves workspace order and includes an empty tab without a window")
+    func tabDiscoveryIncludesEmptyTabsWithoutExposingTheirNames() throws {
+        let store = makeWorkspaceStore()
+        let pane = store.createPane()
+        let terminalTab = Tab(paneId: pane.id, name: "Private terminal")
+        let emptyArrangement = PaneArrangement(id: UUIDv7.generate(), layout: Layout())
+        let emptyTab = Tab(
+            name: "Private empty tab", allPaneIds: [], arrangements: [emptyArrangement],
+            activeArrangementId: emptyArrangement.id)
+        store.appendTab(terminalTab)
+        store.appendTab(emptyTab)
+        store.setActiveTab(terminalTab.id)
+        let harness = try QueryAdapterHarness(store: store, windowSnapshot: .empty)
+
+        let result = try harness.adapter.listTabs()
+
+        #expect(
+            result.tabs == [
+                IPCTabSummary(
+                    id: terminalTab.id, ordinal: 1, name: "", paneIds: [pane.id], activePaneId: pane.id, isActive: true),
+                IPCTabSummary(
+                    id: emptyTab.id, ordinal: 2, name: "", paneIds: [], activePaneId: nil, isActive: false),
+            ])
     }
 
     @Test("a pane agent's snapshot of a drawer child that left its own pane is refused")

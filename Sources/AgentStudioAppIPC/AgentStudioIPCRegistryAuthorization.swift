@@ -91,6 +91,18 @@ package struct AppIPCMethodRegistry: Sendable {
         recognizedMethodsByName[methodName] != nil
     }
 
+    func agentDiagnosticRefusal(methodName: String, parameters: JSONValue?) -> AuthorizationError? {
+        if let method = recognizedMethodsByName[methodName], method.exposure == .debugTesting {
+            return .refusedForAgent(methodName)
+        }
+        guard methodName == AppIPCMethodNames.commandExecute,
+            case .object(let fields)? = parameters,
+            case .string(let commandId)? = fields["commandId"],
+            recognizedCommandsById[commandId]?.exposure == .debugTesting
+        else { return nil }
+        return .refusedForAgent(commandId)
+    }
+
     /// The command's agent eligibility on this channel. A command this channel
     /// hides, or one this build does not know, is not yet allowed.
     package func commandAgentEligibility(_ commandId: String) -> IPCAgentEligibility {
@@ -420,6 +432,7 @@ public struct AuthorizationService: Sendable {
         case (.automationClient, _),
             (.unsafeDebugClient, _),
             (.spawnedPaneAgent, _),
+            (.sameUIDLocal, _),
             (.futureMCPClient, _),
             (.paneClaim, _):
             false
@@ -486,7 +499,7 @@ extension IPCPrincipal {
         switch kind {
         case .spawnedPaneAgent(let boundPaneId, _):
             boundPaneId
-        case .automationClient, .futureMCPClient, .unsafeDebugClient, .paneClaim:
+        case .automationClient, .futureMCPClient, .unsafeDebugClient, .paneClaim, .sameUIDLocal:
             nil
         }
     }

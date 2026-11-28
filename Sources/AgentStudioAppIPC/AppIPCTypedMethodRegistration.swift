@@ -1,4 +1,5 @@
 import AgentStudioIPCTransport
+import AgentStudioInfrastructure
 import AgentStudioProgrammaticControl
 import Foundation
 
@@ -180,6 +181,14 @@ package struct AppIPCTypedMethodRegistration<
                 allowedTargetKinds = descriptor.allowedTargetKinds
             }
             try Self.validateTarget(resolution.canonicalHandle, allowedKinds: allowedTargetKinds)
+            let execute: @Sendable (AppIPCConnectionContext) async throws -> AppIPCInvocationResult = { context in
+                if let cachedTransportResult { return try .encoded(cachedTransportResult.encodedValue()) }
+                let result = try await connectionHandler(resolution.parameters, context, resolution.target)
+                let encoded = try descriptor.encodeResult(result)
+                do { return try .value(JSONDecoder().decode(JSONValue.self, from: encoded)) } catch {
+                    throw AppIPCTypedMethodRegistrationError.resultTransportDecodingFailed
+                }
+            }
             if case .paneClaim(let paneId, _)? = context.principal?.kind {
                 guard descriptor.callIntent == .status, resolution.resolvedPaneIds == [paneId],
                     resolution.target == .pane(paneId.uuidString),
@@ -192,21 +201,37 @@ package struct AppIPCTypedMethodRegistration<
                 guard let principal = context.principal else {
                     throw AppIPCTypedMethodRegistrationError.authenticationRequired
                 }
-                try await authorization.authorize(
-                    principal,
-                    request: AppIPCMethodAuthorizationRequest(
-                        methodName: descriptor.name, requiredPrivileges: descriptor.requiredPrivileges,
-                        dataScope: descriptor.dataScope, target: resolution.target,
-                        additionalScopes: resolution.requiredScopes, resolvedPaneIds: resolution.resolvedPaneIds,
-                        commandId: resolution.commandId, agentArgumentRule: resolution.agentArgumentRule))
+                let request = AppIPCMethodAuthorizationRequest(
+                    methodName: descriptor.name, requiredPrivileges: descriptor.requiredPrivileges,
+                    dataScope: descriptor.dataScope, target: resolution.target,
+                    additionalScopes: resolution.requiredScopes, resolvedPaneIds: resolution.resolvedPaneIds,
+                    commandId: resolution.commandId, agentArgumentRule: resolution.agentArgumentRule)
+                if let policy = context.actionPolicy, context.actionRequester != nil, policy.handles(request) {
+                    if AppIPCActionPolicy.directMethods.contains(descriptor.name)
+                        || AppIPCActionPolicy.actionControlMethods.contains(descriptor.name)
+                    {
+                        var directContext = context
+                        directContext.actionAuthorization = .direct
+                        return try await execute(directContext)
+                    }
+                    let encoder = JSONEncoder()
+                    encoder.outputFormatting = [.sortedKeys]
+                    let payload = try encoder.encode(
+                        AppIPCActionPayload(method: descriptor.name, parameters: parameters))
+                    return try await policy.run(
+                        .init(
+                            context: context, request: request, correlationId: wireCorrelation ?? UUIDv7.generate(),
+                            payload: payload
+                        )
+                    ) { decision in
+                        var authorizedContext = context
+                        authorizedContext.actionAuthorization = decision
+                        return try await execute(authorizedContext)
+                    }
+                }
+                try await authorization.authorize(principal, request: request)
             }
-            // Fixed runtime answers retain all access and authorization gates.
-            if let cachedTransportResult { return try .encoded(cachedTransportResult.encodedValue()) }
-            let result = try await connectionHandler(resolution.parameters, context, resolution.target)
-            let encoded = try descriptor.encodeResult(result)
-            do { return try .value(JSONDecoder().decode(JSONValue.self, from: encoded)) } catch {
-                throw AppIPCTypedMethodRegistrationError.resultTransportDecodingFailed
-            }
+            return try await execute(context)
         }
     }
 
@@ -267,6 +292,7 @@ package struct AppIPCTypedMethodRegistration<
         case (.automationClient, _),
             (.unsafeDebugClient, _),
             (.spawnedPaneAgent, _),
+            (.sameUIDLocal, _),
             (.futureMCPClient, _),
             (.paneClaim, _):
             false
@@ -396,6 +422,11 @@ private struct AppIPCTypedMethodAuthorization: Sendable {
 
 private struct AppIPCRequiredCorrelationEnvelope: Decodable {
     let correlationId: UUID
+}
+
+private struct AppIPCActionPayload<Parameters: Encodable>: Encodable {
+    let method: String
+    let parameters: Parameters
 }
 
 /// Ordinary results keep their existing transport projection; fixed runtime

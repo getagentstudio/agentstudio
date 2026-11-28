@@ -3,11 +3,11 @@ import Foundation
 
 extension AppIPCBuiltInMethodRegistrations {
     @MainActor
-    static func paneListResponse(inputs: AppIPCBuiltInRegistrationInputs, principal: IPCPrincipal?) throws
+    static func paneListResponse(inputs: AppIPCBuiltInRegistrationInputs, principal: IPCPrincipal?) async throws
         -> IPCPaneListResult
     {
         let scope = ownActivityScope(inputs: inputs, principal: principal)
-        let result = try inputs.ports.queryPort.listPanes()
+        let result = try await inputs.ports.queryPort.listPanesWithRecovery()
         return IPCPaneListResult(
             panes: result.panes.map { pane in
                 visibleActivity(pane, principal: principal, scope: scope)
@@ -27,11 +27,12 @@ extension AppIPCBuiltInMethodRegistrations {
 
     @MainActor
     static func paneSnapshotResponse(
-        paneId: UUID, inputs: AppIPCBuiltInRegistrationInputs, principal: IPCPrincipal?
+        paneId: UUID, inputs: AppIPCBuiltInRegistrationInputs, context: AppIPCConnectionContext
     ) throws -> IPCPaneSnapshotResult {
+        let principal = context.principal
         let scope = ownActivityScope(inputs: inputs, principal: principal)
         let result = try inputs.ports.queryPort.snapshotPane(
-            paneId, ownPaneAssertion: AppIPCOwnPaneAssertion(principal: principal))
+            paneId, ownPaneAssertion: context.ownPaneAssertion)
         return IPCPaneSnapshotResult(
             pane: visibleActivity(result.pane, principal: principal, scope: scope),
             tab: result.tab, workspace: result.workspace)
@@ -64,6 +65,8 @@ extension AppIPCBuiltInMethodRegistrations {
         return IPCPaneSummary(
             id: pane.id, ordinal: pane.ordinal, contentKind: pane.contentKind, residency: pane.residency,
             tabId: pane.tabId, repoId: pane.repoId, worktreeId: pane.worktreeId, isActive: pane.isActive,
-            isDrawerChild: pane.isDrawerChild, activity: activity)
+            isDrawerChild: pane.isDrawerChild, activity: activity,
+            recoveryState: pane.recoveryState, hasSavedScrollback: pane.hasSavedScrollback,
+            detectedResumeLabel: pane.detectedResumeLabel)
     }
 }

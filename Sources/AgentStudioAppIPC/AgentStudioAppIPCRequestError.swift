@@ -85,6 +85,10 @@ extension AgentStudioAppIPCRequestError {
             self.init(uiPresentationError.reason)
         case let authError as AgentStudioIPCAuthenticationError:
             self.init(authError.reason)
+        case let refusal as ActionApprovalBroker.Refusal:
+            self.init(
+                code: -32_013, message: "action approval did not authorize execution",
+                data: .object(["reason": .string(refusal.rawValue)]))
         case let registrationError as AppIPCTypedMethodRegistrationError:
             switch registrationError {
             case .authenticationRequired: self = .unauthenticated

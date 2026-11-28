@@ -19,6 +19,9 @@ struct IPCAgentHelpEligibilityTests {
 
     /// Literal source-grounded oracle, never generated from the value under test.
     private static let expected: [String: ExistingEligibility] = [
+        "actions.run": .anyTarget,
+        "actions.status": .anyTarget,
+        "auth.claimLocalSession": .legacy,
         "auth.login": .legacy,
         "auth.status": .legacy,
         "bridge.diff.collapseFile": .notYetAllowed,
@@ -52,8 +55,10 @@ struct IPCAgentHelpEligibilityTests {
         "pane.message.changes": .ownPane,
         "pane.message.send": .ownPane,
         "pane.message.withdraw": .ownPane,
+        "pane.restore": .anyTarget,
         "pane.snapshot": .ownPane,
         "pane.split": .notYetAllowed,
+        "pane.start": .anyTarget,
         "pane.title.set": .ownPane,
         "pane.writer.claimEpoch": .ownPane,
         "session.event": .legacy,
@@ -65,6 +70,7 @@ struct IPCAgentHelpEligibilityTests {
         "system.identify": .anyTarget,
         "system.ping": .anyTarget,
         "system.version": .anyTarget,
+        "tab.list": .anyTarget,
         "terminal.send": .ownPane,
         "terminal.snapshot": .ownPane,
         "terminal.status": .ownPane,

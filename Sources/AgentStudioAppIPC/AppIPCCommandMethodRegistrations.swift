@@ -35,7 +35,7 @@ package enum AppIPCCommandMethodRegistrations {
                 },
                 connectionHandler: { parameters, context, _ in
                     let result = try await port.executeCommand(
-                        parameters.request, ownPaneAssertion: AppIPCOwnPaneAssertion(principal: context.principal))
+                        parameters.request, ownPaneAssertion: context.ownPaneAssertion)
                     guard result.commandId == parameters.request.commandId,
                         result.correlationId == parameters.request.correlationId
                     else {

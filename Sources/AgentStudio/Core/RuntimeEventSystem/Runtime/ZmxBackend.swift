@@ -284,10 +284,15 @@ package final class ZmxBackend: SessionBackend, ZmxSessionControlling, ZmxSessio
                 + "unset \"$_agentstudio_restore_var\"; done"
         ]
         lines.append(contentsOf: folderFallbackLines(plan: plan, deferNotice: plan.replayFile != nil))
+        if plan.outcomeMarkerFile != nil { lines.append("_agentstudio_restore_replayed=0") }
         if let replayFile = plan.replayFile {
             // Folder choice comes first, but RIS in the saved file must not
             // erase the composed notice. Failed replay never earns a marker.
-            lines.append("if cat \(shellEscape(replayFile.path)) 2>/dev/null; then")
+            let replayPath = shellEscape(replayFile.path)
+            let replayCommand =
+                plan.outcomeMarkerFile == nil
+                ? "cat \(replayPath)" : "[ -s \(replayPath) ] && /bin/cat \(replayPath)"
+            lines.append("if \(replayCommand) 2>/dev/null; then")
             lines.append("  _agentstudio_restore_replayed=1")
             lines.append("else")
             lines.append("  _agentstudio_restore_replayed=0")
@@ -307,7 +312,11 @@ package final class ZmxBackend: SessionBackend, ZmxSessionControlling, ZmxSessio
             lines.append("fi")
         }
         let loginShellInvocation = "\(shellEscape(plan.loginShell.path)) -i -l"
-        if let resume = plan.resume {
+        if let outcomeMarkerFile = plan.outcomeMarkerFile {
+            lines.append(
+                contentsOf: witnessedHandoffLines(
+                    resume: plan.resume, loginShellInvocation: loginShellInvocation, markerFile: outcomeMarkerFile))
+        } else if let resume = plan.resume {
             // Initialize the user's login shell before its fixed provider argv.
             let resumeArgv = resume.argv.map(shellEscape).joined(separator: " ")
             let resumeScript = "\(resumeArgv); exec \(loginShellInvocation)"
@@ -316,6 +325,39 @@ package final class ZmxBackend: SessionBackend, ZmxSessionControlling, ZmxSessio
             lines.append("exec \(loginShellInvocation)")
         }
         return lines.joined(separator: "\n")
+    }
+
+    private static func witnessedHandoffLines(
+        resume: ResumeInvocation?, loginShellInvocation: String, markerFile: URL
+    ) -> [String] {
+        var lines = ["_agentstudio_restore_resumed=none"]
+        if let resume, let label = trustedOutcomeLabel(for: resume) {
+            // The parent retains the startup token while the program is
+            // active. Only a successful settled command earns its label.
+            let resumeArgv = resume.argv.map(shellEscape).joined(separator: " ")
+            lines.append("if \(loginShellInvocation) -c \(shellEscape(resumeArgv)); then")
+            lines.append("  _agentstudio_restore_resumed=\(shellEscape(label))")
+            lines.append("fi")
+        }
+        let temporaryMarker = shellEscape(markerFile.path + ".tmp")
+        lines.append(
+            "(umask 077; set -C; "
+                + "printf 'replayed=%s\\nresumed=%s\\n' \"$_agentstudio_restore_replayed\" \"$_agentstudio_restore_resumed\" "
+                + "> \(temporaryMarker) && /bin/mv -f \(temporaryMarker) \(shellEscape(markerFile.path))) 2>/dev/null")
+        lines.append("exec \(loginShellInvocation)")
+        return lines
+    }
+
+    private static func trustedOutcomeLabel(for invocation: ResumeInvocation) -> String? {
+        switch invocation {
+        case .providerSession(let provider, _, _):
+            return provider == .claudeCode ? "claude" : "codex"
+        case .detectedCommand(let tool, _, _):
+            return tool.rawValue
+        case .cliLaunch(_, let argv, _):
+            guard let launcher = argv.first else { return nil }
+            return launcher == "cursor-agent" ? "cursor" : DetectedResumeTool(rawValue: launcher)?.rawValue
+        }
     }
 
     private static func folderFallbackLines(plan: TerminalColdRestorePlan, deferNotice: Bool) -> [String] {

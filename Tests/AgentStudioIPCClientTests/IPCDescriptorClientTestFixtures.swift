@@ -204,6 +204,7 @@ func receiveIPCDescriptorClientRequest(
 ) throws -> JSONRPCRequest {
     while true {
         let data = try connection.receive(maxBytes: 4096)
+        guard !data.isEmpty else { throw AgentStudioIPCClientError(reason: .emptyResponse) }
         let frames = try decoder.append(data)
         if let frame = frames.first {
             return try JSONRPCCodec.decodeRequest(frame)

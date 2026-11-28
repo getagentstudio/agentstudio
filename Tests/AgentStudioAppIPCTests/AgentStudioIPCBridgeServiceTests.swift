@@ -571,7 +571,7 @@ struct AgentStudioIPCBridgeDiagnosticTargetTests {
 
 @Suite("AgentStudioIPCBridgePaneAgentTests", .serialized, BridgeLiveServerFixtureTrait(configuration: .safeBridge))
 struct AgentStudioIPCBridgePaneAgentTests {
-    @Test("pane principals hear that the Bridge open method is not yet allowed")
+    @Test("pane principals hear that the debug-only Bridge open method is refused")
     func panePrincipalsCannotDiscoverDebugOnlyBridgeOpenMethod() async throws {
         let scoped = try #require(BridgeLiveServerFixtureContext.current)
         let paneId = scoped.paneId
@@ -599,10 +599,10 @@ struct AgentStudioIPCBridgePaneAgentTests {
         )
 
         let response = try await frameReader.receiveResponseWithoutBlockingMainActor(connection: connection)
-        #expect(response.error?.code == -32_011)
+        #expect(response.error?.code == -32_012)
         #expect(
             response.error?.data
-                == .object(["reason": .string("notYetAllowed"), "name": .string("bridge.diff.load")]))
+                == .object(["reason": .string("refusedForAgent"), "name": .string("bridge.diff.load")]))
         #expect(response.result == nil)
     }
 

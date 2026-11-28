@@ -24,6 +24,7 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
         package let now: @Sendable () -> Date
         package let standardInputFileDescriptor: Int32
         package let deadlineTiming: (any CallDeadlineTiming)?
+        package let sessionTokenCacheDirectory: URL?
         package let uninstallPackage: (@Sendable (AgentPackageTarget) -> Int32)?
         package let packageStatus: (@Sendable (AgentPackageStatusRequest) -> Int32)?
         package let packageSnippet: (@Sendable (AgentPackageTarget) throws -> String)?
@@ -41,6 +42,7 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
             now: @escaping @Sendable () -> Date = { Date() },
             standardInputFileDescriptor: Int32 = FileHandle.standardInput.fileDescriptor,
             deadlineTiming: (any CallDeadlineTiming)? = nil,
+            sessionTokenCacheDirectory: URL? = nil,
             installPackage: (@Sendable (AgentPackageInstallation) -> Int32)? = nil,
             packageSnippet: (@Sendable (AgentPackageTarget) throws -> String)? = nil,
             packageStatus: (@Sendable (AgentPackageStatusRequest) -> Int32)? = nil,
@@ -57,6 +59,7 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
             self.now = now
             self.standardInputFileDescriptor = standardInputFileDescriptor
             self.deadlineTiming = deadlineTiming
+            self.sessionTokenCacheDirectory = sessionTokenCacheDirectory
             self.uninstallPackage = uninstallPackage
             self.packageStatus = packageStatus
             self.packageSnippet = packageSnippet
@@ -111,7 +114,8 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
                 return 0
             }
             let global = try AgentStudioIPCClientArguments.parseGlobal(
-                props.arguments, environment: props.environment,
+                props.arguments, environment: props.environment, now: wallStartedAt,
+                sessionTokenCacheDirectory: props.sessionTokenCacheDirectory,
                 standardInputProvider: readInput
             )
             endpointCameFromDebugEscrow = global.endpointCameFromDebugEscrow
@@ -138,8 +142,6 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
             }
             let examples = IPCBuiltInMethodExampleContext(illustrativeIdentifier: props.identifierGenerator())
             let inputs = IPCBuiltInMethodCatalogInputs(examples: examples)
-            let offlineHandler = PaneNotificationOfflineHandler(
-                environment: props.environment, now: props.now, migrationLockWaitBudget: { deadline.remainingBudget })
             if try writeExplicitDiscovery(
                 global: global, resolver: resolver, inputs: inputs, readInput: readInput, deadline: deadline)
             {
@@ -147,7 +149,7 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
             }
             let invocation: IPCDescriptorInvocation
             let descriptors = try resolver.resolve(
-                arguments: global.methodArguments, authenticated: global.configuration.authToken != nil,
+                arguments: global.methodArguments, authenticationMethod: global.configuration.authenticationMethod,
                 inputs: inputs)
             if global.methodArguments.first == "command.execute" {
                 guard let descriptor = descriptors.first(where: { $0.metadata.name == "command.execute" }) else {
@@ -162,10 +164,15 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
                     standardInputProvider: readInput
                 ).descriptorInvocation
             }
+            let methodDeadline = makeDeadline(
+                limit: try CLIPolicy.descriptorCallLimit(invocation), startedAt: startedAt)
+            let offlineHandler = PaneNotificationOfflineHandler(
+                environment: props.environment, now: props.now,
+                migrationLockWaitBudget: { methodDeadline.remainingBudget })
             try deliver(
                 invocation: invocation,
                 client: makeClient(
-                    configuration: global.configuration, descriptors: descriptors, deadline: deadline),
+                    configuration: global.configuration, descriptors: descriptors, deadline: methodDeadline),
                 offlineHandler: offlineHandler
             )
             return 0
@@ -183,7 +190,10 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
                 || global.methodArguments == ["help", "--live"]
                 || global.methodArguments.first == "command.list"
         else { return false }
-        let authentication = try resolver.resolve(arguments: ["auth.login"], authenticated: false, inputs: inputs)
+        let authentication =
+            try global.configuration.authenticationMethod.map {
+                try resolver.resolve(arguments: [$0], authenticationMethod: nil, inputs: inputs)
+            } ?? []
         let discoveryClient = makeClient(
             configuration: global.configuration, descriptors: authentication, deadline: deadline)
         if global.methodArguments.first == "system.capabilities" {
@@ -251,6 +261,11 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
         }
         switch result {
         case .success(let response):
+            if let verb = IPCControlCLIVerb(rawValue: invocation.descriptor.metadata.name) {
+                try verb.cacheGrant(
+                    from: response.normalizedResult.data, for: invocation, in: client.configuration.sessionTokenCache,
+                    now: props.now())
+            }
             if invocation.descriptor.metadata.name == "command.execute" {
                 let request = try JSONDecoder().decode(
                     IPCRawCommandExecutionRequest.self, from: invocation.normalizedParameters.data)
@@ -260,10 +275,14 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
                     throw CLIExit.rejected
                 }
             }
+            if let handoff = response.grantHandoff {
+                client.configuration.sessionTokenCache?.store(
+                    handoff.token, expiresAt: handoff.expiresAt, now: props.now())
+            }
             if case .model(let presentation) = invocation.presentation, !presentation.showsDetail {
                 props.standardOutputSink(presentation.successReply)
             } else {
-                try write(response.normalizedResult.data)
+                try write(response.cliResult())
             }
         case .remoteFailure(let failure):
             throw modelFailureExit(failure, invocation: invocation)
@@ -308,6 +327,12 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
             environment: props.environment, now: props.now, migrationLockWaitBudget: { deadline.remainingBudget })
         return AgentStudioIPCClient(
             configuration: configuration, descriptors: descriptors, deadline: deadline,
+            onApprovalPending: { pending in
+                let workspace = pending.workspaceId?.uuidString ?? "all workspaces"
+                props.standardErrorSink(
+                    "Awaiting approval \(pending.requestId.uuidString) for \(workspace) (\(pending.timeoutSeconds)s, correlation \(pending.correlationId.uuidString))."
+                )
+            },
             onCallCompletion: { cleanup.handle(readThrough: $0) })
     }
 

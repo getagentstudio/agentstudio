@@ -34,6 +34,11 @@ package struct IPCBuiltInMethodIndex: Sendable {
 
     private static var builtInEntries: [IPCBuiltInMethodIndexEntry] {
         [
+            IPCActionControlMethodDescriptors.actionsRunEntry.erased,
+            IPCActionControlMethodDescriptors.actionsStatusEntry.erased,
+            IPCActionControlMethodDescriptors.paneRestoreEntry.erased,
+            IPCActionControlMethodDescriptors.paneStartEntry.erased,
+            IPCSystemAndAuthMethodDescriptors.authClaimLocalSessionEntry.erased,
             IPCSystemAndAuthMethodDescriptors.authLoginEntry.erased,
             IPCSystemAndAuthMethodDescriptors.authStatusEntry.erased,
             IPCBridgeControlMethodDescriptors.bridgeDiffCollapseFileEntry.erased,
@@ -80,6 +85,7 @@ package struct IPCBuiltInMethodIndex: Sendable {
             IPCSystemAndAuthMethodDescriptors.systemIdentifyEntry.erased,
             IPCSystemAndAuthMethodDescriptors.systemPingEntry.erased,
             IPCSystemAndAuthMethodDescriptors.systemVersionEntry.erased,
+            IPCWorkspaceQueryMethodDescriptors.tabListEntry.erased,
             IPCTerminalMethodDescriptors.terminalSendEntry.erased,
             IPCTerminalMethodDescriptors.terminalSnapshotEntry.erased,
             IPCTerminalMethodDescriptors.terminalStatusEntry.erased,

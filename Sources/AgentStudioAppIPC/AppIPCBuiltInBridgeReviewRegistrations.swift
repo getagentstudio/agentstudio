@@ -246,7 +246,7 @@ extension AppIPCBuiltInMethodRegistrations {
             return boundPaneId == payload.paneId.uuidString
         case .automationClient, .unsafeDebugClient:
             return true
-        case .futureMCPClient, .paneClaim:
+        case .futureMCPClient, .paneClaim, .sameUIDLocal:
             return false
         }
     }

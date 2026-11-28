@@ -80,6 +80,8 @@ package struct TerminalColdRestorePlan: Equatable, Sendable {
     /// `nil` in R1 — auto-resume is not built until R3.
     package let resume: ResumeInvocation?
     package let attemptID: ColdRestoreAttemptID
+    /// A caller-owned, per-attempt protocol witness. Ordinary restore omits it.
+    package let outcomeMarkerFile: URL?
 
     package init(
         zmxExecutable: URL,
@@ -90,7 +92,8 @@ package struct TerminalColdRestorePlan: Equatable, Sendable {
         notice: ColdRestoreNotice,
         replayFile: URL?,
         resume: ResumeInvocation?,
-        attemptID: ColdRestoreAttemptID
+        attemptID: ColdRestoreAttemptID,
+        outcomeMarkerFile: URL? = nil
     ) {
         self.zmxExecutable = zmxExecutable
         self.zmxDirectory = zmxDirectory
@@ -101,5 +104,13 @@ package struct TerminalColdRestorePlan: Equatable, Sendable {
         self.replayFile = replayFile
         self.resume = resume
         self.attemptID = attemptID
+        self.outcomeMarkerFile = outcomeMarkerFile
+    }
+
+    package func recordingOutcome(at markerFile: URL) -> Self {
+        .init(
+            zmxExecutable: zmxExecutable, zmxDirectory: zmxDirectory, sessionID: sessionID,
+            loginShell: loginShell, folderCandidates: folderCandidates, notice: notice, replayFile: replayFile,
+            resume: resume, attemptID: attemptID, outcomeMarkerFile: markerFile)
     }
 }

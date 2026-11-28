@@ -1,0 +1,102 @@
+import Foundation
+
+public struct IPCSessionClaim: Hashable, Codable, Sendable {
+    public let provider: String
+    public let sessionId: String
+    public let displayLabel: String?
+
+    public init(provider: String, sessionId: String, displayLabel: String? = nil) {
+        self.provider = provider
+        self.sessionId = sessionId
+        self.displayLabel = displayLabel
+    }
+
+    package static func identifiesSameSession(_ first: Self?, _ second: Self?) -> Bool {
+        first?.provider == second?.provider && first?.sessionId == second?.sessionId
+    }
+}
+
+public enum IPCSessionKey: Hashable, Codable, Sendable {
+    case approvedSession(grantId: UUID)
+}
+
+public enum IPCGrantScope: Hashable, Codable, Sendable {
+    case workspace(UUID)
+    case app
+}
+
+public enum IPCApprovalDecision: Hashable, Codable, Sendable {
+    case approveOnce
+    case allowForWindow(durationSeconds: Int, scope: IPCGrantScope)
+    case deny(reason: String?)
+    case expired
+    case cancelled
+}
+
+package enum IPCActionApprovalWait {
+    package static func seconds(requested: Int?) -> Int {
+        min(max(requested ?? 120, 1), 300)
+    }
+}
+
+public struct IPCApprovalActionPreview: Equatable, Codable, Sendable {
+    public let method: String
+    public let destination: String
+    public let summary: String
+    public let stopsLiveDaemon: Bool
+
+    public init(method: String, destination: String, summary: String, stopsLiveDaemon: Bool = false) {
+        self.method = method
+        self.destination = destination
+        self.summary = summary
+        self.stopsLiveDaemon = stopsLiveDaemon
+    }
+}
+
+public struct IPCApprovalPromptModel: Equatable, Codable, Sendable {
+    public let requestId: UUID
+    public let correlationId: UUID
+    public let requesterLabel: String
+    public let requesterClaim: IPCSessionClaim?
+    public let originPaneId: UUID?
+    public let defaultScope: IPCGrantScope
+    public let offersWholeAppScope: Bool
+    public let actions: [IPCApprovalActionPreview]
+    public let createdAt: Date
+    public let expiresAt: Date
+
+    package init(
+        requestId: UUID, correlationId: UUID, requesterLabel: String, requesterClaim: IPCSessionClaim?,
+        originPaneId: UUID?, defaultScope: IPCGrantScope, offersWholeAppScope: Bool,
+        actions: [IPCApprovalActionPreview], createdAt: Date, expiresAt: Date
+    ) {
+        self.requestId = requestId
+        self.correlationId = correlationId
+        self.requesterLabel = requesterLabel
+        self.requesterClaim = requesterClaim
+        self.originPaneId = originPaneId
+        self.defaultScope = defaultScope
+        self.offersWholeAppScope = offersWholeAppScope
+        self.actions = actions
+        self.createdAt = createdAt
+        self.expiresAt = expiresAt
+    }
+}
+
+public struct IPCTimedSessionGrant: Equatable, Codable, Sendable {
+    public let grantId: UUID
+    public let sessionKey: IPCSessionKey
+    public let requesterLabel: String
+    public let scope: IPCGrantScope
+    public let grantedAt: Date
+    public let expiresAt: Date
+
+    package init(grantId: UUID, requesterLabel: String, scope: IPCGrantScope, grantedAt: Date, expiresAt: Date) {
+        self.grantId = grantId
+        sessionKey = .approvedSession(grantId: grantId)
+        self.requesterLabel = requesterLabel
+        self.scope = scope
+        self.grantedAt = grantedAt
+        self.expiresAt = expiresAt
+    }
+}

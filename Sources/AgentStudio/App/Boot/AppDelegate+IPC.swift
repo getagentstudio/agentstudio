@@ -511,6 +511,12 @@ extension AppDelegate {
         )
         let commandCatalogProjectionInputs = commandPort.commandCatalogProjectionInputs()
         let paneClaimDirectory = atomStore.core.workspacePaneGraph.paneContextMembershipDirectory
+        let layoutPort = makeAppIPCLayoutPort(windowLifecycleReader: windowLifecycleReader)
+        let recoveryPort = AgentStudioIPCRecoveryAdapter(
+            surfaceCoordinator: workspaceSurfaceCoordinator,
+            workspaceActionExecutor: executor,
+            resumeCandidateStore: PaneResumeCandidateStore(datastore: datastore),
+            resolveColdResume: makeColdResumePlanResolution())
         let ports = AgentStudioAppIPCPorts(
             queryPort: AgentStudioIPCQueryAdapter(
                 runtimeId: runtimeId,
@@ -518,18 +524,10 @@ extension AppDelegate {
                 appVersion: Self.appIPCAppVersion(),
                 workspaceStore: store,
                 paneActivityTime: atomStore.core.paneActivityTime,
-                windowLifecycleReader: windowLifecycleReader
-            ),
-            layoutPort: AgentStudioIPCLayoutAdapter(
-                workspaceStore: store,
                 windowLifecycleReader: windowLifecycleReader,
-                paneFocusControl: self,
-                workspaceActionExecutor: executor,
-                drawerBrowserShows: DrawerBrowserShows(
-                    notices: PaneContextDrawerBrowserNotices(service: { [weak self] in
-                        self?.workspaceSurfaceCoordinator?.paneContextService
-                    }))
+                recoveryAdapter: recoveryPort
             ),
+            layoutPort: layoutPort,
             runtimePort: AgentStudioIPCRuntimeAdapter(
                 workspaceStore: store,
                 runtimeRegistry: workspaceSurfaceCoordinator.runtimeRegistry,
@@ -565,7 +563,8 @@ extension AppDelegate {
                 case .paneRetired: .paneRetired
                 case .otherWorkspace: .otherWorkspace
                 }
-            })
+            }),
+            actionControlPort: AgentStudioIPCActionControlAdapter(layout: layoutPort, recovery: recoveryPort)
         )
         let eventBroker = IPCEventBroker()
         guard
@@ -594,6 +593,20 @@ extension AppDelegate {
             ),
             paths.socketURL
         )
+    }
+
+    private func makeAppIPCLayoutPort(
+        windowLifecycleReader: WorkspaceWindowLifecycleReader
+    ) -> AgentStudioIPCLayoutAdapter {
+        AgentStudioIPCLayoutAdapter(
+            workspaceStore: store,
+            windowLifecycleReader: windowLifecycleReader,
+            paneFocusControl: self,
+            workspaceActionExecutor: executor,
+            drawerBrowserShows: DrawerBrowserShows(
+                notices: PaneContextDrawerBrowserNotices(service: { [weak self] in
+                    self?.workspaceSurfaceCoordinator?.paneContextService
+                })))
     }
 
     private func makeAppIPCMethodRegistry(

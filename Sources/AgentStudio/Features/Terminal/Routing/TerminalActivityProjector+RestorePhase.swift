@@ -13,9 +13,9 @@ extension TerminalActivityProjector {
     func claimMatchingResumeRestoreGeneration(
         paneID: UUID, providerIdentifier: String, providerSessionID: String
     ) -> RestorePhaseGenerationClaim? {
-        guard let invocation = pendingResumeInvocation(for: paneID),
-            invocation.provider == ResumeProvider(providerIdentifier: providerIdentifier),
-            invocation.sessionId.rawValue == providerSessionID,
+        guard case .providerSession(let provider, let sessionId, _)? = pendingResumeInvocation(for: paneID),
+            provider == ResumeProvider(providerIdentifier: providerIdentifier),
+            sessionId.rawValue == providerSessionID,
             let claim = restorePhaseGenerationClaim(for: paneID)
         else { return nil }
         consumePendingResumeInvocation(for: paneID)
