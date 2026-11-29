@@ -477,9 +477,9 @@ enum AgentStudioOTLPMeasurementList {
         "agentstudio.performance.ipc.pane_context_read.detail_elapsed_ms",
         // Sources/AgentStudio/App/IPCComposition/AgentStudioIPCPaneContextAdapter.swift:195; size
         "agentstudio.performance.ipc.pane_context_read.reply_bytes",
-        // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:3336; count
+        // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:3347; count
         "agentstudio.performance.management_layer.pane.count",
-        // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:3337; count
+        // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:3348; count
         "agentstudio.performance.management_layer.tab.count",
         // Sources/AgentStudio/Infrastructure/Diagnostics/AgentStudioPerformanceTraceRecorder.swift:597; count
         "agentstudio.performance.pane.association_boot.backfilled.count",
@@ -503,11 +503,11 @@ enum AgentStudioOTLPMeasurementList {
         "agentstudio.performance.pane_context.popover.projection_elapsed_ms",
         // Sources/AgentStudio/App/PaneContext/PaneContextPopoverPerformance.swift:48; count
         "agentstudio.performance.pane_context.popover.text_layout.count",
-        // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:638; count
+        // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:649; count
         "agentstudio.performance.pane_tab_layout.pane.count",
-        // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:640; count
+        // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:651; count
         "agentstudio.performance.pane_tab_layout.subview.count",
-        // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:639; count
+        // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:650; count
         "agentstudio.performance.pane_tab_layout.tab.count",
         // Sources/AgentStudio/App/Coordination/WorkspaceSurfaceCoordinator+ActiveTabRestore.swift:77; count
         "agentstudio.performance.pane_view_restore.pane.count",
@@ -815,13 +815,13 @@ enum AgentStudioOTLPMeasurementList {
         "agentstudio.performance.sidebar.request_build_mainactor_elapsed_ms",
         // Sources/AgentStudio/Features/RepoExplorer/RepoExplorerView.swift:353; duration
         "agentstudio.performance.sidebar.row_index_elapsed_ms",
-        // Sources/AgentStudio/App/Windows/MainSplitViewController.swift:771; size
+        // Sources/AgentStudio/App/Windows/MainSplitViewController.swift:765; size
         "agentstudio.performance.sidebar.split_width",
         // Sources/AgentStudio/Features/InboxNotification/Views/InboxNotificationSidebarView.swift:378; count
         "agentstudio.performance.sidebar.stale_discard.count",
         // Sources/AgentStudio/Features/RepoExplorer/RepoExplorerView.swift:337; duration
         "agentstudio.performance.sidebar.total_worker_elapsed_ms",
-        // Sources/AgentStudio/App/Windows/MainSplitViewController.swift:770; size
+        // Sources/AgentStudio/App/Windows/MainSplitViewController.swift:764; size
         "agentstudio.performance.sidebar.width",
         // Sources/AgentStudio/Infrastructure/Diagnostics/AgentStudioPerformanceTraceRecorder.swift:528; duration
         "agentstudio.performance.startup.layout_settle_to_usable_elapsed_ms",
@@ -865,7 +865,7 @@ enum AgentStudioOTLPMeasurementList {
         "agentstudio.performance.terminal.equal_suppressed.count",
         // Sources/AgentStudio/Infrastructure/Diagnostics/AgentStudioPerformanceTraceRecorder.swift:675; count
         "agentstudio.performance.terminal.equal_write_suppressed.count",
-        // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:1793; count
+        // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:1804; count
         "agentstudio.performance.terminal.geometry.visible_terminal.count",
         // Sources/AgentStudio/Infrastructure/Diagnostics/AgentStudioPerformanceTraceRecorder.swift:637; count
         "agentstudio.performance.terminal.output_advancement.count",

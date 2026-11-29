@@ -118,7 +118,7 @@ struct ApprovedTerminalActionOwnerTests {
             #expect(
                 notice.entries == [
                     "Step 1 · Applied · Started First",
-                    "Step 2 · Skipped stale · Target changed · \(anchor.id.uuidString)",
+                    "Step 2 · Skipped stale · Target changed · …\(anchor.id.uuidString.suffix(8))",
                     "Step 3 · Dependency skipped · Depends on step 2",
                     "Step 4 · Applied · Started Last",
                 ])
