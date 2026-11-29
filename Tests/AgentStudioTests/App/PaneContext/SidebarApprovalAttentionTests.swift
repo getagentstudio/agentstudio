@@ -69,7 +69,9 @@ struct SidebarApprovalAttentionTests {
     func nativeApprovalCardWrapsActionDetails() async throws {
         let paneId = UUIDv7.generate()
         let workspaceId = UUIDv7.generate()
-        let terminal = IPCApprovalPreviewText.terminalInput("printf '\\t'\n")
+        let terminalTail = "; printf 'approval-tail'"
+        let terminal = IPCApprovalPreviewText.terminalInput(
+            String(repeating: "long terminal input ", count: 160) + terminalTail + "\n")
         let argument = String(repeating: "long launch argument ", count: 8) + "last"
         let launch = await IPCApprovalPreviewText.paneLaunch(
             .command(executable: "/bin/sh", args: ["-c", argument]),
@@ -84,19 +86,30 @@ struct SidebarApprovalAttentionTests {
                 .init(method: "pane.start", destination: workspaceLabel, summary: launch, stopsLiveDaemon: false),
             ])
 
-        try withMounted(SidebarApprovalCard(prompt: prompt) { _, _ in }) { host in
+        var decision: IPCApprovalDecision?
+        let card = SidebarApprovalCard(prompt: prompt) { _, submitted in decision = submitted }
+        try withMounted(card) { host in
             let input = try #require(label("sidebar-approval.action-summary.0", in: host))
             let pane = try #require(label("sidebar-approval.action-destination.0", in: host))
             let command = try #require(label("sidebar-approval.action-summary.1", in: host))
             let workspace = try #require(label("sidebar-approval.action-destination.1", in: host))
-            #expect(input.accessibilityLabel() == #"1. Send terminal input "printf '\\t'\n" · Ends with Enter"#)
+            let scrollView = try #require(input.enclosingScrollView)
+            let document = try #require(scrollView.documentView)
+            #expect(input.accessibilityLabel() == "1. \(terminal)")
+            #expect(input.accessibilityLabel()?.contains(terminalTail) == true)
             #expect(pane.accessibilityLabel() == paneLabel)
             #expect(command.accessibilityLabel() == "2. \(launch)")
             #expect(workspace.accessibilityLabel() == workspaceLabel)
-            #expect(command.bounds.height > input.bounds.height)
+            #expect(document.bounds.height > scrollView.contentView.bounds.height)
+            #expect(scrollView.contentView.bounds.height <= AppStyles.Components.PaneContext.popoverMaximumHeight)
+            #expect(input.bounds.width > 0)
+            #expect(input.bounds.width <= AppStyles.Components.PaneContext.popoverWidth)
             #expect(command.bounds.width > 0)
             #expect(command.bounds.width <= AppStyles.Components.PaneContext.popoverWidth)
-            #expect(button(.deny, in: host) != nil)
+            let deny = try #require(button(.deny, in: host))
+            #expect(deny.enclosingScrollView == nil)
+            try press(.deny, in: host)
+            #expect(decision == .deny(reason: nil))
         }
     }
 

@@ -73,7 +73,7 @@ struct AppIPCTerminalApprovalCLITests {
         for await fact in facts {
             switch fact {
             case .pending(let pending):
-                let label = method == .send ? "codex" : "Local caller"
+                let label = method == .send ? "Claimed codex" : "Local caller"
                 #expect(pending.requesterLabel == "\(label) · pid \(ProcessInfo.processInfo.processIdentifier)")
                 try #require(pending.defaultScope == .workspace(fixture.workspaceId))
                 try #require(pending.actions.map(\.method) == [method.rawValue])

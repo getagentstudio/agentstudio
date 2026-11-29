@@ -11,11 +11,11 @@ struct IPCApprovalPreviewTextTests {
         #expect(!IPCApprovalPreviewText.terminalInput("unterminated").contains("Ends with Enter"))
     }
 
-    @Test("Long terminal input includes a bounded preview while disclosing a trailing Enter")
-    func terminalInputBoundsEscapedExcerpt() {
-        let prefix = String(repeating: "x", count: 137)
-        let preview = IPCApprovalPreviewText.terminalInput(prefix + "\tignored\n")
-        #expect(preview == "Send terminal input \"\(prefix)\\t…\" · Ends with Enter")
+    @Test("The full terminal preview preserves a command after a long prefix and escapes its trailing Enter")
+    func terminalInputPreservesFullEscapedTail() {
+        let prefix = String(repeating: "x", count: 220)
+        let preview = IPCApprovalPreviewText.terminalInput(prefix + "\t; printf 'approval-tail'\r\n")
+        #expect(preview == "Send terminal input \"\(prefix)\\t; printf 'approval-tail'\\r\\n\" · Ends with Enter")
     }
 
     @Test("Launch preview includes every admitted argument and names the preset and directory")

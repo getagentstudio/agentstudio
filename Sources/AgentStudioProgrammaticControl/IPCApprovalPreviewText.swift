@@ -3,7 +3,7 @@ import Foundation
 /// Display text for the local approval card. Escaping here never changes the admitted action.
 package enum IPCApprovalPreviewText {
     package static func terminalInput(_ input: String) -> String {
-        let preview = escaped(input, limit: 140, quoting: true)
+        let preview = escaped(input, quoting: true)
         let endsWithEnter = input.unicodeScalars.last == "\n" || input.unicodeScalars.last == "\r"
         return "Send terminal input \"\(preview)\"" + (endsWithEnter ? " · Ends with Enter" : "")
     }

@@ -113,7 +113,9 @@ package struct AppIPCConnectionContext: Sendable {
         case .automationClient, .futureMCPClient, .unsafeDebugClient, .paneClaim: return nil
         }
         let claim = principal.sessionClaim
-        let label = claim?.displayLabel ?? claim?.provider ?? (originPaneId == nil ? "Local caller" : "Pane agent")
+        let label =
+            claim.map { "Claimed \($0.displayLabel ?? $0.provider)" }
+            ?? (originPaneId == nil ? "Local caller" : "Pane agent")
         return ActionApprovalBroker.Requester(
             claim: claim, originPaneId: originPaneId, sessionKey: principal.sessionGrant?.key,
             label: peerProcess.map { "\(label) · pid \($0.pid)" } ?? label)
