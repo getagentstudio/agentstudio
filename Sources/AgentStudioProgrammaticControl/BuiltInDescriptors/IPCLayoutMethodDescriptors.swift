@@ -45,6 +45,7 @@ package struct IPCLayoutMethodDescriptors: Sendable {
                     targetKinds: [.pane],
                     relationship: relationship.paneFocus,
                     owner: .workspaceAction,
+                    errors: Self.guardedLayoutErrors,
                     agentEligibility: entryEligibility)
             )
         })
@@ -74,6 +75,7 @@ package struct IPCLayoutMethodDescriptors: Sendable {
                     dataScope: .paneContext,
                     targetKinds: [.pane],
                     owner: .workspaceAction,
+                    errors: Self.guardedLayoutErrors,
                     agentEligibility: entryEligibility)
             )
         })
@@ -97,6 +99,7 @@ package struct IPCLayoutMethodDescriptors: Sendable {
                     targetKinds: [.pane],
                     relationship: relationship.paneClose,
                     owner: .workspaceAction,
+                    errors: Self.guardedLayoutErrors,
                     exposure: .allChannels,
                     agentEligibility: entryEligibility)
             )
@@ -127,6 +130,7 @@ package struct IPCLayoutMethodDescriptors: Sendable {
                     targetKinds: [.pane],
                     relationship: relationship.drawerToggle,
                     owner: .workspaceAction,
+                    errors: Self.guardedLayoutErrors,
                     agentEligibility: entryEligibility)
             )
         })
@@ -160,10 +164,17 @@ package struct IPCLayoutMethodDescriptors: Sendable {
                     targetKinds: [.pane],
                     relationship: relationship.drawerAddPane,
                     owner: .workspaceAction,
+                    errors: Self.guardedLayoutErrors,
                     exposure: .allChannels,
                     agentEligibility: entryEligibility)
             )
         })
+
+    private static let guardedLayoutErrors =
+        [
+            IPCBuiltInDescriptorSupport.invalidParams,
+            IPCBuiltInDescriptorSupport.targetNotFound,
+        ] + IPCBuiltInDescriptorSupport.guardedApprovalErrors
 
     static let drawerBrowseEntry = IPCBuiltInMethodEntry<IPCDrawerBrowseParams, IPCDrawerBrowseResult>(
         name: "drawer.browse",

@@ -131,6 +131,8 @@ struct LiveServerFixture: Sendable {
         canonicalPaneMembership: (@Sendable (UUID, UUID) -> Bool)? = nil,
         ownPaneScopes: [AppIPCOwnPaneScope] = [],
         cliStoreReadThroughPort: (any AppIPCCLIStoreReadThroughPort)? = nil,
+        actionApprovalObserver: (any AppIPCActionApprovalObserver)? = nil,
+        actionApprovalClock: (any Clock<Duration>)? = nil,
         additionalRegistrations: [AnyAppIPCMethodRegistration] = [],
         omittedMethods: Set<String> = [],
         paneClaimAdmission: AppIPCPaneClaimAdmission = .init(membershipRefusal: { _ in .appUnavailable }),
@@ -216,12 +218,11 @@ struct LiveServerFixture: Sendable {
                 methodRegistry: methodRegistry,
                 eventBroker: eventBroker
             )
-            let fixtureWorkspaceID = workspaceId
             let fixtureBoundPaneID = boundPaneId
             let eligiblePaneIDs = Set(panes.map(\.id))
             let resolvedCanonicalPaneMembership =
                 canonicalPaneMembership ?? { candidatePaneID, candidateWorkspaceID in
-                    candidateWorkspaceID == fixtureWorkspaceID
+                    candidateWorkspaceID == workspaceId
                         && (candidatePaneID == fixtureBoundPaneID || eligiblePaneIDs.contains(candidatePaneID))
                 }
             let principalRegistry = AgentStudioIPCPrincipalRegistry(
@@ -237,6 +238,8 @@ struct LiveServerFixture: Sendable {
                     principalRegistry: principalRegistry,
                     credentialContinuityPort: credentialContinuityPort,
                     cliStoreReadThroughPort: cliStoreReadThroughPort,
+                    actionApprovalObserver: actionApprovalObserver,
+                    actionApprovalClock: actionApprovalClock,
                     peerCredentialProvider: peerCredentialProvider,
                     makeConnectionIO: makeConnectionIO,
                     makeConnectionWriter: makeConnectionWriter

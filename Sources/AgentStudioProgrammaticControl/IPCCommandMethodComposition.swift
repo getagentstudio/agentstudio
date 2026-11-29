@@ -197,7 +197,7 @@ package struct IPCCommandMethodComposition: Sendable {
             executionOwner: .appCommand,
             principalAvailability: .authenticated,
             resultSemantics: .discriminated,
-            documentedErrors: executionErrors,
+            documentedErrors: executionErrors + IPCBuiltInDescriptorSupport.guardedApprovalErrors,
             isMutating: true,
             correlationPolicy: .required,
             agentEligibility: .ownPane

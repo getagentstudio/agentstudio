@@ -28,6 +28,26 @@ struct IPCBuiltInMethodCatalogTests {
         }
     }
 
+    @Test("All guarded terminal and layout methods describe approval failures")
+    func guardedMethodsDocumentApprovalFailures() throws {
+        let catalog = try makeCatalog(waitMaximum: 9)
+        let command = try IPCCommandMethodComposition.compiledExecute()
+        let methods = catalog.erasedDescriptors.map(\.metadata)
+        let errorsByMethod = Dictionary(
+            uniqueKeysWithValues: methods.map { ($0.name, $0.documentedErrors) }
+                + [(command.name, command.documentedErrors)])
+        let guardedMethods = [
+            "terminal.send", "terminal.status", "terminal.snapshot", "terminal.wait",
+            "pane.focus", "pane.split", "pane.close", "drawer.toggle", "drawer.addPane", "command.execute",
+        ]
+        let approvalReasons: Set<String> = ["approvalDenied", "approvalExpired", "outsideGrantScope"]
+
+        for method in guardedMethods {
+            let errors = try #require(errorsByMethod[method])
+            #expect(approvalReasons.isSubset(of: Set(errors.map(\.reason))), "\(method) drops a structured refusal")
+        }
+    }
+
     @Test("debug-only methods stay separate from established and agent-eligible all-channel methods")
     func exposureMatchesSettledChannelBoundary() throws {
         let catalog = try makeCatalog(waitMaximum: 9)

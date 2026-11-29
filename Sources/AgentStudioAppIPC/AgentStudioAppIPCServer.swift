@@ -82,6 +82,7 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
         credentialContinuityPort: any AgentStudioIPCCredentialContinuityPort,
         cliStoreReadThroughPort: (any AppIPCCLIStoreReadThroughPort)?,
         actionApprovalObserver: (any AppIPCActionApprovalObserver)? = nil,
+        actionApprovalClock: (any Clock<Duration>)? = nil,
         approvalPolicyStore: any ApprovalPolicyStore = StaticApprovalPolicyStore(),
         peerCredentialProvider: any PeerCredentialProviding = DarwinPeerCredentialProvider(),
         currentUserIdentifier: uid_t = getuid(),
@@ -105,6 +106,7 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
         self.timedGrantLedger = timedGrantLedger
         self.actionApprovalBroker = ActionApprovalBroker(
             grantLedger: timedGrantLedger,
+            clock: actionApprovalClock,
             pendingPromptsDidChange: { prompts in actionApprovalObserver?.pendingApprovalsDidChange(prompts) },
             actionDidSettle: { settlement in actionApprovalObserver?.actionDidSettle(settlement) })
         self.authenticator = AgentStudioIPCAuthenticator(registry: principalRegistry)

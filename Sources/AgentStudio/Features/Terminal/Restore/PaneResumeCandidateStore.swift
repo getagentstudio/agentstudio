@@ -4,6 +4,11 @@ import Foundation
 /// SQLite remains owned by the workspace datastore. This capture surface
 /// applies the distinction between an observed exit and an unavailable probe.
 package struct PaneResumeCandidateStore: Sendable {
+    package struct CaptureSnapshot: Sendable {
+        fileprivate let candidates: Set<ScrollbackPaneBinding>
+        fileprivate let activeHooks: Set<PaneId>
+    }
+
     private let datastore: WorkspaceSQLiteDatastoreActor
 
     package init(datastore: WorkspaceSQLiteDatastoreActor) {
@@ -39,26 +44,51 @@ package struct PaneResumeCandidateStore: Sendable {
         try await datastore.clearPaneResumeCandidate(paneId: paneId, sessionId: sessionId, source: .cliLaunch)
     }
 
+    package func prepareCapture(activeHooks: Set<PaneId>) async throws -> CaptureSnapshot {
+        let candidates = try await datastore.paneResumeCandidateBindings()
+        return CaptureSnapshot(candidates: candidates, activeHooks: activeHooks)
+    }
+
     package func capture(
         _ binding: ScrollbackPaneBinding, wrapperPID: Int32,
+        snapshot: CaptureSnapshot? = nil,
         hasLiveHook: @Sendable (PaneId) async -> Bool
     ) async throws {
         try await capture(
-            binding, wrapperPID: wrapperPID, hasLiveHook: hasLiveHook,
+            binding, wrapperPID: wrapperPID, snapshot: snapshot, hasLiveHook: hasLiveHook,
             detector: .init(processes: DarwinPaneResumeProcessReader()))
     }
 
     func capture(
-        _ binding: ScrollbackPaneBinding, wrapperPID: Int32,
+        _ binding: ScrollbackPaneBinding, wrapperPID: Int32, snapshot: CaptureSnapshot? = nil,
         hasLiveHook: @Sendable (PaneId) async -> Bool, detector: PaneResumeDetector
     ) async throws {
+        let observedCommand: PaneResumeDetection?
+        if let snapshot, !snapshot.candidates.contains(binding) {
+            guard !snapshot.activeHooks.contains(binding.paneID) else { return }
+            let observed = await detector.detect(wrapperPID: wrapperPID)
+            // A miss in a fleet snapshot is only enough to avoid I/O when
+            // this observation has nothing to persist. A later launch can
+            // create a current row, which this older pass must leave alone.
+            guard case .command = observed else { return }
+            observedCommand = observed
+        } else {
+            observedCommand = nil
+        }
+        try Task.checkCancellation()
         let previous = try await datastore.paneResumeCandidate(paneId: binding.paneID, sessionId: binding.sessionID)
         let hasCLILaunch = previous?.source == .cliLaunch
         if !hasCLILaunch, await hasLiveHook(binding.paneID) {
             if previous?.source == .detectedRule { try await clearDetectedCandidate(for: binding) }
             return
         }
-        let detection = await detector.detect(wrapperPID: wrapperPID, inspectCommand: !hasCLILaunch)
+        let detection: PaneResumeDetection
+        if let observedCommand {
+            guard !hasCLILaunch else { return }
+            detection = observedCommand
+        } else {
+            detection = await detector.detect(wrapperPID: wrapperPID, inspectCommand: !hasCLILaunch)
+        }
         try Task.checkCancellation()
         switch detection {
         case .command(let invocation):

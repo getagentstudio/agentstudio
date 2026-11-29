@@ -148,6 +148,17 @@ enum IPCBuiltInDescriptorSupport {
         reason: "refusedForAgent",
         description: "A pane agent asked for an effect agents are never allowed."
     )
+    static let guardedApprovalErrors = [
+        IPCMethodErrorCase(
+            reason: IPCActionFailureReason.approvalDenied.rawValue,
+            description: "The owner declined the action request."),
+        IPCMethodErrorCase(
+            reason: IPCActionFailureReason.approvalExpired.rawValue,
+            description: "The approval deadline passed."),
+        IPCMethodErrorCase(
+            reason: IPCActionFailureReason.outsideGrantScope.rawValue,
+            description: "The requested target is outside the timed grant's scope."),
+    ]
 
     /// The agent outcomes a method can return, documented beside its own
     /// errors so clients render them by reason.

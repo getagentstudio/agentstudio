@@ -1,4 +1,10 @@
 extension WorkspaceSQLiteDatastoreActor {
+    package func paneResumeCandidateBindings() async throws -> Set<ScrollbackPaneBinding> {
+        try await withWorkspacePersistenceOrder(cancelBeforeAdmission: true) { datastore in
+            try await datastore.journalRepository().paneResumeCandidateBindings()
+        }
+    }
+
     package func paneResumeCandidate(paneId: PaneId, sessionId: ZmxSessionID) async throws -> PaneResumeRecord? {
         try await withWorkspacePersistenceOrder(cancelBeforeAdmission: true) { datastore in
             try await datastore.journalRepository().paneResumeCandidate(paneId: paneId, sessionId: sessionId)

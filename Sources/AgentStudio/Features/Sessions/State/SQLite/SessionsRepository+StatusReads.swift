@@ -13,6 +13,12 @@ extension SessionsRepositoryStorage {
                 """, arguments: [paneId.uuidString]
         ).map(decodeUuid)
     }
+
+    package static func activeBindingPaneIDs(in database: Database) throws -> Set<UUID> {
+        let paneIDs = try String.fetchAll(
+            database, sql: "SELECT DISTINCT pane_id FROM sessions_pane_binding WHERE status = 'active'")
+        return Set(try paneIDs.map(decodeUuid))
+    }
 }
 
 extension SessionsRepository {

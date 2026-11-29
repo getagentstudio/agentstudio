@@ -2,6 +2,20 @@ import Foundation
 import GRDB
 
 extension WorkspaceCoreRepository {
+    @concurrent nonisolated func paneResumeCandidateBindings() async throws -> Set<ScrollbackPaneBinding> {
+        try await databaseWriter.read { database in
+            let rows = try Row.fetchAll(database, sql: "SELECT DISTINCT pane_id, session_id FROM pane_resume_candidate")
+            return Set(
+                try rows.map { row in
+                    let paneId: String = row["pane_id"]
+                    let sessionId: String = row["session_id"]
+                    guard let paneUUID = UUID(uuidString: paneId), let session = ZmxSessionID(restoring: sessionId)
+                    else { throw WorkspaceUndoJournalFailure.invalidStoredIdentifier }
+                    return ScrollbackPaneBinding(paneID: PaneId(existingUUID: paneUUID), sessionID: session)
+                })
+        }
+    }
+
     @concurrent nonisolated func paneResumeCandidate(
         paneId: PaneId, sessionId: ZmxSessionID
     ) async throws -> PaneResumeRecord? {

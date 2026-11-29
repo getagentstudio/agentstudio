@@ -170,7 +170,7 @@ package struct IPCTerminalMethodDescriptors: Sendable {
             IPCBuiltInDescriptorSupport.invalidParams,
             IPCBuiltInDescriptorSupport.targetNotFound,
             .init(reason: "runtimeNotReady", description: "The terminal runtime cannot accept the request."),
-        ]
+        ] + IPCBuiltInDescriptorSupport.guardedApprovalErrors
     }
 
     private static var terminalWaitErrors: [IPCMethodErrorCase] {
