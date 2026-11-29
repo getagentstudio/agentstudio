@@ -21,8 +21,8 @@ struct RepoExplorerPaneDetailsNativeTests {
             SidebarGitStatusChips(
                 branchStatus: try #require(row.branchStatus), octiconLoader: loader, usesPanesLoadingChip: true
             ).fixedSize())
-        let appears = await Self.containsPaint(actual: actual, expected: expected)
-        #expect(appears, "Prepared PR, changes and sync must paint through the real pane row")
+        let match = await Self.matchPaint(actual: actual, expected: expected)
+        #expect(match == .present, "Prepared PR, changes and sync must paint through the real pane row")
     }
 
     @Test(
@@ -46,10 +46,10 @@ struct RepoExplorerPaneDetailsNativeTests {
         let variant = try #require(expanded ? row.variants?.expanded : row.variants?.compact)
         let expected = try bitmap(expectedDetail(element, row: row, variant: variant, loader: loader).fixedSize())
 
-        let appears = await Self.containsPaint(actual: actual, expected: expected)
+        let match = await Self.matchPaint(actual: actual, expected: expected)
         let shouldAppear = expanded || (element != .changes && element != .sync)
         #expect(
-            appears == shouldAppear,
+            match == (shouldAppear ? .present : .absent),
             "Native \(expanded ? "expanded" : "compact") row: \(element) paint must be \(shouldAppear ? "present" : "absent")"
         )
     }
@@ -110,21 +110,13 @@ struct RepoExplorerPaneDetailsNativeTests {
 
     private func bitmap<V: View>(_ view: V) throws -> PaneDetailsPixelBuffer {
         let host = NSHostingView(rootView: view.padding(8).background(Color.black).environment(\.colorScheme, .dark))
-        let window = NSWindow(
-            contentRect: .init(x: 0, y: 0, width: 950, height: 250),
-            styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer {
-            window.contentView = nil
-            window.close()
-        }
-        window.contentView = host
-        window.orderFront(nil)
+        // Both images use the same AppKit appearance and an off-window host,
+        // so desktop hover and the screen's backing scale cannot alter either.
+        host.appearance = NSAppearance(named: .darkAqua)
         host.frame = .init(x: 0, y: 0, width: 950, height: 250)
         host.layoutSubtreeIfNeeded()
         host.frame.size = host.fittingSize
         host.layoutSubtreeIfNeeded()
-        window.displayIfNeeded()
         let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: rep)
         let rgba = try #require(rep.bitmapData)
@@ -135,9 +127,9 @@ struct RepoExplorerPaneDetailsNativeTests {
             bytes: Array(UnsafeBufferPointer(start: rgba, count: rep.bytesPerRow * rep.pixelsHigh)))
     }
 
-    @concurrent nonisolated private static func containsPaint(
+    @concurrent nonisolated private static func matchPaint(
         actual: PaneDetailsPixelBuffer, expected: PaneDetailsPixelBuffer
-    ) async -> Bool {
+    ) async -> PaneDetailsPaintMatch {
         // Ignore only the shared empty black backdrop. Match every painted pixel, including each
         // glyph and count; an omitted element cannot match its independent native template.
         var painted: [(x: Int, y: Int, rgb: [UInt8])] = []
@@ -148,20 +140,24 @@ struct RepoExplorerPaneDetailsNativeTests {
             }
         }
         guard let minX = painted.map(\.x).min(), let minY = painted.map(\.y).min(),
-            let maxX = painted.map(\.x).max(), let maxY = painted.map(\.y).max(),
-            actual.width > maxX - minX, actual.height > maxY - minY
-        else { return false }
+            let maxX = painted.map(\.x).max(), let maxY = painted.map(\.y).max()
+        else { return .blankTemplate }
+        guard actual.width > maxX - minX, actual.height > maxY - minY else { return .absent }
         for top in 0..<(actual.height - (maxY - minY)) {
             for left in 0..<(actual.width - (maxX - minX)) {
                 if painted.allSatisfy({ pixel in
                     actual.rgb(left + pixel.x - minX, top + pixel.y - minY) == pixel.rgb
                 }) {
-                    return true
+                    return .present
                 }
             }
         }
-        return false
+        return .absent
     }
+}
+
+private enum PaneDetailsPaintMatch: Equatable, Sendable {
+    case present, absent, blankTemplate
 }
 
 private struct PaneDetailsPixelBuffer: Sendable {
