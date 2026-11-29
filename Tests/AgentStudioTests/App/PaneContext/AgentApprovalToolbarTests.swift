@@ -253,6 +253,33 @@ struct AgentApprovalToolbarTests {
         }
     }
 
+    @Test("The mounted approvals popover grows when Recent increases from one to three notices")
+    func mountedPopoverGrowsWithRecentNotices() throws {
+        let notices = ["Started Build Logs", "Started Spot 1 Node fixture", "Approval cancelled"].map { title in
+            SidebarActionNotice(id: UUIDv7.generate(), correlationId: UUIDv7.generate(), title: title)
+        }
+        let presentation = AgentApprovalPresentationAtom()
+        let grant = makeGrant()
+        presentation.apply(.init(pendingApprovals: [], activeGrants: [grant], recentNotices: [notices[0]]))
+
+        try withMounted(AgentApprovalsPopover(presentation: presentation, actions: actions())) { host in
+            let panel = try #require(label("agent-approvals.popover", in: host))
+            let initialHeight = panel.bounds.height
+            try #require(initialHeight > 0)
+            try #require(initialHeight < AppStyles.Components.PaneContext.popoverMaximumHeight)
+
+            presentation.apply(.init(pendingApprovals: [], activeGrants: [grant], recentNotices: notices))
+            host.layoutSubtreeIfNeeded()
+            host.displayIfNeeded()
+
+            let recent = try #require(label("agent-approvals.recent", in: host))
+            try #require(recent.accessibilityLabel() == "Recent, 3")
+            let updatedPanel = try #require(label("agent-approvals.popover", in: host))
+            #expect(updatedPanel.bounds.height > initialHeight)
+            #expect(updatedPanel.bounds.height <= AppStyles.Components.PaneContext.popoverMaximumHeight)
+        }
+    }
+
     private func popover(
         _ prompt: SidebarPendingApprovalPresentation,
         onDecision: @escaping @MainActor (UUID, IPCApprovalDecision) -> Void

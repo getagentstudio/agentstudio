@@ -12,8 +12,8 @@ struct AgentApprovalsPopover: View {
     private struct PanelLayout: Hashable {
         let selectedRequestId: UUID?
         let hasMultipleRequests: Bool
-        let hasGrants: Bool
-        let hasNotices: Bool
+        let grantIds: [UUID]
+        let noticeIds: [UUID]
     }
 
     var body: some View {
@@ -22,22 +22,22 @@ struct AgentApprovalsPopover: View {
         let selectedRequest = requests.first { $0.requestId == selectedRequestId } ?? requests.first
         let layout = PanelLayout(
             selectedRequestId: selectedRequest?.requestId, hasMultipleRequests: requests.count > 1,
-            hasGrants: !snapshot.activeGrants.isEmpty, hasNotices: !snapshot.recentNotices.isEmpty)
+            grantIds: snapshot.activeGrants.map(\.grantId), noticeIds: snapshot.recentNotices.map(\.id))
 
-        panel(snapshot, selectedRequest: selectedRequest, layout: layout)
-            // The shared panel sizes itself once per mount. Re-measure when the visible sections or request change.
+        panel(snapshot, selectedRequest: selectedRequest)
+            // The shared panel sizes itself once per mount. Re-measure when the selected request or rows change.
             .id(layout)
     }
 
     @ViewBuilder private func panel(
-        _ snapshot: SidebarApprovalAttentionSnapshot, selectedRequest: SidebarPendingApprovalPresentation?,
-        layout: PanelLayout
+        _ snapshot: SidebarApprovalAttentionSnapshot, selectedRequest: SidebarPendingApprovalPresentation?
     ) -> some View {
         let width = AppStyles.Components.PaneContext.messagesPopoverIdealWidth
         let height = PopoverPanelHeight.contentSized(
             maximumHeight: AppStyles.Components.PaneContext.popoverMaximumHeight)
         let identifier = "agent-approvals.popover"
-        if selectedRequest != nil || layout.hasNotices {
+        let hasNotices = !snapshot.recentNotices.isEmpty
+        if selectedRequest != nil || hasNotices {
             PopoverPanel(width: width, height: height, identifier: identifier) {
                 sections(snapshot, selectedRequest: selectedRequest)
             } footer: {
@@ -45,7 +45,7 @@ struct AgentApprovalsPopover: View {
                     if let selectedRequest {
                         AgentApprovalDecisionForm(prompt: selectedRequest, onDecision: actions.submitDecision)
                     }
-                    if layout.hasNotices {
+                    if hasNotices {
                         PaneContextActionButton(
                             AgentApprovalControl.dismissAllNotices.presentation, role: .alternative,
                             action: actions.dismissAllNotices)
