@@ -23,6 +23,7 @@ package struct PopoverPanel<Content: View, Header: View, Footer: View>: View {
     @State private var headerGeometry: RegionGeometry?
     @State private var footerGeometry: RegionGeometry?
     @State private var rowsAreScrolled = false
+    @State private var emptyCenterOffset: CGFloat = 0
     @State private var openingHeight: CGFloat?
     @State private var openingSequence: UInt64 = 0
     @State private var isMounted = false
@@ -105,6 +106,7 @@ package struct PopoverPanel<Content: View, Header: View, Footer: View>: View {
                     .padding(.top, topContentInset)
                     .padding(.bottom, bottomContentInset)
                     .frame(minHeight: centersContent ? visibleRowsHeight(maximumHeight: maximumHeight) : nil)
+                    .offset(y: centersContent ? emptyCenterOffset : 0)
                     .onGeometryChange(for: RegionGeometry.self) {
                         .init(
                             height: $0.size.height, opening: openingSequence,
@@ -124,6 +126,13 @@ package struct PopoverPanel<Content: View, Header: View, Footer: View>: View {
                 $0.contentOffset.y > 0
             } action: { _, scrolled in
                 rowsAreScrolled = scrolled
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                // The visible clip includes the native insets on both sides of
+                // the document. Balance unequal insets without sizing the rows.
+                (geometry.contentInsets.bottom - geometry.contentInsets.top) / 2
+            } action: { _, offset in
+                emptyCenterOffset = offset
             }
             if let footer {
                 VStack(spacing: 0) {

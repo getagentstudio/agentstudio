@@ -310,14 +310,7 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
         if connectionState.principal == nil, !connectionState.authenticationFailed,
             !AgentStudioIPCPreAuthMethods.isAuthentication(request.method), allowsUnsafeDebugNoAuthentication
         {
-            let principal = IPCPrincipal(
-                principalId: UUIDv7.generate(), runtimeId: service.configuration.runtimeId,
-                accessMode: .unsafeDebug, kind: .unsafeDebugClient, approvalAuthority: .noApprovalAuthority
-            )
-            let context = AgentStudioIPCAuthenticatedContext(
-                principal: principal,
-                credentialIdentity: .diagnostic(generationID: UUIDv7.generate())
-            )
+            let context = makeUnsafeDebugContext()
             guard recordAuthenticatedContext(context, for: connection) else {
                 throw AgentStudioAppIPCRequestError.unauthenticated
             }
@@ -366,7 +359,7 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
             peerProcess: connectionState.peerProcess,
             claimLocalSession: { [self] params in
                 try await establishAuthentication(connection: connection, connectionState: connectionState) {
-                    try await claimedContext(params)
+                    try await claimedContext(params, authenticationFailed: connectionState.authenticationFailed)
                 }
             },
             actionApprovalBroker: actionApprovalBroker, timedGrantLedger: timedGrantLedger,
@@ -410,18 +403,14 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
         guard let principal else { return }
         switch principal.kind {
         case .spawnedPaneAgent, .sameUIDLocal:
-            if let refusal = methodRegistry.agentDiagnosticRefusal(
-                methodName: request.method, parameters: request.params)
-            {
-                throw refusal
-            }
+            break
         case .automationClient, .futureMCPClient, .unsafeDebugClient, .paneClaim:
             return
         }
-        if case .spawnedPaneAgent = principal.kind,
-            !AppIPCActionPolicy.guardedMethods.contains(request.method),
-            !AppIPCActionPolicy.actionControlMethods.contains(request.method),
-            request.method != AppIPCMethodNames.commandExecute,
+        if let refusal = methodRegistry.agentDiagnosticRefusal(methodName: request.method) {
+            throw refusal
+        }
+        if usesLegacyAgentRouting(request, principal: principal),
             let refusal = authorizationService.paneAgentRoutingRefusal(
                 methodName: request.method, parameters: request.params)
         {
@@ -429,8 +418,24 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
         }
     }
 
-    private func claimedContext(_ params: IPCClaimLocalSessionParams) async throws -> AgentStudioIPCAuthenticatedContext
-    {
+    private func usesLegacyAgentRouting(_ request: JSONRPCRequest, principal: IPCPrincipal) -> Bool {
+        guard methodRegistry.registration(named: request.method) != nil else { return true }
+        if request.method == AppIPCMethodNames.commandExecute {
+            return methodRegistry.isHiddenOrTargetlessAgentCommand(parameters: request.params)
+        }
+        guard case .spawnedPaneAgent = principal.kind else { return false }
+        return !AppIPCActionPolicy.guardedMethods.contains(request.method)
+            && !AppIPCActionPolicy.actionControlMethods.contains(request.method)
+    }
+
+    private func claimedContext(
+        _ params: IPCClaimLocalSessionParams, authenticationFailed: Bool
+    ) async throws -> AgentStudioIPCAuthenticatedContext {
+        if allowsUnsafeDebugNoAuthentication, !authenticationFailed,
+            params.paneToken == nil, params.sessionToken == nil
+        {
+            return makeUnsafeDebugContext().withSession(claim: params.claim, grant: nil)
+        }
         let grant: IPCTimedGrantLedger.ActiveGrant?
         if let token = params.sessionToken {
             guard let authenticatedGrant = await timedGrantLedger.authenticate(token: token, claim: params.claim) else {
@@ -487,9 +492,10 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
             }
             let principal = authenticatedContext.principal
             let readThrough: IPCCLIStoreReadThrough? =
-                if case .sameUIDLocal = principal.kind {
-                    nil
-                } else { await cliStoreReadThroughPort?.readThrough() }
+                switch principal.kind {
+                case .sameUIDLocal, .unsafeDebugClient: nil
+                default: await cliStoreReadThroughPort?.readThrough()
+                }
             return .authenticated(
                 principalId: principal.principalId, runtimeId: principal.runtimeId,
                 accessMode: principal.accessMode, cliStoreReadThrough: readThrough)
@@ -515,6 +521,14 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
                 }
             )
         }
+    }
+
+    private func makeUnsafeDebugContext() -> AgentStudioIPCAuthenticatedContext {
+        let principal = IPCPrincipal(
+            principalId: UUIDv7.generate(), runtimeId: service.configuration.runtimeId,
+            accessMode: .unsafeDebug, kind: .unsafeDebugClient, approvalAuthority: .noApprovalAuthority)
+        return AgentStudioIPCAuthenticatedContext(
+            principal: principal, credentialIdentity: .diagnostic(generationID: UUIDv7.generate()))
     }
 
     private func isExplicitUnsafeNoAuthenticationContext(_ context: AgentStudioIPCAuthenticatedContext) -> Bool {

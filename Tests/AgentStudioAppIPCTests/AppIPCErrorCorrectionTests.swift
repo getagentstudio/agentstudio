@@ -43,7 +43,7 @@ struct AppIPCErrorCorrectionTests {
                 id: commandId,
                 executionMode: .headless,
                 arguments: .noArguments,
-                requiredPrivileges: [.appCommandExecute, .layoutMutate],
+                requiredPrivileges: [.appCommandExecute],
                 dataScope: .paneContext,
                 allowedTargetKinds: [],
                 result: result,
@@ -55,8 +55,7 @@ struct AppIPCErrorCorrectionTests {
             commands: [descriptor],
             executionResultsByCommandId: [commandId.rawValue: result],
             requiredPermissionTargetByPrivilege: [
-                .appCommandExecute: .pane(targetPaneId.uuidString),
-                .layoutMutate: .pane(targetPaneId.uuidString),
+                .appCommandExecute: .pane(targetPaneId.uuidString)
             ]
         )
         try await withLiveServer(

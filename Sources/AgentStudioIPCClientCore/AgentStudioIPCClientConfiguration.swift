@@ -56,12 +56,14 @@ public struct AgentStudioIPCClientConfiguration: Equatable, Sendable {
     var resolvedLoginToken: String? {
         switch sessionAuthentication {
         case .claim(_, _, let sessionToken, _): sessionToken ?? authToken
-        case .stdin, nil: authToken
+        case .paneLogin, .stdin, nil: authToken
         }
     }
 
     func loginParameters(token: String) -> IPCAuthLoginParams {
         switch sessionAuthentication {
+        case .paneLogin(let claim):
+            IPCAuthLoginParams(token: token, claim: claim)
         case .stdin(let claim, let paneToken), .claim(let claim, let paneToken, _, _):
             IPCAuthLoginParams(token: token, claim: claim, paneToken: paneToken == token ? nil : paneToken)
         case nil:
@@ -71,6 +73,7 @@ public struct AgentStudioIPCClientConfiguration: Equatable, Sendable {
 }
 
 enum IPCClientSessionAuthentication: Equatable, Sendable {
+    case paneLogin(IPCSessionClaim)
     case stdin(claim: IPCSessionClaim?, paneToken: String?)
     case claim(IPCSessionClaim?, paneToken: String?, sessionToken: String?, usesCachedToken: Bool)
 
@@ -78,7 +81,7 @@ enum IPCClientSessionAuthentication: Equatable, Sendable {
 
     var methodName: String {
         switch self {
-        case .stdin: IPCAuthLoginMethodSyntax.methodName
+        case .paneLogin, .stdin: IPCAuthLoginMethodSyntax.methodName
         case .claim: Self.claimMethodName
         }
     }

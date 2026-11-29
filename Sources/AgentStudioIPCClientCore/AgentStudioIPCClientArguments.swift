@@ -120,21 +120,23 @@ package enum AgentStudioIPCClientArguments {
         let explicitSessionToken = nonempty(environment["AGENTSTUDIO_SESSION_TOKEN"])
         let authentication: IPCClientSessionAuthentication?
         let hasDebugEscrow = debugEscrowCredential != nil
-        // Legacy pane status claims need to reach the app without a principal.
-        let usesPaneReportingFallback = paneToken == nil && isPaneReporting
+        // Legacy pane status calls and protected-verb refusals must reach the
+        // app without a principal when the shell has no pane credential.
+        let usesLegacyPaneAdmission = paneToken == nil && (isPaneReporting || isProtectedPaneContextMethod(method))
         let isAnonymousPreAuth = claim == nil && (method == "system.ping" || method == "auth.status")
-        let canClaim =
-            !hasDebugEscrow && !usesPaneReportingFallback && !isAnonymousPreAuth
-            && (claim != nil || paneToken == nil)
+        let canClaim = !hasDebugEscrow && !usesLegacyPaneAdmission && !isAnonymousPreAuth
         if stdinToken != nil {
             authentication = .stdin(claim: claim, paneToken: paneToken)
         } else if let explicitSessionToken {
             authentication = .claim(
                 claim, paneToken: paneToken, sessionToken: explicitSessionToken, usesCachedToken: false)
-        } else if canClaim {
-            let cachedToken = cache?.token(now: now)
+        } else if canClaim, let cachedToken = cache?.token(now: now) {
             authentication = .claim(
-                claim, paneToken: paneToken, sessionToken: cachedToken, usesCachedToken: cachedToken != nil)
+                claim, paneToken: paneToken, sessionToken: cachedToken, usesCachedToken: true)
+        } else if paneToken != nil {
+            authentication = claim.map(IPCClientSessionAuthentication.paneLogin)
+        } else if canClaim {
+            authentication = .claim(claim, paneToken: nil, sessionToken: nil, usesCachedToken: false)
         } else {
             authentication = nil
         }
@@ -212,6 +214,14 @@ package enum AgentStudioIPCClientArguments {
         guard index < arguments.count else { throw invalidArguments() }
         defer { index += 1 }
         return arguments[index]
+    }
+
+    private static func isProtectedPaneContextMethod(_ method: String) -> Bool {
+        if PaneCLIVerb(rawValue: method) != nil { return true }
+        switch method {
+        case "pane.message.withdraw", "pane.message.changes", "pane.context.get": return true
+        default: return false
+        }
     }
 
     private static func callerClaim(explicitSessionID: String?, environment: [String: String]) -> IPCSessionClaim? {

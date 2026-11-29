@@ -202,7 +202,8 @@ struct LiveServerFixture: Sendable {
                 registrations: registrations,
                 recognizedCommands: (commandComposition?.commands ?? []).map {
                     AppIPCRecognizedEntry(
-                        name: $0.id.rawValue, exposure: $0.exposure, agentEligibility: $0.agentEligibility)
+                        name: $0.id.rawValue, exposure: $0.exposure, agentEligibility: $0.agentEligibility,
+                        isTargetlessCommand: $0.allowedTargetKinds.isEmpty)
                 },
                 channel: channel
             )

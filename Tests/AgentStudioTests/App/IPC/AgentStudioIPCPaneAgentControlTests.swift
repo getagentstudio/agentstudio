@@ -64,47 +64,52 @@ struct AgentStudioIPCPaneAgentControlTests {
     }
 
     @Test(
-        "everything outside the agent's own pane is refused by name with no effect",
+        "cross-pane effects require review while Bridge, hidden verbs and self-close stay refused by name",
         arguments: [AgentStudioIPCChannel.debug, .stable]
     )
-    func outsideOwnPaneIsNotYetAllowed(channel: AgentStudioIPCChannel) async throws {
+    func crossPaneEffectsRequireReview(channel: AgentStudioIPCChannel) async throws {
         let harness = try await PaneAgentControlHarness.make(channel: channel)
         do {
             let token = try harness.agentToken(boundTo: harness.mainPaneId)
             let own = harness.mainPaneId.uuidString
-            let before = harness.workspaceFacts()
+            let other = harness.otherPaneId.uuidString
+            let before = harness.ownerFacts()
 
-            let otherPaneInput = try await harness.response(
+            try await harness.expectDeniedApproval(
                 token: token, method: "terminal.send",
                 params: .object([
-                    "handle": .string(harness.otherPaneId.uuidString), "input": .string("ls\n"),
+                    "handle": .string(other), "input": .string("ls\n"),
                     "correlationId": .string(UUIDv7.generate().uuidString),
                 ]))
-            let focus = try await harness.response(
-                token: token, method: "pane.focus",
-                params: .object(["handle": .string(own), "correlationId": .string(UUIDv7.generate().uuidString)]))
+            try await harness.expectDeniedApproval(
+                token: token, method: "command.execute",
+                params: try harness.command(.zoomPane, arguments: harness.paneArguments(harness.otherPaneId)))
+
+            let focusParams: JSONValue = .object([
+                "handle": .string(other), "correlationId": .string(UUIDv7.generate().uuidString),
+            ])
+            let splitParams = try harness.command(.splitRight, arguments: harness.paneArguments(harness.otherPaneId))
+            if channel == .debug {
+                try await harness.expectDeniedApproval(token: token, method: "pane.focus", params: focusParams)
+                try await harness.expectDeniedApproval(token: token, method: "command.execute", params: splitParams)
+            } else {
+                let focus = try await harness.response(token: token, method: "pane.focus", params: focusParams)
+                let split = try await harness.response(token: token, method: "command.execute", params: splitParams)
+                #expect(PaneAgentRefusal(focus) == .notYetAllowed("pane.focus"))
+                #expect(PaneAgentRefusal(split) == .notYetAllowed("splitRight"))
+            }
+
             let bridge = try await harness.response(
                 token: token, method: "bridge.diff.getPackage", params: .object(["handle": .string(own)]))
-            let zoom = try await harness.response(
-                token: token, method: "command.execute",
-                params: try harness.command(.zoomPane, arguments: try harness.paneArguments(harness.mainPaneId)))
-            let split = try await harness.response(
-                token: token, method: "command.execute",
-                params: try harness.command(.splitRight, arguments: try harness.paneArguments(harness.mainPaneId)))
             let closeSelf = try await harness.response(
                 token: token, method: "pane.close",
                 params: .object(["handle": .string(own), "correlationId": .string(UUIDv7.generate().uuidString)]))
             let unknown = try await harness.response(token: token, method: "bogus.method", params: .object([:]))
 
-            #expect(PaneAgentRefusal(otherPaneInput) == .notYetAllowed("terminal.send"))
-            #expect(PaneAgentRefusal(focus) == .notYetAllowed("pane.focus"))
             #expect(PaneAgentRefusal(bridge) == .notYetAllowed("bridge.diff.getPackage"))
-            #expect(PaneAgentRefusal(zoom) == .notYetAllowed("zoomPane"))
-            #expect(PaneAgentRefusal(split) == .notYetAllowed("splitRight"))
             #expect(PaneAgentRefusal(closeSelf) == .refusedForAgent("pane.close"))
             #expect(unknown.error?.code == -32_601)
-            #expect(try #require(harness.runtimesByPaneId[harness.otherPaneId]).receivedCommands.isEmpty)
-            #expect(harness.workspaceFacts() == before)
+            #expect(harness.ownerFacts() == before)
         } catch {
             await harness.tearDown()
             throw error
@@ -150,19 +155,19 @@ struct AgentStudioIPCPaneAgentControlTests {
     }
 
     @Test(
-        "a drawer-terminal agent owns only itself and cannot add drawer children",
+        "a drawer-terminal agent can read itself while parent reads require review and self-close is refused",
         arguments: [AgentStudioIPCChannel.debug, .stable]
     )
     func drawerTerminalAgentOwnsOnlyItself(channel: AgentStudioIPCChannel) async throws {
         let harness = try await PaneAgentControlHarness.make(channel: channel)
         do {
             let token = try harness.agentToken(boundTo: harness.drawerChildPaneId)
-            let before = harness.workspaceFacts()
+            let before = harness.ownerFacts()
 
             let ownStatus = try await harness.response(
                 token: token, method: "terminal.status",
                 params: .object(["handle": .string(harness.drawerChildPaneId.uuidString)]))
-            let parentStatus = try await harness.response(
+            try await harness.expectDeniedApproval(
                 token: token, method: "terminal.status",
                 params: .object(["handle": .string(harness.mainPaneId.uuidString)]))
             let closeSelf = try await harness.response(
@@ -178,10 +183,9 @@ struct AgentStudioIPCPaneAgentControlTests {
                 ]))
 
             #expect(ownStatus.error == nil)
-            #expect(PaneAgentRefusal(parentStatus) == .notYetAllowed("terminal.status"))
-            #expect(PaneAgentRefusal(closeSelf) == .notYetAllowed("closeDrawerPane"))
+            #expect(PaneAgentRefusal(closeSelf) == .refusedForAgent("closeDrawerPane"))
             #expect(PaneAgentRefusal(addDrawerChild) == .refusedForAgent("drawer.addPane"))
-            #expect(harness.workspaceFacts() == before)
+            #expect(harness.ownerFacts() == before)
         } catch {
             await harness.tearDown()
             throw error
@@ -333,6 +337,92 @@ struct AgentStudioIPCPaneAgentControlTests {
         }
         await harness.tearDown()
     }
+}
+
+private struct PaneAgentOwnerFacts: Equatable {
+    let workspace: PaneAgentWorkspaceFacts
+    let tabs: [Tab]
+    let zoomsByTabId: [UUID: ZoomPresentation]
+    let runtimeCommandCountsByPaneId: [UUID: Int]
+    let surfaceCreations: Int
+}
+
+@MainActor
+extension PaneAgentControlHarness {
+    fileprivate func ownerFacts() -> PaneAgentOwnerFacts {
+        let tabs = store.tabLayoutAtom.tabs
+        var zoomsByTabId: [UUID: ZoomPresentation] = [:]
+        for tab in tabs {
+            zoomsByTabId[tab.id] = store.panePresentationAtom.zoomPresentation(forTab: tab.id)
+        }
+        return PaneAgentOwnerFacts(
+            workspace: workspaceFacts(), tabs: tabs, zoomsByTabId: zoomsByTabId,
+            runtimeCommandCountsByPaneId: runtimesByPaneId.mapValues { $0.receivedCommands.count },
+            surfaceCreations: commandHarness.surfaceManager.createSurfaceCallCount)
+    }
+
+    fileprivate func expectDeniedApproval(
+        token: AgentStudioIPCSubjectToken, method: String, params: JSONValue
+    ) async throws {
+        let before = ownerFacts()
+        let approvalPort = try #require(appDelegate.appIPCHumanApprovalPort)
+        let broker = try #require(appDelegate.appIPCServer?.actionApprovalBroker)
+        let endpoint = UnixSocketEndpoint(path: socketPath)
+        let connection = try await withoutBlockingCooperativePool { try UnixSocketClient.connect(endpoint: endpoint) }
+        defer { connection.close() }
+        var reader = SessionsVerticalFrameReader()
+        try await sendPaneAgentRequest(
+            JSONRPCClientRequest(
+                id: .number(1), method: "auth.login", params: .object(["token": .string(token.rawValue)])),
+            connection: connection)
+        let login = try await reader.receiveResponse(connection: connection)
+        try #require(login.id == .number(1) && login.error == nil)
+
+        try await sendPaneAgentRequest(
+            JSONRPCClientRequest(id: .number(2), method: method, params: params), connection: connection)
+        let frame = try await reader.receiveFrame(connection: connection)
+        let event = try JSONDecoder().decode(JSONValue.self, from: Data(frame.utf8))
+        guard case .object(let fields) = event,
+            fields["jsonrpc"] == .string("2.0"),
+            fields["method"] == .string(IPCActionApprovalPending.methodName),
+            fields["id"] == nil,
+            let payload = fields["params"]
+        else {
+            Issue.record("Expected an approval progress notification as the first frame for \(method)")
+            throw PaneAgentApprovalTestError.unexpectedProgress
+        }
+        let pending = try JSONDecoder().decode(IPCActionApprovalPending.self, from: JSONEncoder().encode(payload))
+        #expect(pending.workspaceId == store.identityAtom.workspaceId)
+        if case .object(let requestFields) = params, case .string(let correlationId)? = requestFields["correlationId"] {
+            #expect(pending.correlationId == UUID(uuidString: correlationId))
+        }
+        let prompt = try #require(await broker.pendingPrompts().first { $0.requestId == pending.requestId })
+        #expect(prompt.correlationId == pending.correlationId)
+        #expect(!prompt.actions.isEmpty)
+        #expect(prompt.actions.allSatisfy { $0.method == method })
+        #expect(ownerFacts() == before)
+
+        await approvalPort.submitDecision(requestId: pending.requestId, decision: .deny(reason: nil))
+        let remaining = await broker.pendingPrompts()
+        try #require(
+            !remaining.contains { $0.requestId == pending.requestId }, "Deny did not settle the pending action")
+
+        let reply = try await reader.receiveResponse(connection: connection)
+        #expect(reply.id == .number(2))
+        #expect(reply.result == nil)
+        #expect(PaneAgentRefusal(reply) == .init(code: -32_013, reason: "approvalDenied", name: nil))
+        #expect(ownerFacts() == before)
+    }
+
+    private func sendPaneAgentRequest(_ request: JSONRPCClientRequest, connection: UnixSocketConnection) async throws {
+        let frame = try NDJSONFrameEncoder.encode(
+            JSONRPCCodec.encodeRequest(request), maxFrameBytes: IPCFramePolicy.maximumRequestFrameBytes)
+        try await withoutBlockingCooperativePool { try connection.send(frame) }
+    }
+}
+
+private enum PaneAgentApprovalTestError: Error {
+    case unexpectedProgress
 }
 
 /// Names only the terminal commands a runtime received; runtime commands are

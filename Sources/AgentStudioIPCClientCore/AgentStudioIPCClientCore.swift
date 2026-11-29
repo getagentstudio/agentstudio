@@ -216,7 +216,7 @@ package struct AgentStudioIPCClient: Sendable {
                     try usesCachedToken
                     ? encoder.encode(IPCClaimLocalSessionParams(claim: claim, paneToken: paneToken, sessionToken: nil))
                     : nil
-            case .stdin, nil:
+            case .paneLogin, .stdin, nil:
                 guard let token = configuration.authToken else { return nil }
                 parameters = try encoder.encode(configuration.loginParameters(token: token))
                 fallback = nil

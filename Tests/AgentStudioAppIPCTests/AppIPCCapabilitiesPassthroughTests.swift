@@ -30,7 +30,7 @@ struct AppIPCCapabilitiesPassthroughTests {
         await fixture.shutdown()
         #expect(outcome.exitCode == 0)
         #expect(outcome.standardError.isEmpty)
-        #expect(fixture.requestMethods == ["system.capabilities"])
+        #expect(fixture.requestMethods == ["auth.claimLocalSession", "system.capabilities"])
         // Keep exact byte equality, but avoid Swift Testing's collection diff
         // over the entire catalog when the intentionally different bytes fail.
         let preservesServedBytes = Data(outcome.standardOutput.utf8) == fixture.servedBytes + Data([0x0a])
@@ -102,8 +102,22 @@ private final class CapabilitiesBytePeer: @unchecked Sendable {
     private func serve(_ connection: UnixSocketConnection) {
         defer { connection.close() }
         do {
-            var decoder = NDJSONFrameDecoder(maxFrameBytes: IPCFramePolicy.maximumRequestFrameBytes)
-            let request = try receiveListenerHandlerRequest(connection: connection, decoder: &decoder)
+            var reader = TestFrameReader(
+                decoder: NDJSONFrameDecoder(maxFrameBytes: IPCFramePolicy.maximumRequestFrameBytes))
+            let claim = try JSONRPCCodec.decodeRequest(reader.receiveFrame(connection: connection))
+            lock.withLock { methods.append(claim.method) }
+            guard claim.method == "auth.claimLocalSession", claim.params == .object([:]), let claimID = claim.id else {
+                throw CapabilitiesByteFixtureError.unexpectedMethod
+            }
+            let authentication = IPCAuthStatusResult.authenticated(
+                principalId: UUIDv7.generate(), runtimeId: UUIDv7.generate(), accessMode: .agentStudioOnly)
+            let response = try JSONRPCResponse.success(
+                id: claimID, result: JSONRPCCodec.encodeJSONValue(authentication))
+            try connection.send(
+                NDJSONFrameEncoder.encode(
+                    JSONRPCCodec.encodeResponse(response), maxFrameBytes: IPCFramePolicy.maximumResponseFrameBytes))
+
+            let request = try JSONRPCCodec.decodeRequest(reader.receiveFrame(connection: connection))
             lock.withLock { methods.append(request.method) }
             guard request.method == "system.capabilities" else {
                 throw CapabilitiesByteFixtureError.unexpectedMethod

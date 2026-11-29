@@ -127,7 +127,7 @@ extension WorkspaceSurfaceCoordinator: PreparedTerminalMountHandling {
             if let surfaceID = viewRegistry.terminalView(for: pane.id)?.surfaceId {
                 beginObservingColdStart(
                     paneID: pane.id, plan: nativeColdStart.plan, observer: nativeColdStart.observer,
-                    surfaceID: surfaceID)
+                    publicationTarget: (pane, surfaceID))
             } else {
                 coldStartAttachExitBinding.unregister(paneID: pane.id)
                 if initialFrame != nil { publishRestorePhase(.restoreFailed, for: pane) }
@@ -229,7 +229,7 @@ extension WorkspaceSurfaceCoordinator: PreparedTerminalMountHandling {
                 if let coldStartObserver, let coldStartPlan {
                     beginObservingColdStart(
                         paneID: pane.id, plan: coldStartPlan, observer: coldStartObserver,
-                        surfaceID: mountedContent.surfaceID)
+                        publicationTarget: (pane, mountedContent.surfaceID))
                 } else {
                     beginPostAttachRecreationCheckIfNeeded(pane: pane, restoreKind: admission.restoreKind)
                 }
@@ -276,7 +276,7 @@ extension WorkspaceSurfaceCoordinator: PreparedTerminalMountHandling {
         paneID: UUID,
         plan: TerminalColdRestorePlan,
         observer: ColdStartObserver,
-        surfaceID: UUID? = nil
+        publicationTarget: (pane: Pane, surfaceID: UUID)? = nil
     ) {
         let observationTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -294,10 +294,10 @@ extension WorkspaceSurfaceCoordinator: PreparedTerminalMountHandling {
             }
             coldStartAttachExitBinding.unregister(paneID: paneID)
             self.coldStartObservationTasksByPaneID.removeValue(forKey: paneID)
-            if !Task.isCancelled, let surfaceID, viewRegistry.terminalView(for: paneID)?.surfaceId == surfaceID,
-                let pane = store.paneAtom.pane(paneID)
+            if !Task.isCancelled, let publicationTarget,
+                viewRegistry.terminalView(for: paneID)?.surfaceId == publicationTarget.surfaceID
             {
-                publishRestorePhase(outcome.restorePresentationPhase, for: pane)
+                publishRestorePhase(outcome.restorePresentationPhase, for: publicationTarget.pane)
             }
             self.handleColdStartOutcome(outcome, paneID: paneID)
         }

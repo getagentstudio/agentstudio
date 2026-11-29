@@ -203,9 +203,9 @@ enum AgentStudioOTLPMeasurementList {
         "agentstudio.performance.filesystem.ingress.watched_folder_filter.kept.path.count",
         // Sources/AgentStudio/Core/RuntimeEventSystem/Filesystem/DarwinFSEventIngressPerformanceAccumulator.swift:121; count
         "agentstudio.performance.filesystem.ingress.watched_folder_filter.seen.path.count",
-        // Sources/AgentStudio/App/Boot/AppDelegate+WorkspaceBoot.swift:593; count
+        // Sources/AgentStudio/App/Boot/AppDelegate+WorkspaceBoot.swift:603; count
         "agentstudio.performance.filesystem.local_stream.logical_registration.count",
-        // Sources/AgentStudio/App/Boot/AppDelegate+WorkspaceBoot.swift:590; count
+        // Sources/AgentStudio/App/Boot/AppDelegate+WorkspaceBoot.swift:600; count
         "agentstudio.performance.filesystem.local_stream.physical.count",
         // Sources/AgentStudio/Core/RuntimeEventSystem/Filesystem/FilesystemActor+LogicalDebt.swift:64; occupancy
         "agentstudio.performance.filesystem.logical_debt.count",
@@ -735,37 +735,37 @@ enum AgentStudioOTLPMeasurementList {
         "agentstudio.performance.runtime_delivery.runtime_channel_retired_undelivered.count",
         // Sources/AgentStudio/Infrastructure/Diagnostics/RuntimeDeliveryPerformanceReporter.swift:43; count
         "agentstudio.performance.runtime_delivery.total_pending.count",
-        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:38; size
+        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:52; size
         "agentstudio.performance.scrollback.pass.captured.bytes",
-        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:48; count; cancelled tally
+        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:62; count; cancelled tally
         "agentstudio.performance.scrollback.pass.outcome.cancelled.count",
-        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:48; count; deadline tally
+        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:62; count; deadline tally
         "agentstudio.performance.scrollback.pass.outcome.deadline_exceeded.count",
-        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:48; count; empty tally
+        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:62; count; empty tally
         "agentstudio.performance.scrollback.pass.outcome.empty.count",
-        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:48; count; ceiling tally
+        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:62; count; ceiling tally
         "agentstudio.performance.scrollback.pass.outcome.exceeded_ceiling.count",
-        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:48; count; exit-status cases summed
+        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:62; count; exit-status cases summed
         "agentstudio.performance.scrollback.pass.outcome.exited_nonzero.count",
-        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:48; count; invalid UTF-8 tally
+        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:62; count; invalid UTF-8 tally
         "agentstudio.performance.scrollback.pass.outcome.invalid_utf8.count",
-        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:48; count; previous retained tally
+        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:62; count; previous retained tally
         "agentstudio.performance.scrollback.pass.outcome.keep_previous.count",
-        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:48; count; errno cases summed
+        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:62; count; errno cases summed
         "agentstudio.performance.scrollback.pass.outcome.launch_failed.count",
-        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:48; count; read-failure tally
+        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:62; count; read-failure tally
         "agentstudio.performance.scrollback.pass.outcome.read_failed.count",
-        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:48; count; retired tally
+        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:62; count; retired tally
         "agentstudio.performance.scrollback.pass.outcome.retired.count",
-        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:48; count; unchanged tally
+        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:62; count; unchanged tally
         "agentstudio.performance.scrollback.pass.outcome.unchanged.count",
-        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:48; count; write-failure tally
+        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:62; count; write-failure tally
         "agentstudio.performance.scrollback.pass.outcome.write_failed.count",
-        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:48; count; committed tally
+        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:62; count; committed tally
         "agentstudio.performance.scrollback.pass.outcome.written.count",
-        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:37; count
+        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:51; count
         "agentstudio.performance.scrollback.pass.pane.count",
-        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:39; size; committed persisted form
+        // Sources/AgentStudio/Features/Terminal/Restore/ScrollbackPerformanceRecording.swift:53; size; committed persisted form
         "agentstudio.performance.scrollback.pass.written.bytes",
         // Sources/AgentStudio/Features/InboxNotification/Views/InboxNotificationSidebarView.swift:296; count
         "agentstudio.performance.sidebar.cancellation.count",
@@ -815,13 +815,13 @@ enum AgentStudioOTLPMeasurementList {
         "agentstudio.performance.sidebar.request_build_mainactor_elapsed_ms",
         // Sources/AgentStudio/Features/RepoExplorer/RepoExplorerView.swift:353; duration
         "agentstudio.performance.sidebar.row_index_elapsed_ms",
-        // Sources/AgentStudio/App/Windows/MainSplitViewController.swift:761; size
+        // Sources/AgentStudio/App/Windows/MainSplitViewController.swift:771; size
         "agentstudio.performance.sidebar.split_width",
         // Sources/AgentStudio/Features/InboxNotification/Views/InboxNotificationSidebarView.swift:378; count
         "agentstudio.performance.sidebar.stale_discard.count",
         // Sources/AgentStudio/Features/RepoExplorer/RepoExplorerView.swift:337; duration
         "agentstudio.performance.sidebar.total_worker_elapsed_ms",
-        // Sources/AgentStudio/App/Windows/MainSplitViewController.swift:760; size
+        // Sources/AgentStudio/App/Windows/MainSplitViewController.swift:770; size
         "agentstudio.performance.sidebar.width",
         // Sources/AgentStudio/Infrastructure/Diagnostics/AgentStudioPerformanceTraceRecorder.swift:528; duration
         "agentstudio.performance.startup.layout_settle_to_usable_elapsed_ms",

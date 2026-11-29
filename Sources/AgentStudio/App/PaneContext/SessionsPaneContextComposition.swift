@@ -37,7 +37,6 @@ struct SessionsPaneContextComposition: Sendable {
     let liveSessionsAdapter: AgentStudioIPCSessionsAdapter
     let paneContextIPCAdapter: AgentStudioIPCPaneContextAdapter
     let presentationLane: PaneContextPublicationLane
-    private let ownsPresentationLane: Bool
     private let bridge: PaneContextSessionsBridge
 
     static func make(inputs: Inputs) -> Self {
@@ -69,7 +68,8 @@ struct SessionsPaneContextComposition: Sendable {
             currentBindingGeneration: PaneContextSessionsBridge.currentBindingGeneration,
             sessionSummary: { paneId in try await bridge.sessionSummary(paneId: paneId) },
             openAskSink: { update in await bridge.receiveOpenAskSummary(update) },
-            presentationLane: presentationLane, actionRunner: inputs.messageActionRunner)
+            presentationLane: presentationLane, ownsPresentationLane: inputs.statusReconciliation == nil,
+            actionRunner: inputs.messageActionRunner)
         let ownerPaneLookup: @Sendable (PaneId) -> PaneId? = { directory.ownerPaneId(for: $0) }
         let composition = Self(
             ingestion: ingestion, paneContextService: service,
@@ -81,7 +81,7 @@ struct SessionsPaneContextComposition: Sendable {
                 processChainReader: inputs.processChainReader ?? DarwinProcessChainReader()),
             paneContextIPCAdapter: AgentStudioIPCPaneContextAdapter(
                 service: service, ingestion: ingestion, performanceTraceRecorder: inputs.performanceTraceRecorder),
-            presentationLane: presentationLane, ownsPresentationLane: inputs.statusReconciliation == nil, bridge: bridge
+            presentationLane: presentationLane, bridge: bridge
         )
         composition.connect()
         return composition
@@ -126,7 +126,7 @@ struct SessionsPaneContextComposition: Sendable {
 
     /// The caller joins spool and socket handlers before stopping this assembly.
     func shutdown() async {
-        await paneContextService.stop(shutdownPresentation: ownsPresentationLane)
+        await paneContextService.stop()
         await ingestion.finish()
     }
 }

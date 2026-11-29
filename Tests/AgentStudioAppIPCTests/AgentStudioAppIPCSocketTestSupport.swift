@@ -310,26 +310,6 @@ func sendRequestWithoutBlockingCooperativePool(
     }
 }
 
-/// Reads one request inside a `UnixSocketListener.start` handler.
-///
-/// This blocking receive is correct where it is used: the listener invokes its
-/// handler on its own serial dispatch queue, never on the cooperative executor,
-/// so parking here costs a libdispatch thread rather than one the IPC server
-/// needs. It lives in this file so the blocking primitive stays in the handful
-/// of allowlisted places the lint rule knows about.
-func receiveListenerHandlerRequest(
-    connection: UnixSocketConnection,
-    decoder: inout NDJSONFrameDecoder
-) throws -> JSONRPCRequest {
-    while true {
-        let data = try connection.receive(maxBytes: 4096)
-        let frames = try decoder.append(data)
-        if let frame = frames.first {
-            return try JSONRPCCodec.decodeRequest(frame)
-        }
-    }
-}
-
 /// Direct registration tests inspect the same result the production writer frames.
 func decodeJSONValue<T: Decodable>(_ type: T.Type, from result: AppIPCInvocationResult) throws -> T {
     try JSONDecoder().decode(type, from: encodedAppIPCInvocationResult(result))

@@ -10,11 +10,11 @@ package struct AppIPCMethodRegistry: Sendable {
     /// served from the stored value thereafter.
     package let capabilitiesTransportResultCache: AppIPCCachedTransportResult
     private let registrationsByName: [String: AnyAppIPCMethodRegistration]
-    /// Every method and command this build knows on every channel: names,
-    /// exposure and eligibility only, never handlers. It lets a pane agent
-    /// hear "not yet allowed" for a recognized name its channel hides.
+    /// Every method and command this build knows on every channel. The routing
+    /// metadata allows a named refusal for a recognized entry its channel hides.
     private let recognizedMethodsByName: [String: AppIPCRecognizedEntry]
     private let recognizedCommandsById: [String: AppIPCRecognizedEntry]
+    private let agentRefusedDiagnostics: Set<String>
 
     package init(
         registrations: [AnyAppIPCMethodRegistration],
@@ -74,6 +74,13 @@ package struct AppIPCMethodRegistry: Sendable {
                 ($0.descriptor.metadata.name, AppIPCRecognizedEntry(metadata: $0.descriptor.metadata))
             }
         )
+        self.agentRefusedDiagnostics = Set(
+            registrations.lazy.map(\.descriptor.metadata).filter { metadata in
+                switch metadata.name {
+                case "window.render", "window.resize": true
+                default: metadata.requiredPrivileges.contains(.debugUnsafe)
+                }
+            }.map(\.name))
         var recognizedCommandsById: [String: AppIPCRecognizedEntry] = [:]
         for command in recognizedCommands {
             guard recognizedCommandsById.updateValue(command, forKey: command.name) == nil else {
@@ -91,16 +98,13 @@ package struct AppIPCMethodRegistry: Sendable {
         recognizedMethodsByName[methodName] != nil
     }
 
-    func agentDiagnosticRefusal(methodName: String, parameters: JSONValue?) -> AuthorizationError? {
-        if let method = recognizedMethodsByName[methodName], method.exposure == .debugTesting {
-            return .refusedForAgent(methodName)
-        }
-        guard methodName == AppIPCMethodNames.commandExecute,
-            case .object(let fields)? = parameters,
-            case .string(let commandId)? = fields["commandId"],
-            recognizedCommandsById[commandId]?.exposure == .debugTesting
-        else { return nil }
-        return .refusedForAgent(commandId)
+    func agentDiagnosticRefusal(methodName: String) -> AuthorizationError? {
+        agentRefusedDiagnostics.contains(methodName) ? .refusedForAgent(methodName) : nil
+    }
+
+    func isHiddenOrTargetlessAgentCommand(parameters: JSONValue?) -> Bool {
+        guard let command = recognizedCommand(parameters: parameters) else { return false }
+        return !command.isExposed(on: channel) || command.isTargetlessCommand
     }
 
     /// The command's agent eligibility on this channel. A command this channel
@@ -125,12 +129,17 @@ package struct AppIPCMethodRegistry: Sendable {
             return .notYetAllowed(methodName)
         }
         guard methodName == AppIPCMethodNames.commandExecute,
-            case .object(let fields)? = parameters,
-            case .string(let commandId)? = fields["commandId"],
-            recognizedCommandsById[commandId] != nil,
-            commandAgentEligibility(commandId) == .notYetAllowed
+            let command = recognizedCommand(parameters: parameters),
+            commandAgentEligibility(command.name) == .notYetAllowed
         else { return nil }
-        return .notYetAllowed(commandId)
+        return .notYetAllowed(command.name)
+    }
+
+    private func recognizedCommand(parameters: JSONValue?) -> AppIPCRecognizedEntry? {
+        guard case .object(let fields)? = parameters,
+            case .string(let commandId)? = fields["commandId"]
+        else { return nil }
+        return recognizedCommandsById[commandId]
     }
 }
 
@@ -141,11 +150,16 @@ package struct AppIPCRecognizedEntry: Equatable, Sendable {
     package let exposure: IPCMethodExposure
     /// `nil` for an established Agent IPC v2 method.
     package let agentEligibility: IPCAgentEligibility?
+    package let isTargetlessCommand: Bool
 
-    package init(name: String, exposure: IPCMethodExposure, agentEligibility: IPCAgentEligibility?) {
+    package init(
+        name: String, exposure: IPCMethodExposure, agentEligibility: IPCAgentEligibility?,
+        isTargetlessCommand: Bool = false
+    ) {
         self.name = name
         self.exposure = exposure
         self.agentEligibility = agentEligibility
+        self.isTargetlessCommand = isTargetlessCommand
     }
 
     init(metadata: IPCMethodCatalogEntry) {

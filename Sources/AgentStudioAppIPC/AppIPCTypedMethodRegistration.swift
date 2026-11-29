@@ -278,10 +278,16 @@ package struct AppIPCTypedMethodRegistration<
         }
         guard context.channel == .debug,
             let principal = context.principal,
-            hasDiagnosticProvenance(principal)
+            hasDiagnosticProvenance(principal) || admitsAgentActionPolicy(context)
         else {
             throw AppIPCTypedMethodRegistrationError.methodNotExposed
         }
+    }
+
+    private func admitsAgentActionPolicy(_ context: AppIPCConnectionContext) -> Bool {
+        context.actionPolicy != nil && context.actionRequester != nil
+            && AppIPCActionPolicy.guardedMethods.contains(descriptor.name)
+            && !descriptor.requiredPrivileges.contains(.debugUnsafe)
     }
 
     private func hasDiagnosticProvenance(_ principal: IPCPrincipal) -> Bool {

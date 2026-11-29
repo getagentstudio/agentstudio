@@ -35,6 +35,7 @@ package actor PaneContextService: PaneContextDetailReading, PaneContextPersonAct
     let openAskSink: @Sendable (PaneContextOpenAskUpdate) async -> Void
     let actionRunner: @Sendable (MessageActionContext) async -> MessageActionResult
     nonisolated let presentationLane: PaneContextPublicationLane?
+    let ownsPresentationLane: Bool
 
     nonisolated let retirementMailbox = PaneContextRetirementMailboxBox()
     nonisolated let retirementWake: AsyncStream<Void>.Continuation
@@ -63,6 +64,7 @@ package actor PaneContextService: PaneContextDetailReading, PaneContextPersonAct
         sessionSummary: @escaping @Sendable (PaneId) async throws -> SessionSummary? = { _ in nil },
         openAskSink: @escaping @Sendable (PaneContextOpenAskUpdate) async -> Void = { _ in },
         presentationLane: PaneContextPublicationLane? = nil,
+        ownsPresentationLane: Bool = true,
         actionRunner: @escaping @Sendable (MessageActionContext) async -> MessageActionResult = { _ in
             .unavailable(.databaseUnavailable)
         }
@@ -76,6 +78,7 @@ package actor PaneContextService: PaneContextDetailReading, PaneContextPersonAct
         self.openAskSink = openAskSink
         self.actionRunner = actionRunner
         self.presentationLane = presentationLane
+        self.ownsPresentationLane = ownsPresentationLane
         let wake = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         retirementWake = wake.continuation
         let retirementMailbox = self.retirementMailbox

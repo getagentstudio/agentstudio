@@ -32,6 +32,11 @@ struct CLIPaneContextApprovalTests {
                 output
                     == (approve ? ["decision": "approve", "reason": "Reviewed the migration"] : ["decision": "deny"]))
             #expect(context.port.wire.methods == ["auth.login", "pane.message.ask"])
+            let login = try #require(context.port.wire.requests.first?.params)
+            let credentials = try JSONDecoder().decode(IPCAuthLoginParams.self, from: JSONEncoder().encode(login))
+            #expect(
+                credentials.claim == IPCSessionClaim(provider: "claude-code", sessionId: context.writer.conversationId))
+            #expect(credentials.paneToken == nil)
             #expect(context.port.asks.count == 1)
             #expect(context.port.messages.isEmpty)
             #expect(run.request.writer == context.writer)
