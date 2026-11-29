@@ -62,6 +62,11 @@ struct PaneResumeCommandRule: Sendable {
             }
         case .agy, .cursor:
             if arguments.isEmpty { return [launcher] }
+            if arguments.count == 2, arguments.first == "--resume", let sessionID = arguments.last,
+                Self.isSafeResumeSessionID(sessionID)
+            {
+                return [launcher, "--resume", sessionID]
+            }
         case .ssh:
             if arguments.count == 1, let destination = arguments.first, Self.isSSHDestination(destination) {
                 return [launcher, destination]
@@ -73,6 +78,14 @@ struct PaneResumeCommandRule: Sendable {
     private static func isSessionID(_ value: String?) -> Bool {
         guard let value else { return false }
         return UUID(uuidString: value) != nil
+    }
+
+    private static func isSafeResumeSessionID(_ value: String) -> Bool {
+        let bytes = value.utf8
+        // The ID is replayed as a separate argv element. Keep option-shaped
+        // values out of that position as well as shell metacharacters.
+        guard (1...128).contains(bytes.count), bytes.first != 45 else { return false }
+        return bytes.allSatisfy { isASCIIAlphanumeric($0) || $0 == 45 || $0 == 46 || $0 == 95 }
     }
 
     private static func isCursorScript(_ value: String) -> Bool {

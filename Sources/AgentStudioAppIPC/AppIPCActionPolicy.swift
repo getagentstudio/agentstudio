@@ -9,6 +9,12 @@ enum AppIPCActionAuthorization: Sendable {
     case approvedExplicitTarget
 }
 
+@MainActor
+package protocol AppIPCApprovalTargetLabeling: Sendable {
+    func approvalTargetLabels(paneIds: [UUID], workspaceIds: Set<UUID>)
+        -> (panes: [UUID: String], workspaces: [UUID: String])
+}
+
 package struct AppIPCActionPolicy: Sendable {
     static let directMethods: Set<String> = [
         "system.identify", "system.version", "system.capabilities", "window.list", "window.current",
@@ -60,21 +66,11 @@ package struct AppIPCActionPolicy: Sendable {
         }
         let workspaceIds = try await resolveWorkspaceIds(request)
         let hasGrant = await input.context.hasActionGrant(workspaceIds: workspaceIds)
-        let scope: IPCGrantScope =
-            workspaceIds.count == 1 && request.target != .app
-            ? workspaceIds.first.map(IPCGrantScope.workspace) ?? .app : .app
-        let destinations =
-            request.resolvedPaneIds.isEmpty ? [scopeLabel(scope)] : request.resolvedPaneIds.map(\.uuidString)
-        let previews = destinations.map {
-            IPCApprovalActionPreview(method: methodName, destination: $0, summary: actionName)
-        }
-        let prompt = ActionApprovalBroker.PromptDetails(
-            defaultScope: scope, offersWholeAppScope: workspaceIds.count != 1,
-            actions: previews)
+        let prompt = hasGrant ? nil : await approvalPrompt(for: input, workspaceIds: workspaceIds)
         let receipt = try await broker.submitOrAwaitApproval(
             .init(
                 correlationId: input.correlationId, payload: input.payload, requester: requester,
-                prompt: hasGrant ? nil : prompt),
+                prompt: prompt),
             onPending: { await input.context.publishApprovalPending($0, timeoutSeconds: $1) },
             execute: {
                 guard try await resolveWorkspaceIds(request) == workspaceIds else {
@@ -123,11 +119,38 @@ package struct AppIPCActionPolicy: Sendable {
         return workspaceIds
     }
 
-    private func scopeLabel(_ scope: IPCGrantScope) -> String {
-        switch scope {
-        case .workspace(let id): id.uuidString
-        case .app: "All workspaces"
+    private func approvalPrompt(
+        for input: AppIPCActionInvocation, workspaceIds: Set<UUID>
+    ) async -> ActionApprovalBroker.PromptDetails {
+        let request = input.request
+        let scope: IPCGrantScope =
+            if workspaceIds.count == 1, request.target != .app, let workspaceId = workspaceIds.first {
+                .workspace(workspaceId)
+            } else {
+                .app
+            }
+        let labels = await (queryPort as? any AppIPCApprovalTargetLabeling)?.approvalTargetLabels(
+            paneIds: request.resolvedPaneIds, workspaceIds: workspaceIds)
+        let destinations: [String]
+        if !request.resolvedPaneIds.isEmpty {
+            destinations = request.resolvedPaneIds.map {
+                IPCApprovalPreviewText.destination("Pane", title: labels?.panes[$0], id: $0)
+            }
+        } else if case .workspace(let workspaceId) = scope {
+            destinations = [
+                IPCApprovalPreviewText.destination("Workspace", title: labels?.workspaces[workspaceId], id: workspaceId)
+            ]
+        } else {
+            destinations = ["All workspaces"]
         }
+        let summary =
+            input.terminalSendInput.map(IPCApprovalPreviewText.terminalInput)
+            ?? request.commandId ?? request.methodName
+        return .init(
+            defaultScope: scope, offersWholeAppScope: workspaceIds.count != 1,
+            actions: destinations.map {
+                IPCApprovalActionPreview(method: request.methodName, destination: $0, summary: summary)
+            })
     }
 }
 
@@ -136,4 +159,5 @@ struct AppIPCActionInvocation: Sendable {
     let request: AppIPCMethodAuthorizationRequest
     let correlationId: UUID
     let payload: Data
+    let terminalSendInput: String?
 }

@@ -60,15 +60,28 @@ struct SidebarApprovalCard: View {
     }
 
     private func actionPreview(_ preview: SidebarApprovalActionPreview, index: Int) -> some View {
-        VStack(alignment: .leading, spacing: AppStyles.General.Spacing.tight) {
-            Text(verbatim: "\(index + 1). \(preview.summary)")
+        let summary = "\(index + 1). \(preview.summary)"
+        return VStack(alignment: .leading, spacing: AppStyles.General.Spacing.tight) {
+            Text(verbatim: summary)
                 .fontWeight(.medium)
+                .textSelection(.enabled)
+                .accessibilityHidden(true)
+                .background {
+                    AccessibilityLabelBridge(
+                        identifier: "sidebar-approval.action-summary.\(index)", label: summary, role: .staticText)
+                }
             if preview.method != preview.summary {
                 Text(verbatim: preview.method).foregroundStyle(.secondary)
             }
             Text(verbatim: preview.destination)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
+                .accessibilityHidden(true)
+                .background {
+                    AccessibilityLabelBridge(
+                        identifier: "sidebar-approval.action-destination.\(index)", label: preview.destination,
+                        role: .staticText)
+                }
             if preview.stopsLiveDaemon {
                 Text("Stops a live terminal daemon")
                     .fontWeight(.medium)
@@ -76,6 +89,8 @@ struct SidebarApprovalCard: View {
             }
         }
         .font(.system(size: AppStyles.General.Typography.textSm))
+        .lineLimit(nil)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
     }
 

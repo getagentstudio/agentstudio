@@ -15,6 +15,7 @@ final class ApprovedTerminalRendererFixture: WorkspaceSurfaceManaging {
     private let zmx: ResumeEvidenceZmxEnvironment
     private var surfaces: [UUID: Ghostty.SurfaceView] = [:]
     private var launches: [Task<Void, Never>] = []
+    private var clientsByPaneID: [UUID: ResumeZmxProcessDriver] = [:]
     private(set) var launchedPaneIDs: [UUID] = []
 
     init(zmx: ResumeEvidenceZmxEnvironment) { self.zmx = zmx }
@@ -33,9 +34,10 @@ final class ApprovedTerminalRendererFixture: WorkspaceSurfaceManaging {
         launchedPaneIDs.append(paneId)
         zmx.retainSession(sessionId)
         launches.append(
-            Task { [zmx] in
+            Task { [weak self, zmx] in
                 do {
-                    try await Self.launch(command, in: zmx)
+                    let client = try await Self.launch(command, in: zmx)
+                    self?.clientsByPaneID[paneId] = client
                 } catch {
                     Issue.record("Could not start the owned real zmx attach: \(error)")
                 }
@@ -45,13 +47,19 @@ final class ApprovedTerminalRendererFixture: WorkspaceSurfaceManaging {
 
     @concurrent nonisolated private static func launch(
         _ command: String, in zmx: ResumeEvidenceZmxEnvironment
-    ) async throws {
+    ) async throws -> ResumeZmxProcessDriver {
         var environment = ZmxTestHarness.hermeticChildEnvironment(
             zmxDir: zmx.harness.zmxDir, scratchHomeDirectory: zmx.harness.scratchHomeDirectory)
         environment["ZMX_SESSION"] = ""
         environment["ZMX_SESSION_PREFIX"] = ""
         let client = try await ResumeZmxProcessDriver.launch(command: command, environment: environment)
         zmx.retainClient(client)
+        return client
+    }
+
+    func attachClient(for paneID: UUID) async -> ResumeZmxProcessDriver? {
+        await joinLaunches()
+        return clientsByPaneID[paneID]
     }
 
     func joinLaunches() async {

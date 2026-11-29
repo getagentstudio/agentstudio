@@ -65,6 +65,41 @@ struct SidebarApprovalAttentionTests {
         }
     }
 
+    @Test("The native approval card keeps the typed input and full launch visible in its scrollable layout")
+    func nativeApprovalCardWrapsActionDetails() async throws {
+        let paneId = UUIDv7.generate()
+        let workspaceId = UUIDv7.generate()
+        let terminal = IPCApprovalPreviewText.terminalInput("printf '\\t'\n")
+        let argument = String(repeating: "long launch argument ", count: 8) + "last"
+        let launch = await IPCApprovalPreviewText.paneLaunch(
+            .command(executable: "/bin/sh", args: ["-c", argument]),
+            argv: ["/bin/sh", "-c", argument], workingDirectory: "/tmp/Reviewed Project")
+        let paneLabel = "Pane Build Logs · \(paneId.uuidString.suffix(8))"
+        let workspaceLabel = "New tab in Workspace Reviewed Project · \(workspaceId.uuidString.suffix(8))"
+        let prompt = SidebarPendingApprovalPresentation(
+            requestId: UUIDv7.generate(), requesterLabel: "Local caller", defaultScope: .workspace(workspaceId),
+            offersWholeAppScope: false,
+            actions: [
+                .init(method: "terminal.send", destination: paneLabel, summary: terminal, stopsLiveDaemon: false),
+                .init(method: "pane.start", destination: workspaceLabel, summary: launch, stopsLiveDaemon: false),
+            ])
+
+        try withMounted(SidebarApprovalCard(prompt: prompt) { _, _ in }) { host in
+            let input = try #require(label("sidebar-approval.action-summary.0", in: host))
+            let pane = try #require(label("sidebar-approval.action-destination.0", in: host))
+            let command = try #require(label("sidebar-approval.action-summary.1", in: host))
+            let workspace = try #require(label("sidebar-approval.action-destination.1", in: host))
+            #expect(input.accessibilityLabel() == #"1. Send terminal input "printf '\\t'\n" · Ends with Enter"#)
+            #expect(pane.accessibilityLabel() == paneLabel)
+            #expect(command.accessibilityLabel() == "2. \(launch)")
+            #expect(workspace.accessibilityLabel() == workspaceLabel)
+            #expect(command.bounds.height > input.bounds.height)
+            #expect(command.bounds.width > 0)
+            #expect(command.bounds.width <= AppStyles.Components.PaneContext.popoverWidth)
+            #expect(button(.deny, in: host) != nil)
+        }
+    }
+
     @Test("Pending, active, and settled approval snapshots expose only their current controls")
     func sidebarShowsPaneLessAttentionAndRevokesTheSelectedGrant() throws {
         let presentation = AgentApprovalPresentationAtom()
@@ -150,6 +185,16 @@ struct SidebarApprovalAttentionTests {
         }
         for child in view.subviews {
             if let button = find(identifier: identifier, in: child) { return button }
+        }
+        return nil
+    }
+
+    private func label(_ identifier: String, in view: NSView) -> AccessibilityLabelBridgeView? {
+        if let label = view as? AccessibilityLabelBridgeView, label.accessibilityIdentifier() == identifier {
+            return label
+        }
+        for child in view.subviews {
+            if let label = label(identifier, in: child) { return label }
         }
         return nil
     }

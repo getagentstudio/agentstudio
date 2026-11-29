@@ -21,7 +21,14 @@ struct ApprovedTerminalActionOwnerTests {
             let prepared = await fixture.actionControl.preparePaneStart(launch.parameters)
             let receipt = try await fixture.approve(
                 targets: prepared.targets, correlationId: launch.parameters.correlationId,
-                beforeApproval: { _ in
+                beforeApproval: { prompt in
+                    #expect(prompt.actions.count == 1)
+                    let action = prompt.actions.first
+                    let workspaceSuffix = fixture.workspaceId.uuidString.suffix(8)
+                    #expect(action?.destination == "New tab in Workspace Default Workspace · \(workspaceSuffix)")
+                    #expect(action?.summary.contains("\"/bin/sh\" \"-c\"") == true)
+                    #expect(action?.summary.contains("\"\(launch.argumentWitness)\"") == true)
+                    #expect(action?.summary.contains("Working directory · \"\(launch.parameters.cwd)\"") == true)
                     #expect(fixture.store.paneAtom.graphAtom.paneIDs.isEmpty)
                     #expect(fixture.renderer.launchedPaneIDs.isEmpty)
                 }, execute: prepared.execute)
@@ -57,8 +64,8 @@ struct ApprovedTerminalActionOwnerTests {
     @Test("a reviewed anchor still exists but changing its arrangement skips that start and its dependent")
     func approvedBatchRechecksLivePlacementAndOnlyCommitsIndependentStarts() async throws {
         try await withFixture { fixture in
-            let anchor = fixture.store.createPane()
-            let tab = Tab(paneId: anchor.id)
+            let anchor = fixture.store.createPane(title: "Reviewed terminal")
+            let tab = Tab(paneId: anchor.id, name: "Reviewed tab")
             fixture.store.appendTab(tab)
             fixture.store.setActiveTab(tab.id)
             let replacement = try #require(fixture.store.createArrangement(name: "Replacement", inTab: tab.id))
@@ -82,7 +89,10 @@ struct ApprovedTerminalActionOwnerTests {
             let receipt = try await fixture.approve(
                 targets: batch.targets, correlationId: UUIDv7.generate(),
                 beforeApproval: { prompt in
-                    #expect(prompt.actions[1].destination == anchor.id.uuidString)
+                    let destination = prompt.actions[1].destination
+                    #expect(destination.contains("Split right in Workspace Default Workspace"))
+                    #expect(destination.contains("Tab Reviewed tab · \(tab.id.uuidString.suffix(8))"))
+                    #expect(destination.contains("Pane Reviewed terminal · \(anchor.id.uuidString.suffix(8))"))
                     #expect(fixture.store.paneAtom.graphAtom.paneIDs == [anchor.id])
                     #expect(fixture.renderer.launchedPaneIDs.isEmpty)
                     fixture.store.tabLayoutAtom.switchArrangement(to: replacement, inTab: tab.id)
@@ -124,12 +134,15 @@ struct ApprovedTerminalActionOwnerTests {
         throw ApprovedTerminalTestFailure.unexpectedReceipt
     }
 
-    private func withFixture(_ operation: (ApprovedTerminalOwnerFixture) async throws -> Void) async throws {
+    func withFixture(
+        resolveColdResume: ColdResumePlanResolution? = nil,
+        _ operation: (ApprovedTerminalOwnerFixture) async throws -> Void
+    ) async throws {
         let zmx = try await ResumeEvidenceZmxEnvironment.make()
         var fixture: ApprovedTerminalOwnerFixture?
         var bodyError: (any Error)?
         do {
-            let owner = try ApprovedTerminalOwnerFixture(zmx: zmx)
+            let owner = try ApprovedTerminalOwnerFixture(zmx: zmx, resolveColdResume: resolveColdResume)
             fixture = owner
             try await operation(owner)
         } catch {

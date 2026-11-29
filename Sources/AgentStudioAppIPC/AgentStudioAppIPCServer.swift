@@ -100,9 +100,11 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
         self.methodRegistry = service.methodRegistry
         self.principalRegistry = principalRegistry
         self.grantLedger = principalRegistry.grantLedger
-        let timedGrantLedger = IPCTimedGrantLedger(activeGrantsDidChange: { grants in
-            actionApprovalObserver?.activeGrantsDidChange(grants)
-        })
+        let timedGrantLedger = IPCTimedGrantLedger(
+            clock: actionApprovalClock,
+            activeGrantsDidChange: { grants in
+                actionApprovalObserver?.activeGrantsDidChange(grants)
+            })
         self.timedGrantLedger = timedGrantLedger
         self.actionApprovalBroker = ActionApprovalBroker(
             grantLedger: timedGrantLedger,

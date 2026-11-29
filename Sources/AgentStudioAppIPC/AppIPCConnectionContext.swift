@@ -113,9 +113,10 @@ package struct AppIPCConnectionContext: Sendable {
         case .automationClient, .futureMCPClient, .unsafeDebugClient, .paneClaim: return nil
         }
         let claim = principal.sessionClaim
+        let label = claim?.displayLabel ?? claim?.provider ?? (originPaneId == nil ? "Local caller" : "Pane agent")
         return ActionApprovalBroker.Requester(
             claim: claim, originPaneId: originPaneId, sessionKey: principal.sessionGrant?.key,
-            label: claim?.displayLabel ?? claim?.provider ?? (originPaneId == nil ? "Local caller" : "Pane agent"))
+            label: peerProcess.map { "\(label) · pid \($0.pid)" } ?? label)
     }
 
     package func hasActionGrant(workspaceIds: Set<UUID>) async -> Bool {

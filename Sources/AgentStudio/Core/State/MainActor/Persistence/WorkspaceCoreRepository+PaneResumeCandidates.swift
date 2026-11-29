@@ -26,21 +26,69 @@ extension WorkspaceCoreRepository {
                     SELECT source, label, arguments_json, working_directory, captured_at
                     FROM pane_resume_candidate
                     WHERE pane_id = ? AND session_id = ?
-                    ORDER BY source = 'cliLaunch' DESC LIMIT 1
+                    ORDER BY \(Self.paneResumeSourcePreference) LIMIT 1
                     """, arguments: [paneId.uuid.uuidString, sessionId.rawValue])
             guard let row else { return nil }
-            let source: String = row["source"]
-            let label: String = row["label"]
-            let cwd: String = row["working_directory"]
-            let capturedAt: Double = row["captured_at"]
-            let argv = try JSONDecoder().decode([String].self, from: row["arguments_json"] as Data)
-            guard let command = Self.paneResumeInvocation(source: source, label: label, argv: argv, cwd: cwd) else {
-                return nil
-            }
-            return .init(
-                paneId: paneId, sessionId: sessionId, invocation: command,
-                capturedAt: Date(timeIntervalSince1970: capturedAt))
+            return try Self.decodePaneResumeCandidate(row, paneId: paneId, sessionId: sessionId)
         }
+    }
+
+    @concurrent nonisolated func paneResumeCandidates(
+        for bindings: Set<ScrollbackPaneBinding>
+    ) async throws -> [ScrollbackPaneBinding: PaneResumeRecord] {
+        guard !bindings.isEmpty else { return [:] }
+        let bindingKeys = bindings.map { [$0.paneID.uuid.uuidString, $0.sessionID.rawValue] }
+        let bindingJSON = try JSONEncoder().encode(bindingKeys)
+        return try await databaseWriter.read { database in
+            let rows = try Row.fetchAll(
+                database,
+                sql: """
+                    WITH ranked_candidates AS (
+                        SELECT candidate.*,
+                               ROW_NUMBER() OVER (
+                                   PARTITION BY candidate.pane_id, candidate.session_id
+                                   ORDER BY \(Self.paneResumeSourcePreference)
+                               ) AS preference
+                        FROM json_each(CAST(? AS TEXT)) AS binding
+                        JOIN pane_resume_candidate AS candidate
+                          ON candidate.pane_id = json_extract(binding.value, '$[0]')
+                         AND candidate.session_id = json_extract(binding.value, '$[1]')
+                    )
+                    SELECT * FROM ranked_candidates WHERE preference = 1
+                    """,
+                arguments: [bindingJSON])
+            var result: [ScrollbackPaneBinding: PaneResumeRecord] = [:]
+            for row in rows {
+                let storedPaneId: String = row["pane_id"]
+                let storedSessionId: String = row["session_id"]
+                guard let paneUUID = UUID(uuidString: storedPaneId),
+                    let sessionId = ZmxSessionID(restoring: storedSessionId)
+                else { continue }
+                let paneId = PaneId(existingUUID: paneUUID)
+                // A malformed preferred row hides only that pane's candidate.
+                result[.init(paneID: paneId, sessionID: sessionId)] =
+                    try? Self.decodePaneResumeCandidate(row, paneId: paneId, sessionId: sessionId)
+            }
+            return result
+        }
+    }
+
+    private static let paneResumeSourcePreference = "source = 'cliLaunch' DESC"
+
+    private static func decodePaneResumeCandidate(
+        _ row: Row, paneId: PaneId, sessionId: ZmxSessionID
+    ) throws -> PaneResumeRecord? {
+        let source: String = row["source"]
+        let label: String = row["label"]
+        let cwd: String = row["working_directory"]
+        let capturedAt: Double = row["captured_at"]
+        let argv = try JSONDecoder().decode([String].self, from: row["arguments_json"] as Data)
+        guard let command = paneResumeInvocation(source: source, label: label, argv: argv, cwd: cwd) else {
+            return nil
+        }
+        return .init(
+            paneId: paneId, sessionId: sessionId, invocation: command,
+            capturedAt: Date(timeIntervalSince1970: capturedAt))
     }
 
     @concurrent nonisolated func savePaneResumeCandidate(_ record: PaneResumeRecord) async throws {

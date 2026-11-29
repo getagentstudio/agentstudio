@@ -1,5 +1,6 @@
 import AgentStudioAppIPC
 import AgentStudioCore
+import AgentStudioInfrastructure
 import AgentStudioProgrammaticControl
 import AgentStudioTerminal
 import Foundation
@@ -17,24 +18,95 @@ struct AgentStudioIPCRecoveryAdapter {
         let detectedResumeLabel: String?
     }
 
-    func paneRecoverySnapshot(_ paneId: UUID) async -> Discovery? {
-        guard let target = surfaceCoordinator.explicitRecoveryTarget(paneId) else { return nil }
+    func paneRecoverySnapshots(for paneIds: [UUID]) async -> [UUID: Discovery] {
         let coordinator = surfaceCoordinator
-        let state = await coordinator.observeRecoveryState(target)
-        let paneIdentity = PaneId(existingUUID: paneId)
+        let configuration = coordinator.sessionConfig
+        let scrollback = coordinator.scrollbackStore
+        var observations: [UUID: ExplicitTerminalRecoveryObservation] = [:]
+        for paneId in paneIds {
+            observations[paneId] = coordinator.captureRecoveryObservation(for: paneId)
+        }
+        guard !observations.isEmpty else { return [:] }
+        let resolved = await Self.resolveRecoverySnapshots(
+            observations, configuration: configuration, scrollback: scrollback, candidates: resumeCandidateStore)
+
+        guard coordinator.sessionConfig.zmxPath == configuration.zmxPath,
+            coordinator.sessionConfig.zmxDir == configuration.zmxDir,
+            coordinator.scrollbackStore === scrollback
+        else { return [:] }
+        // Whole-batch revalidation. No individual result returns to MainActor.
+        var current: [UUID: Discovery] = [:]
+        for (paneId, discovery) in resolved
+        where coordinator.captureRecoveryObservation(for: paneId) == observations[paneId] {
+            current[paneId] = discovery
+        }
+        return current
+    }
+
+    @concurrent nonisolated private static func resolveRecoverySnapshots(
+        _ observations: [UUID: ExplicitTerminalRecoveryObservation], configuration: SessionConfiguration,
+        scrollback: ScrollbackStore?, candidates: PaneResumeCandidateStore?
+    ) async -> [UUID: Discovery] {
+        let backend = ZmxBackend(configuration: configuration)
+        let bindings = observations.mapValues { observation in
+            ScrollbackPaneBinding(
+                paneID: PaneId(existingUUID: observation.target.paneId), sessionID: observation.target.sessionId)
+        }
+        async let preferred: [ScrollbackPaneBinding: PaneResumeRecord] =
+            (try? await candidates?.preferredCandidates(for: Set(bindings.values))) ?? [:]
+        let inspected = await withTaskGroup(
+            of: InspectedRecovery.self, returning: [InspectedRecovery].self
+        ) { group in
+            var remaining = observations.values.makeIterator()
+            func addNextObservation() {
+                guard !Task.isCancelled, let observation = remaining.next() else { return }
+                group.addTask {
+                    await inspectRecovery(observation, backend: backend, scrollback: scrollback)
+                }
+            }
+            for _ in 0..<min(observations.count, AppPolicies.Restore.maximumConcurrentIdentityObservations) {
+                addNextObservation()
+            }
+            var results: [InspectedRecovery] = []
+            results.reserveCapacity(observations.count)
+            while let result = await group.next() {
+                results.append(result)
+                addNextObservation()
+            }
+            return results
+        }
+        let records = await preferred
+        return Dictionary(
+            uniqueKeysWithValues: inspected.map { result in
+                let candidate = bindings[result.paneId].flatMap { records[$0] }
+                return (
+                    result.paneId,
+                    Discovery(
+                        state: result.state, hasSavedScrollback: result.hasSavedScrollback,
+                        detectedResumeLabel: detectedResumeLabel(candidate?.invocation))
+                )
+            })
+    }
+
+    private struct InspectedRecovery: Sendable {
+        let paneId: UUID
+        let state: IPCPaneRecoveryState
         let hasSavedScrollback: Bool?
-        switch await coordinator.scrollbackStore?.load(paneId: paneIdentity) {
+    }
+
+    @concurrent nonisolated private static func inspectRecovery(
+        _ observation: ExplicitTerminalRecoveryObservation, backend: ZmxBackend?, scrollback: ScrollbackStore?
+    ) async -> InspectedRecovery {
+        async let state = observation.resolve(using: backend)
+        let hasSavedScrollback: Bool?
+        switch await scrollback?.load(paneId: PaneId(existingUUID: observation.target.paneId)) {
         case .present: hasSavedScrollback = true
         case .absent, .unreadable: hasSavedScrollback = false
         case nil: hasSavedScrollback = nil
         }
-        let candidate = try? await resumeCandidateStore?.preferredCandidate(
-            paneId: paneIdentity, sessionId: target.sessionId)
-        guard coordinator.explicitRecoveryTarget(paneId) == target else { return nil }
-        return Discovery(
-            state: state,
-            hasSavedScrollback: hasSavedScrollback,
-            detectedResumeLabel: detectedResumeLabel(candidate?.invocation))
+        let resolvedState = await state
+        return InspectedRecovery(
+            paneId: observation.target.paneId, state: resolvedState, hasSavedScrollback: hasSavedScrollback)
     }
 
     func preparePaneRestore(_ parameters: IPCPaneRestoreParams) async -> IPCPreparedAction {
@@ -64,12 +136,15 @@ struct AgentStudioIPCRecoveryAdapter {
             }
         }
         let frozen = reviewed
+        let names = surfaceCoordinator.store.programmaticControlTargetNames(paneIds: paneIds, workspaceIds: [])
         let previews = frozen.compactMap { pane -> IPCReviewedActionTarget? in
             guard case .present(let target, let state, let legacy) = pane else { return nil }
             return IPCReviewedActionTarget(
-                workspaceId: workspaceId,
+                workspaceId: workspaceId, targetId: target.paneId,
                 preview: .init(
-                    method: "pane.restore", destination: target.paneId.uuidString,
+                    method: "pane.restore",
+                    destination: IPCApprovalPreviewText.destination(
+                        "Pane", title: names.panes[target.paneId], id: target.paneId),
                     summary: state == .incompatibleDaemon ? "Restart incompatible terminal" : "Restore terminal",
                     stopsLiveDaemon: legacy != nil))
         }
@@ -114,7 +189,7 @@ struct AgentStudioIPCRecoveryAdapter {
         }
     }
 
-    private func detectedResumeLabel(_ invocation: ResumeInvocation?) -> String? {
+    nonisolated private static func detectedResumeLabel(_ invocation: ResumeInvocation?) -> String? {
         switch invocation {
         case .providerSession(let provider, _, _): provider.displayName
         case .detectedCommand(let tool, _, _): tool.rawValue

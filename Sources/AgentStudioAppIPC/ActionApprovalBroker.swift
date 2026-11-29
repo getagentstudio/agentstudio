@@ -72,6 +72,7 @@ package actor ActionApprovalBroker {
 
     package enum Settlement: Sendable {
         case receipt(Receipt)
+        case cancelled(requestId: UUID, correlationId: UUID)
         case failed(requestId: UUID, correlationId: UUID, reason: IPCActionFailureReason)
     }
 
@@ -412,6 +413,8 @@ package actor ActionApprovalBroker {
         switch result {
         case .success(let receipt):
             actionDidSettle(.receipt(receipt))
+        case .failure(let error) where (error as? Refusal) == .cancelled:
+            actionDidSettle(.cancelled(requestId: entry.requestId, correlationId: correlationId))
         case .failure(let error):
             let reason: IPCActionFailureReason =
                 switch error as? Refusal {

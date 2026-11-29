@@ -75,10 +75,10 @@ struct IPCActionBatchExecutionTests {
         let workspaceId = UUIDv7.generate()
         let paneId = UUIDv7.generate()
         let ordinary = IPCReviewedActionTarget(
-            workspaceId: workspaceId,
+            workspaceId: workspaceId, targetId: paneId,
             preview: .init(method: "pane.restore", destination: paneId.uuidString, summary: "Restore terminal"))
         let liveStop = IPCReviewedActionTarget(
-            workspaceId: workspaceId,
+            workspaceId: workspaceId, targetId: paneId,
             preview: .init(
                 method: "pane.restore", destination: paneId.uuidString, summary: "Restart terminal",
                 stopsLiveDaemon: true))

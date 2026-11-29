@@ -10,6 +10,37 @@ import Testing
 
 @Suite("IPC action approval broker")
 struct ActionApprovalBrokerTests {
+    @Test("Retirement and shutdown publish cancellation without executing the action", arguments: [false, true])
+    func pendingCancellationPublishesTypedNotice(shutsDown: Bool) async throws {
+        let cancellations = Mutex<[UUID: UUID]>([:])
+        let executeCount = Mutex(0)
+        let fixture = ApprovalFixture(actionDidSettle: { settlement in
+            if case .cancelled(let requestId, let correlationId) = settlement {
+                cancellations.withLock { $0[correlationId] = requestId }
+            }
+        })
+        let request = fixture.startApprovalSettlement(fixture.submission()) {
+            executeCount.withLock { $0 += 1 }
+            return .null
+        }
+        do {
+            let prompt = try await fixture.firstPrompt()
+            if shutsDown {
+                await fixture.broker.shutdown()
+            } else {
+                await fixture.broker.retire(originPaneId: fixture.originPaneId)
+            }
+            #expect(await request.value.failureReason == .cancelled)
+            #expect(cancellations.withLock { $0 } == [fixture.correlationId: prompt.requestId])
+            #expect(executeCount.withLock { $0 } == 0)
+        } catch {
+            await fixture.broker.shutdown()
+            _ = await request.value
+            throw error
+        }
+        await fixture.broker.shutdown()
+    }
+
     @Test(arguments: [false, true])
     func pendingProgressIsSentOnceAndRevocationPreservesTheInFlightAction(revokesGrant: Bool) async throws {
         let fixture = ApprovalFixture()
@@ -176,7 +207,7 @@ private struct ApprovalFixture: Sendable {
     private let events: AsyncStream<Event>
     private let continuation: AsyncStream<Event>.Continuation
 
-    init() {
+    init(actionDidSettle: @escaping @Sendable (ActionApprovalBroker.Settlement) -> Void = { _ in }) {
         let (events, continuation) = AsyncStream.makeStream(of: Event.self)
         self.events = events
         self.continuation = continuation
@@ -185,7 +216,7 @@ private struct ApprovalFixture: Sendable {
             grantLedger: ledger, clock: clock,
             pendingPromptsDidChange: { prompts in
                 for prompt in prompts { continuation.yield(.prompt(prompt)) }
-            })
+            }, actionDidSettle: actionDidSettle)
     }
 
     func requester(sessionId: String = "thread") -> ActionApprovalBroker.Requester {

@@ -21,7 +21,13 @@ struct PaneResumeDetectorTests {
             Launch(path: "/bin/claude", argv: ["claude"], tool: .claude, expected: ["claude"]),
             Launch(path: "/bin/codex", argv: ["codex"], tool: .codex, expected: ["codex", "--no-daemon"]),
             Launch(path: "/bin/agy", argv: ["agy"], tool: .agy, expected: ["agy"]),
+            Launch(
+                path: "/bin/agy", argv: ["agy", "--resume", "agy.Run_01-2"], tool: .agy,
+                expected: ["agy", "--resume", "agy.Run_01-2"]),
             Launch(path: "/bin/cursor", argv: ["cursor"], tool: .cursor, expected: ["cursor"]),
+            Launch(
+                path: "/bin/cursor-agent", argv: ["cursor-agent", "--resume", "Cursor_03.4-5"], tool: .cursor,
+                expected: ["cursor-agent", "--resume", "Cursor_03.4-5"]),
             Launch(
                 path: "/local/cursor-agent/versions/2026.10.22/node",
                 argv: ["node", "/local/cursor-agent/versions/2026.10.22/index.js"],
@@ -57,6 +63,26 @@ struct PaneResumeDetectorTests {
                 == .command(
                     .detectedCommand(
                         tool: .codex, argv: ["codex", "resume", "--no-daemon", sessionId], cwd: "/fixture")))
+    }
+
+    @Test(
+        "Agy and Cursor resume enforce the argv shape and session ID boundary",
+        arguments: ["/bin/agy", "/bin/cursor-agent"])
+    func toolResumeRejectsUnsafeArguments(path: String) throws {
+        let launcher = URL(fileURLWithPath: path).lastPathComponent
+        let rule = try #require(PaneResumeCommandRule(executablePath: path))
+        let maximumLengthID = String(repeating: "a", count: 128)
+        #expect(
+            rule.relaunchArguments([launcher, "--resume", maximumLengthID])
+                == [launcher, "--resume", maximumLengthID])
+        for arguments in [
+            ["--other", "session1"], ["--resume"], ["--resume", ""], ["--resume", "--dangerous"],
+            ["--resume", "contains space"], ["--resume", "a;command"], ["--resume", "a$(command)"],
+            ["--resume", "a/parent"], ["--resume", "aé"], ["--resume", maximumLengthID + "a"],
+            ["--resume", "session1", "--other"],
+        ] {
+            #expect(rule.relaunchArguments([launcher] + arguments) == nil, "unexpectedly accepted \(arguments)")
+        }
     }
 
     @Test("Unsupported executables do not cause argument reads", arguments: ["/bin/nvim", "/bin/rm", "/usr/bin/node"])

@@ -39,9 +39,11 @@ struct AppIPCTerminalApprovalCLITests {
                 try fixture.server.start()
                 let cli = Task {
                     defer { sink.finish() }
+                    var environment = ["AGENTSTUDIO_IPC_SOCKET": fixture.paths.socketURL.path]
+                    if method == .send { environment["CODEX_THREAD_ID"] = "terminal-approval-fixture" }
                     return await runClientCommandLineOffCooperativePool(
                         arguments: method.arguments(paneId: paneId),
-                        environment: ["AGENTSTUDIO_IPC_SOCKET": fixture.paths.socketURL.path],
+                        environment: environment,
                         deadlineTiming: clientDeadline.timing)
                 }
                 do {
@@ -71,8 +73,14 @@ struct AppIPCTerminalApprovalCLITests {
         for await fact in facts {
             switch fact {
             case .pending(let pending):
+                let label = method == .send ? "codex" : "Local caller"
+                #expect(pending.requesterLabel == "\(label) · pid \(ProcessInfo.processInfo.processIdentifier)")
                 try #require(pending.defaultScope == .workspace(fixture.workspaceId))
                 try #require(pending.actions.map(\.method) == [method.rawValue])
+                if method == .send {
+                    let expected = #"Send terminal input "approval regression\n" · Ends with Enter"#
+                    #expect(pending.actions.first?.summary == expected)
+                }
                 prompt = pending
             case .expiryRegistered(let deadline):
                 expiryDeadline = deadline

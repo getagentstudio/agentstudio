@@ -1,3 +1,4 @@
+import AgentStudioTestHarness
 import AgentStudioTestSupport
 import Foundation
 import Testing
@@ -23,7 +24,7 @@ extension ZmxBackendTests {
     }
 
     enum OutcomeScenario: Sendable, CaseIterable {
-        case replayAndResume, missingReplayAndFailedResume, emptyReplayAndNoResume
+        case replayAndResume, missingReplayAndMissingExecutable, emptyReplayAndNoResume
     }
 
     @Test(
@@ -40,14 +41,12 @@ extension ZmxBackendTests {
         switch scenario {
         case .replayAndResume:
             try Data(replayText.utf8).write(to: replay)
-            // The child itself detects premature publication. It earns the
-            // label only if the marker is absent while it is still running.
             invocation = .detectedCommand(
                 tool: .agy,
-                argv: ["/bin/sh", "-c", "test ! -e \"$1\" && printf 'resume-ran\\n'", "fixture", markerFile.path],
+                argv: ["/bin/sh", "-c", "printf 'resume-ran\\n'"],
                 cwd: root.path)
-        case .missingReplayAndFailedResume:
-            invocation = .detectedCommand(tool: .agy, argv: ["/bin/sh", "-c", "exit 9"], cwd: root.path)
+        case .missingReplayAndMissingExecutable:
+            invocation = .detectedCommand(tool: .agy, argv: [root.appending(path: "missing-agy").path], cwd: root.path)
         case .emptyReplayAndNoResume:
             try Data().write(to: replay)
             invocation = nil
@@ -80,8 +79,106 @@ extension ZmxBackendTests {
             let replayRange = try #require(output.range(of: replayText))
             let resumeRange = try #require(output.range(of: "resume-ran\n"))
             #expect(replayRange.upperBound < resumeRange.lowerBound)
-        case .missingReplayAndFailedResume, .emptyReplayAndNoResume:
+        case .missingReplayAndMissingExecutable, .emptyReplayAndNoResume:
             #expect(marker == "replayed=0\nresumed=none\n")
+        }
+    }
+
+    @Test("The handoff publishes its outcome while the resumed command is held open")
+    func recordsRecoveryBeforeResumedCommandExits() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "restore-held-\(UUIDv7.generate())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let marker = root.appending(path: "outcome")
+        let loginShell = root.appending(path: "login-shell")
+        try writeResumeFixture(
+            """
+            #!/bin/sh
+            PATH="$RESUME_FIXTURE_BIN:$PATH"
+            export PATH
+            if [ "$3" = -c ]; then exec /bin/sh -c "$4"; fi
+            exit 0
+            """, to: loginShell)
+        try writeResumeFixture(
+            """
+            #!/bin/sh
+            printf 'resumed command ready\\n'
+            IFS= read -r release
+            [ "$release" = release ] || exit 1
+            printf '%s\\n' "$release" > resume-release
+            """, to: root.appending(path: "agy"))
+        let plan = TerminalColdRestorePlan(
+            zmxExecutable: root.appending(path: "unused"), zmxDirectory: root,
+            sessionID: .generateUUIDv7(), loginShell: loginShell, folderCandidates: [root],
+            notice: .init(linesByCandidateIndex: ["Restored after restart"]), replayFile: nil,
+            resume: .detectedCommand(tool: .agy, argv: ["agy"], cwd: root.path), attemptID: .generate()
+        ).recordingOutcome(at: marker)
+
+        try await withHeldResumeProcess(plan, root: root) { process in
+            #expect(process.isRunning)
+            let witnessed = try String(contentsOf: marker, encoding: .utf8)
+            #expect(witnessed == "replayed=0\nresumed=agy\n")
+            #expect(!FileManager.default.fileExists(atPath: root.appending(path: "resume-release").path))
+        }
+        #expect(try String(contentsOf: root.appending(path: "resume-release"), encoding: .utf8) == "release\n")
+    }
+
+    private func writeResumeFixture(_ source: String, to file: URL) throws {
+        try Data(source.utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+    }
+
+    private func withHeldResumeProcess(
+        _ plan: TerminalColdRestorePlan, root: URL, check: (Process) throws -> Void
+    ) async throws {
+        let input = Pipe()
+        let output = Pipe()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", ZmxBackend.coldRestoreScript(for: plan), plan.attemptID.startupToken]
+        process.environment = [
+            "PATH": "/usr/bin:/bin", "HOME": root.path, "RESUME_FIXTURE_BIN": root.path, "TERM": "dumb",
+        ]
+        process.standardInput = input
+        process.standardOutput = output
+
+        let (readiness, sink) = AsyncStream.makeStream(of: Data.self)
+        let reader = output.fileHandleForReading
+        reader.readabilityHandler = { handle in
+            let bytes = handle.availableData
+            if bytes.isEmpty { sink.finish() } else { sink.yield(bytes) }
+        }
+        defer {
+            reader.readabilityHandler = nil
+            sink.finish()
+            try? reader.close()
+            try? input.fileHandleForReading.close()
+            try? output.fileHandleForWriting.close()
+        }
+        let completion = Task {
+            defer { sink.finish() }
+            return try await awaitProcessExit(process)
+        }
+        let marker = "resumed command ready\n"
+        var observed = Data()
+        var reachedHeldCommand = false
+        do {
+            for await bytes in readiness {
+                observed.append(bytes)
+                if String(bytes: observed, encoding: .utf8)?.contains(marker) == true {
+                    reachedHeldCommand = true
+                    break
+                }
+            }
+            try #require(reachedHeldCommand, "The login shell exited before launching the held command")
+            try check(process)
+            try input.fileHandleForWriting.write(contentsOf: Data("release\n".utf8))
+            try input.fileHandleForWriting.close()
+            #expect(try await completion.value == 0)
+        } catch {
+            try? input.fileHandleForWriting.close()
+            _ = try? await completion.value
+            throw error
         }
     }
 }

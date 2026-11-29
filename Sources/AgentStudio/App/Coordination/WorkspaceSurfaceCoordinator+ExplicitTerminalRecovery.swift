@@ -10,29 +10,18 @@ struct ExplicitTerminalRecoveryTarget: Equatable, Sendable {
     let sessionId: ZmxSessionID
 }
 
-@MainActor
-extension WorkspaceSurfaceCoordinator {
-    func explicitRecoveryTarget(_ paneId: UUID) -> ExplicitTerminalRecoveryTarget? {
-        guard let pane = store.paneAtom.pane(paneId), pane.residency == .active,
-            pane.provider == .zmx, let sessionId = pane.terminalState?.zmxSessionID,
-            let tab = store.tabLayoutAtom.tabContaining(paneId: pane.parentPaneId ?? pane.id)
-        else { return nil }
-        return .init(paneId: paneId, workspaceId: store.identityAtom.workspaceId, tabId: tab.id, sessionId: sessionId)
+struct ExplicitTerminalRecoveryObservation: Equatable, Sendable {
+    enum State: Equatable, Sendable {
+        case restoring
+        case probe(recordedIncompatible: Bool)
     }
 
-    func observeRecoveryState(_ target: ExplicitTerminalRecoveryTarget) async -> IPCPaneRecoveryState {
-        guard explicitRecoveryTarget(target.paneId) == target,
-            let backend = ZmxBackend(configuration: sessionConfig)
-        else { return .failed }
-        if incompatibleTerminalRestartTasksByPaneID[target.paneId] != nil
-            || coldStartObservationTasksByPaneID[target.paneId] != nil
-        {
-            return .restoring
-        }
-        let recordedProtocol = store.cachedTerminalSessionProtocolVersion(target.sessionId)
-        let recordedIncompatible =
-            incompatibleTerminalPlansByPaneID[target.paneId] != nil
-            || recordedProtocol.map { $0 != ZmxProtocol.version } == true
+    let target: ExplicitTerminalRecoveryTarget
+    let state: State
+
+    @concurrent nonisolated func resolve(using backend: ZmxBackend?) async -> IPCPaneRecoveryState {
+        guard let backend else { return .failed }
+        guard case .probe(let recordedIncompatible) = state else { return .restoring }
         do {
             let identity = try await backend.observeSessionIdentity(target.sessionId)
             return identity == nil ? .missingSession : .healthy
@@ -45,6 +34,37 @@ extension WorkspaceSurfaceCoordinator {
         } catch {
             return recordedIncompatible ? .incompatibleDaemon : .failed
         }
+    }
+}
+
+@MainActor
+extension WorkspaceSurfaceCoordinator {
+    func explicitRecoveryTarget(_ paneId: UUID) -> ExplicitTerminalRecoveryTarget? {
+        guard let pane = store.paneAtom.pane(paneId), pane.residency == .active,
+            pane.provider == .zmx, let sessionId = pane.terminalState?.zmxSessionID,
+            let tab = store.tabLayoutAtom.tabContaining(paneId: pane.parentPaneId ?? pane.id)
+        else { return nil }
+        return .init(paneId: paneId, workspaceId: store.identityAtom.workspaceId, tabId: tab.id, sessionId: sessionId)
+    }
+
+    func observeRecoveryState(_ target: ExplicitTerminalRecoveryTarget) async -> IPCPaneRecoveryState {
+        guard let observation = captureRecoveryObservation(for: target.paneId), observation.target == target
+        else { return .failed }
+        return await observation.resolve(using: ZmxBackend(configuration: sessionConfig))
+    }
+
+    func captureRecoveryObservation(for paneId: UUID) -> ExplicitTerminalRecoveryObservation? {
+        guard let target = explicitRecoveryTarget(paneId) else { return nil }
+        if incompatibleTerminalRestartTasksByPaneID[paneId] != nil
+            || coldStartObservationTasksByPaneID[paneId] != nil
+        {
+            return .init(target: target, state: .restoring)
+        }
+        let recordedProtocol = store.cachedTerminalSessionProtocolVersion(target.sessionId)
+        let recordedIncompatible =
+            incompatibleTerminalPlansByPaneID[paneId] != nil
+            || recordedProtocol.map { $0 != ZmxProtocol.version } == true
+        return .init(target: target, state: .probe(recordedIncompatible: recordedIncompatible))
     }
 
     func reviewLegacyRecoveryTarget(

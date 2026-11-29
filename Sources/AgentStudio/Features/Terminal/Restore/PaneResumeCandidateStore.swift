@@ -16,8 +16,21 @@ package struct PaneResumeCandidateStore: Sendable {
     }
 
     package func preferredCandidate(paneId: PaneId, sessionId: ZmxSessionID) async throws -> PaneResumeRecord? {
-        guard let record = try await datastore.paneResumeCandidate(paneId: paneId, sessionId: sessionId),
-            let executable = record.invocation.argv.first, !executable.contains("/"),
+        guard let record = try await datastore.paneResumeCandidate(paneId: paneId, sessionId: sessionId)
+        else { return nil }
+        return Self.validatedCandidate(record)
+    }
+
+    @concurrent nonisolated package func preferredCandidates(
+        for bindings: Set<ScrollbackPaneBinding>
+    ) async throws -> [ScrollbackPaneBinding: PaneResumeRecord] {
+        guard !bindings.isEmpty else { return [:] }
+        let records = try await datastore.paneResumeCandidates(for: bindings)
+        return records.compactMapValues(Self.validatedCandidate)
+    }
+
+    private static func validatedCandidate(_ record: PaneResumeRecord) -> PaneResumeRecord? {
+        guard let executable = record.invocation.argv.first, !executable.contains("/"),
             let rule = PaneResumeCommandRule(executablePath: "/\(executable)"),
             rule.relaunchArguments(record.invocation.argv) == record.invocation.argv
         else { return nil }

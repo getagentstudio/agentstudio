@@ -25,7 +25,7 @@ final class ApprovedTerminalOwnerFixture {
     private let executor: WorkspaceActionExecutor
     private let broker: ActionApprovalBroker
 
-    init(zmx: ResumeEvidenceZmxEnvironment) throws {
+    init(zmx: ResumeEvidenceZmxEnvironment, resolveColdResume: ColdResumePlanResolution? = nil) throws {
         let zmxPath = try #require(zmx.harness.zmxPath)
         self.zmx = zmx
         sqlite = try makeWorkspaceSQLiteBridgeFixture(workspaceId: workspaceId)
@@ -53,13 +53,27 @@ final class ApprovedTerminalOwnerFixture {
                 paneFocusControl: NoPaneFocus(), workspaceActionExecutor: executor),
             recovery: AgentStudioIPCRecoveryAdapter(
                 surfaceCoordinator: coordinator, workspaceActionExecutor: executor,
-                resumeCandidateStore: PaneResumeCandidateStore(datastore: datastore), resolveColdResume: nil))
+                resumeCandidateStore: PaneResumeCandidateStore(datastore: datastore),
+                resolveColdResume: resolveColdResume))
         let clock = TestPushClock()
         broker = ActionApprovalBroker(
             grantLedger: IPCTimedGrantLedger(clock: clock), clock: clock,
             actionDidSettle: { [notices] settlement in
                 if case .receipt(let receipt) = settlement { notices.record(receipt.result) }
             })
+    }
+
+    func installRecoveryRuntime() async -> ScrollbackStore {
+        let scrollback = ScrollbackStore(
+            directoryURL: URL(fileURLWithPath: zmx.harness.scratchHomeDirectory).appending(path: "restore-scrollback"))
+        coordinator.scrollbackStore = scrollback
+        let router = TerminalActivityRouter(
+            bus: EventBus<RuntimeEnvelope>(), activityAtom: TerminalActivityAtom(),
+            callbackHandlingAccess: { nil }, projector: TerminalActivityProjector(),
+            surfaceIDForPaneID: { _ in nil }, lastOutputLineReader: { _ in .surfaceStale })
+        coordinator.terminalActivityRouter = router
+        await router.start()
+        return scrollback
     }
 
     struct LaunchRequest {
@@ -134,6 +148,7 @@ final class ApprovedTerminalOwnerFixture {
         await executor.stopAcceptingCommandsAndDrain()
         await renderer.joinLaunches()
         await coordinator.shutdown()
+        await coordinator.terminalActivityRouter?.stop()
     }
 }
 

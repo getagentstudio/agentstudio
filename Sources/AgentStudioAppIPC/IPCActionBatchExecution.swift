@@ -3,10 +3,12 @@ import Foundation
 
 package struct IPCReviewedActionTarget: Sendable {
     package let workspaceId: UUID
+    package let targetId: UUID
     package let preview: IPCApprovalActionPreview
 
-    package init(workspaceId: UUID, preview: IPCApprovalActionPreview) {
+    package init(workspaceId: UUID, targetId: UUID, preview: IPCApprovalActionPreview) {
         self.workspaceId = workspaceId
+        self.targetId = targetId
         self.preview = preview
     }
 }
@@ -40,7 +42,7 @@ package struct IPCPreparedPaneStart: Sendable {
             case .started(let paneId, _, _, let launchLabel):
                 [.applied(summary: "Started \(launchLabel)", createdPaneId: paneId)]
             case .refused(.targetStale):
-                [.skippedStale(targetId: targets.first?.preview.destination ?? "", reason: .targetStale)]
+                [.skippedStale(targetId: targets.first?.targetId.uuidString ?? "", reason: .targetStale)]
             case .refused(let reason):
                 [.refused(reason: reason)]
             case .failed(let reason):

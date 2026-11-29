@@ -221,7 +221,7 @@ package struct AppIPCTypedMethodRegistration<
                     return try await policy.run(
                         .init(
                             context: context, request: request, correlationId: wireCorrelation ?? UUIDv7.generate(),
-                            payload: payload
+                            payload: payload, terminalSendInput: (parameters as? IPCTerminalSendParams)?.input
                         )
                     ) { decision in
                         var authorizedContext = context

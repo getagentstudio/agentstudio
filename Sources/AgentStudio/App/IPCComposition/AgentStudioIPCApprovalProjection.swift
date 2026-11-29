@@ -26,6 +26,8 @@ enum AgentStudioIPCApprovalProjection {
         switch settlement {
         case .receipt(let receipt):
             return renderedReceipt(receipt)
+        case .cancelled(let requestId, let correlationId):
+            return .init(id: requestId, correlationId: correlationId, title: "Approval cancelled")
         case .failed(let requestId, let correlationId, let reason):
             return .init(id: requestId, correlationId: correlationId, title: describe(reason))
         }

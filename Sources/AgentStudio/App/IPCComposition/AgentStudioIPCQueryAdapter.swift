@@ -93,19 +93,22 @@ struct AgentStudioIPCQueryAdapter: AppIPCQueryPort, @unchecked Sendable {
     func listPanesWithRecovery() async throws -> IPCPaneListResult {
         let listed = try listPanes()
         guard let recoveryAdapter else { return listed }
-        var summaries: [IPCPaneSummary] = []
-        summaries.reserveCapacity(listed.panes.count)
-        for pane in listed.panes {
-            let recovery = await recoveryAdapter.paneRecoverySnapshot(pane.id)
-            summaries.append(
-                IPCPaneSummary(
+        let recoveries = await recoveryAdapter.paneRecoverySnapshots(for: listed.panes.map(\.id))
+        return await Self.applyingRecoverySnapshots(recoveries, to: listed)
+    }
+
+    @concurrent nonisolated private static func applyingRecoverySnapshots(
+        _ recoveries: [UUID: AgentStudioIPCRecoveryAdapter.Discovery], to listed: IPCPaneListResult
+    ) async -> IPCPaneListResult {
+        IPCPaneListResult(
+            panes: listed.panes.map { pane in
+                guard let recovery = recoveries[pane.id] else { return pane }
+                return IPCPaneSummary(
                     id: pane.id, ordinal: pane.ordinal, contentKind: pane.contentKind, residency: pane.residency,
                     tabId: pane.tabId, repoId: pane.repoId, worktreeId: pane.worktreeId, isActive: pane.isActive,
-                    isDrawerChild: pane.isDrawerChild, activity: pane.activity,
-                    recoveryState: recovery?.state, hasSavedScrollback: recovery?.hasSavedScrollback,
-                    detectedResumeLabel: recovery?.detectedResumeLabel))
-        }
-        return IPCPaneListResult(panes: summaries)
+                    isDrawerChild: pane.isDrawerChild, activity: pane.activity, recoveryState: recovery.state,
+                    hasSavedScrollback: recovery.hasSavedScrollback, detectedResumeLabel: recovery.detectedResumeLabel)
+            })
     }
 
     func currentPane() throws -> IPCPaneSnapshotResult {
@@ -244,6 +247,15 @@ extension IPCPaneContentKind {
         case .unsupported:
             self = .unsupported
         }
+    }
+}
+
+extension AgentStudioIPCQueryAdapter: AppIPCApprovalTargetLabeling {
+    func approvalTargetLabels(paneIds: [UUID], workspaceIds: Set<UUID>)
+        -> (panes: [UUID: String], workspaces: [UUID: String])
+    {
+        let names = workspaceStore.programmaticControlTargetNames(paneIds: paneIds, workspaceIds: workspaceIds)
+        return (names.panes, names.workspaces)
     }
 }
 

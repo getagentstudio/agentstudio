@@ -44,8 +44,40 @@ struct ExplicitTerminalLaunch: Equatable, Sendable {
 }
 
 enum ExplicitTerminalLaunchAdmission {
-    @concurrent nonisolated static func resolve(_ parameters: IPCPaneStartParams) async throws -> ExplicitTerminalLaunch
-    {
+    struct SearchEnvironment: Sendable {
+        let inheritedPath: String?
+        let homeDirectory: URL
+        let systemRoot: URL
+
+        fileprivate static var current: Self {
+            .init(
+                inheritedPath: ProcessInfo.processInfo.environment["PATH"],
+                homeDirectory: FileManager.default.homeDirectoryForCurrentUser,
+                systemRoot: URL(fileURLWithPath: "/", isDirectory: true))
+        }
+
+        fileprivate var directories: [URL] {
+            let inherited = (inheritedPath ?? "/usr/bin:/bin").split(separator: ":").compactMap { directory -> URL? in
+                guard directory.hasPrefix("/") else { return nil }
+                return URL(fileURLWithPath: String(directory), isDirectory: true)
+            }
+            // Finder and Dock launches commonly inherit only the system PATH.
+            let systemTools = ["opt/homebrew/bin", "opt/homebrew/sbin", "usr/local/bin"].map {
+                systemRoot.appendingPathComponent($0, isDirectory: true)
+            }
+            let userTools = [".local/bin", ".bun/bin", ".cargo/bin", ".antigravity/antigravity/bin"].map {
+                homeDirectory.appendingPathComponent($0, isDirectory: true)
+            }
+            var seenPaths: Set<String> = []
+            return (inherited + systemTools + userTools).map(\.standardizedFileURL).filter {
+                seenPaths.insert($0.path).inserted
+            }
+        }
+    }
+
+    @concurrent nonisolated static func resolve(
+        _ parameters: IPCPaneStartParams, searchEnvironment: SearchEnvironment? = nil
+    ) async throws -> ExplicitTerminalLaunch {
         guard parameters.cwd.hasPrefix("/"), !parameters.cwd.contains("\0") else {
             throw IPCActionFailureReason.invalidWorkingDirectory
         }
@@ -57,7 +89,7 @@ enum ExplicitTerminalLaunchAdmission {
         }
         let (command, args) = requestedCommand(parameters.launch)
         guard !command.isEmpty, !command.contains("\0"), !args.contains(where: { $0.contains("\0") }),
-            let executable = executablePath(command, relativeTo: folder)
+            let executable = executablePath(command, relativeTo: folder, searchEnvironment: searchEnvironment)
         else { throw IPCActionFailureReason.executionFailed }
         let label = parameters.label?.trimmingCharacters(in: .whitespacesAndNewlines)
         let defaultLabel = URL(fileURLWithPath: command).lastPathComponent
@@ -74,17 +106,17 @@ enum ExplicitTerminalLaunchAdmission {
         }
     }
 
-    private static func executablePath(_ command: String, relativeTo folder: URL) -> String? {
+    private static func executablePath(
+        _ command: String, relativeTo folder: URL, searchEnvironment: SearchEnvironment?
+    ) -> String? {
         let candidates: [URL]
         if command.hasPrefix("/") {
             candidates = [URL(fileURLWithPath: command)]
         } else if command.contains("/") {
             candidates = [folder.appendingPathComponent(command)]
         } else {
-            let path = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"
-            candidates = path.split(separator: ":").compactMap { directory in
-                guard directory.hasPrefix("/") else { return nil }
-                return URL(fileURLWithPath: String(directory), isDirectory: true).appendingPathComponent(command)
+            candidates = (searchEnvironment ?? .current).directories.map {
+                $0.appendingPathComponent(command, isDirectory: false)
             }
         }
         return candidates.lazy.map(\.standardizedFileURL.path).first {

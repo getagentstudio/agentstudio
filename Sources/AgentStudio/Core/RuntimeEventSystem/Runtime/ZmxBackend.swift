@@ -250,12 +250,11 @@ package final class ZmxBackend: SessionBackend, ZmxSessionControlling, ZmxSessio
     ///      even if every `cd` above it failed);
     ///   3. replays `plan.replayFile` and prints a marker, when present (R2;
     ///      always nil in R1);
-    ///   4. runs `plan.resume`'s argv before the final interactive shell,
-    ///      when present (R3; always nil in R1), then `exec`s it -- the
-    ///      script's only in-process `exec`, which is what makes the
-    ///      trailing `<startupToken>` argument (`plan.attemptID
-    ///      .startupToken`, the S3 observer's handoff witness) disappear
-    ///      from the leader's arguments exactly at handoff.
+    ///   4. publishes the witnessed outcome, when requested, then `exec`s
+    ///      the login shell. When resume is available, that shell runs its
+    ///      fixed argv and opens an interactive shell when the tool returns.
+    ///      The exec removes the trailing `<startupToken>` from the leader's
+    ///      arguments exactly at handoff.
     ///
     /// Every value comes from `plan`; this reads nothing ambient. Each
     /// argument is quoted once by `shellEscape`.
@@ -331,19 +330,29 @@ package final class ZmxBackend: SessionBackend, ZmxSessionControlling, ZmxSessio
         resume: ResumeInvocation?, loginShellInvocation: String, markerFile: URL
     ) -> [String] {
         var lines = ["_agentstudio_restore_resumed=none"]
-        if let resume, let label = trustedOutcomeLabel(for: resume) {
-            // The parent retains the startup token while the program is
-            // active. Only a successful settled command earns its label.
-            let resumeArgv = resume.argv.map(shellEscape).joined(separator: " ")
-            lines.append("if \(loginShellInvocation) -c \(shellEscape(resumeArgv)); then")
+        var resumeHandoff: String?
+        if let resume, let executable = resume.argv.first, let label = trustedOutcomeLabel(for: resume) {
+            let lookup = "command -v \(shellEscape(executable)) >/dev/null 2>&1"
+            lines.append("if \(loginShellInvocation) -c \(shellEscape(lookup)) >/dev/null 2>&1; then")
             lines.append("  _agentstudio_restore_resumed=\(shellEscape(label))")
             lines.append("fi")
+            let resumeArgv = resume.argv.map(shellEscape).joined(separator: " ")
+            let resumeScript = "\(resumeArgv); exec \(loginShellInvocation)"
+            resumeHandoff = "exec \(loginShellInvocation) -c \(shellEscape(resumeScript))"
         }
         let temporaryMarker = shellEscape(markerFile.path + ".tmp")
+        // The handoff observer reads this marker once the startup token
+        // disappears. Publish before either exec, even if the resume runs
+        // for the rest of the session.
         lines.append(
             "(umask 077; set -C; "
                 + "printf 'replayed=%s\\nresumed=%s\\n' \"$_agentstudio_restore_replayed\" \"$_agentstudio_restore_resumed\" "
                 + "> \(temporaryMarker) && /bin/mv -f \(temporaryMarker) \(shellEscape(markerFile.path))) 2>/dev/null")
+        if let resumeHandoff {
+            lines.append("if [ \"$_agentstudio_restore_resumed\" != none ]; then")
+            lines.append("  \(resumeHandoff)")
+            lines.append("fi")
+        }
         lines.append("exec \(loginShellInvocation)")
         return lines
     }

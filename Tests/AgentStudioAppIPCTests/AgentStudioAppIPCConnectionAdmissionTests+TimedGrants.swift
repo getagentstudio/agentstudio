@@ -2,11 +2,37 @@ import AgentStudioAppIPC
 import AgentStudioIPCTransport
 import AgentStudioInfrastructure
 import AgentStudioProgrammaticControl
+import AgentStudioTestSupport
 import Foundation
 import Synchronization
 import Testing
 
 extension AgentStudioAppIPCConnectionAdmissionTests {
+    @Test("The server's injected approval clock expires a grant at the exact deadline")
+    func timedGrantExpiresOnServerClock() async throws {
+        let clock = TestPushClock()
+        let scenario = TimedGrantSocketScenario(approvalClock: clock)
+        try await withLiveServer(makeFixture: scenario.makeServer) { fixture in
+            try fixture.server.start()
+            let token = try await scenario.mintWorkspaceGrant(on: fixture, paneToken: nil)
+            let claim = IPCClaimLocalSessionParams(claim: scenario.sessionA, paneToken: nil, sessionToken: token)
+            let request = try authorityRequest("auth.claimLocalSession", id: 1, claim)
+
+            clock.advance(by: .seconds(299))
+            var before = try await TimedGrantTestConnection(fixture)
+            defer { before.connection.close() }
+            let accepted = try await before.call(request)
+            #expect(try decodeResponseResult(IPCAuthStatusResult.self, from: accepted) != .unauthenticated)
+
+            clock.advance(by: .seconds(1))
+            var after = try await TimedGrantTestConnection(fixture)
+            defer { after.connection.close() }
+            let expired = try await after.call(request)
+            #expect(expired.error?.code == -32_001)
+            #expect(expired.result == nil)
+        }
+    }
+
     @Test("A workspace grant covers only its calling session and workspace", arguments: [false, true])
     func timedWorkspaceGrantSeparatesSiblingSessions(hasInheritedPane: Bool) async throws {
         let scenario = TimedGrantSocketScenario()
@@ -90,6 +116,7 @@ extension AgentStudioAppIPCConnectionAdmissionTests {
 }
 
 private struct TimedGrantSocketScenario {
+    var approvalClock: TestPushClock?
     let workspaceId = UUIDv7.generate()
     let foreignWorkspaceId = UUIDv7.generate()
     let originPaneId = UUIDv7.generate()
@@ -111,7 +138,8 @@ private struct TimedGrantSocketScenario {
         return try LiveServerFixture(
             channel: .debug, panes: panes, workspaceId: workspaceId,
             queryPort: FakeQueryPort(panes: panes, workspaceIdsByPaneId: workspacesByPaneId), runtimePort: runtimePort,
-            actionControlPort: TimedGrantTestRestorePort(workspacesByPaneId: workspacesByPaneId))
+            actionControlPort: TimedGrantTestRestorePort(workspacesByPaneId: workspacesByPaneId),
+            actionApprovalClock: approvalClock)
     }
 
     func inheritedPaneToken(on fixture: LiveServerFixture, enabled: Bool) throws -> String? {
@@ -319,7 +347,7 @@ private struct TimedGrantTestRestorePort: AppIPCActionControlPort {
         let targets = parameters.paneIds.compactMap { paneId in
             workspacesByPaneId[paneId].map {
                 IPCReviewedActionTarget(
-                    workspaceId: $0,
+                    workspaceId: $0, targetId: paneId,
                     preview: .init(method: "pane.restore", destination: paneId.uuidString, summary: "Restore terminal"))
             }
         }
