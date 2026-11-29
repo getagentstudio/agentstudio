@@ -5,16 +5,17 @@ one-session fault. The driver takes the full build commit as an input, requires
 the matching J1 launch receipt, and checks `VERIFY_RESTORE_RUN_AUTHORIZED=1`.
 The selector does not grant permission; do not substitute or build a target.
 
-Oracle: `docs/specs/2026-09-28-session-restore/2026-09-28-session-restore-specification.md`,
-**revision 13**, SR3, SR5, SR6a and SR7–SR10, together with **Program Design
-revision 28**, item 2 (the cold command). SR10 requires replay → marker → shell;
-Program Design 28 places the restore notice **before** that sequence. The
-declared build's `ZmxBackend.coldRestoreScript`/`folderFallbackLines` must therefore
-select the folder and print the notice, replay the saved bytes, print
-`--- restored after restart ---`, then hand off to the login shell. Recheck these
-symbols in that build; unqualified line ranges from an older build are not anchors.
+The oracle is [R9](../../../../docs/specs/2026-11-28-agent-control-and-recovery/specification.html#R9),
+the Lead's Batch 1 notice-order ruling, and [session restore specification
+revision 13](../../../../docs/specs/2026-09-28-session-restore/2026-09-28-session-restore-specification.md)
+(SR3, SR5, SR6a and SR7–SR10). After selecting the working directory, the
+declared build's `ZmxBackend.coldRestoreScript` replays the saved bytes, prints
+`--- restored after restart ---`, prints the composed restore notice, and
+hands off to the login shell. The saved VT stream can reset the terminal and
+erase earlier output, so the notice follows the replay and marker. Confirm
+the script and `folderFallbackLines` in the declared build.
 
-Specification revision 13 supersedes Program Design 28's R3 foreground-observation material. The Program Design's opening note points to the one-process-walk contract. J3 keeps item 2's saved-scrollback sequence; agent auto-resume still requires its own declared fixtures.
+Agent auto-resume requires the separately declared fixtures in the O2 matrix.
 
 Find that build's stored session-id codec (the current owner is
 `Core/State/MainActor/Persistence/WorkspaceCoreRepository+PaneGraphCodecs.swift`)
@@ -99,10 +100,10 @@ Do not create a replacement pane. Check `pane.list` returns the original pane id
 retain its stored session id. Capture the newly owned app PID and AX tree, then
 inspect that terminal's order:
 
-1. `Restored after restart` notice and justified folder-fallback reason, if any;
-2. exact saved nonce lines, in their original order;
-3. visible `--- restored after restart ---` marker;
-4. fresh login shell in the saved folder.
+1. Exact saved nonce lines in their original order.
+2. Visible `--- restored after restart ---` marker.
+3. `Restored after restart` notice with the folder-fallback reason when applicable.
+4. Fresh login shell in the selected folder.
 
 Send a new distinct input through the same pane, await/read its correlated title
 and capture new visible output. That establishes usable fresh-shell behavior.
@@ -116,3 +117,48 @@ replay/marker/notice order and fresh input separately. If text is offscreen,
 request a scoped scroll/output-read route; `zmx history` is not granted.
 J1 retires only the relaunched app. Do not
 retire the pane or delete its snapshot to clean up persistence evidence.
+
+## O2 recovery matrix on a declared agent-control build
+
+Adopt `docs/specs/2026-11-28-agent-control-and-recovery/specification.html`,
+R9–R12 and C3, and `verification.html`, O2 and U6–U8. Keep three individually
+identified terminal fixtures in one disposable J1 workspace:
+
+| Fixture | Required prior evidence | Deciding result after launch/restart |
+| --- | --- | --- |
+| Live zmx 0.8.1 | Exact stored pane/session mapping and independently verified legacy daemon version and PID/start in the isolated namespace | Incompatible state is readable before restart. Approval discloses live-daemon stop before the action. Original daemon retires, nonce replays, then a fresh shell or the approved fixture tool accepts input. |
+| Stale socket | Exact stored pane/session mapping, saved nonce and independently observed absent daemon. For an ordinary cold run use the J3 single-session fault above. Record a stale socket as a distinct fixture when the harness can establish it. | Same pane automatically cold-restores with the saved nonce lines, restart marker, restore notice and working input in that order. |
+| Live zmx v1.0.0 | Stored pane/session mapping and surviving v1 daemon instance | Existing J13 warm reattach retains the daemon PID/start and previous output while showing no cold marker; input still works. |
+
+Use J14 for the approved CLI restore, with explicit panes and the live-stop
+confirmation required by C3. Preserve the discovery and per-pane receipts
+including `scrollbackReplayed` and `resumedTool`; compare them to the native
+terminal, not just to the request. For the tool case use a disposable fixture
+whose executable identity and inert arguments match one allowed tool. Record its
+first and post-restore invocations independently with a distinct nonce, plus the
+terminal replay and live input. A fixture marker from the pre-restart process
+cannot establish a new invocation.
+
+For failed-capture preservation, seed a verified nonempty snapshot on the
+selected disposable pane. With a separate digest-read grant use the existing
+`select` command, then:
+
+```bash
+VERIFY_RESTORE_RUN_AUTHORIZED=1 VERIFY_RESTORE_SNAPSHOT_READ_AUTHORIZED=1 \
+  /bin/bash .agents/skills/verify-agentstudio/scripts/cold-restore.sh \
+  snapshot-fingerprint "$DECLARED_BUILD_COMMIT" "$RUN" before
+```
+
+Drive the separately granted capture fault once. Retain the correlated capture
+result for that pane proving empty/failure and record whether the attempt
+occurred in pre-stop or quit. Run the same fingerprint command with `after`
+before a relaunch or later successful capture can rewrite the result. The driver
+compares both digests. Also observe the exact saved nonce replay after recovery.
+Equal digests without observed failure do not decide R10.
+
+The legacy 0.8.1 daemon fixture, exact stale socket, independently observable
+live failed-capture injection and allowlisted tool setup are draft prerequisites.
+The existing `kill` command applies only to the original retired-app J3 flow and
+does not create the legacy live daemon or inject a capture failure. Use only a
+separately supplied owned fixture and confirm its version/session/root before
+driving. Keep any missing fixture's observation UNKNOWN.

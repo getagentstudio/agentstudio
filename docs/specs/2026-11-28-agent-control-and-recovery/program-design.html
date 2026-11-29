@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Program Design — Agent Control, Restore &amp; Sidebar Status</title>
+  <link rel="stylesheet" href="https://demistify.getagentstudio.dev/v1/theme.css">
+  <script type="module" src="https://demistify.getagentstudio.dev/v1/runtime.js"></script>
+</head>
+<body>
+  <ex-nav for="content" src="./navigation.json"></ex-nav>
+  <ex-document id="content">
+    <h1>Program Design: Agent Control, Restore &amp; Sidebar Status</h1>
+
+    <p>This document specifies the structural realization of <a href="specification.html">Specification</a> inside Agent Studio's existing SwiftPM target DAG and AppKit/SwiftUI architecture, preserving upstream-only <code>vendor/ghostty</code> and <code>vendor/zmx</code> (<a href="specification.html#R16">R16</a>). The design makes three minimal, load-bearing structural shifts: (1) key timed grants on one Agent-Studio-verified <code>IPCSessionKey</code> rather than ephemeral per-connection <code>principalId</code>; (2) unify action classification (including explicit <code>AppIPCOwnPaneAssertion</code> splitting for approved cross-pane calls), inline approval waits, and 5-minute grant checks inside <code>AgentStudioAppIPC</code> connected to <code>AgentStudioIPCHumanApprovalPort</code>; and (3) piggyback bounded 2-hop allowlisted resume detection (<code>wrapperPid → shellPid → direct child</code>) onto <code>ScrollbackSnapshotter</code>'s existing off-main cadence.</p>
+
+    <section id="crux-alternatives">
+      <h2>Structural Crux and Selected Direction</h2>
+      <p><strong>Crux:</strong> Today's IPC stack assumes every agent is a pane-bound process with an ephemeral connection-scoped <code>principalId</code> whose grants are wiped on disconnect, while <code>AppIPCPaneAgentAuthorization</code> rejects cross-pane methods before <code>GrantLedger</code> is ever checked and <code>AgentStudioIPCHumanApprovalPort</code> is an 8-line stub returning <code>.ask</code>. Meanwhile, resume detection must capture <code>claude</code>/<code>codex</code>/<code>agy</code>/<code>cursor</code>/<code>ssh</code> without polling PIDs or modifying Ghostty/<code>zmx</code>.</p>
+
+      <div class="ex-table-scroll"><table>
+        <thead>
+          <tr><th>Option</th><th>What changes</th><th>Gain</th><th>Cost &amp; payer</th><th>Falsifier / revisit signal</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Selected: Extend existing <code>AgentStudioAppIPC</code> + <code>ScrollbackSnapshotter</code></strong></td>
+            <td>Add session-scoped principal &amp; timed grant lease in <code>AgentStudioAppIPC</code>; wire real async <code>AgentStudioIPCHumanApprovalPort</code> into a sidebar approval surface; add CLI <code>pane.start</code> and <code>pane.restore</code> adapters; piggyback bounded 2-hop allowlist inspection on <code>ScrollbackSnapshotter</code>.</td>
+            <td>Zero vendor forks, zero new storage engines, zero new polling timers, preserves single <code>AppCommand</code>/<code>WorkspaceActionExecutor</code> dispatch and strict SwiftPM target boundaries.</td>
+            <td>Adds one new MainActor UI observation atom (<code>AgentApprovalPresentationAtom</code>, approved in <a href="#D9">D9</a>) and a small CLI-side private session token cache for same-UID 5-min leases.</td>
+            <td>Revisit if upstream Ghostty exposes <code>OSC 7577</code>/<code>7501</code> (Tier 1 plugs directly in) or if Router changes per-session MCP/token delivery.</td>
+          </tr>
+          <tr>
+            <td><strong>Rejected: Separate sidecar daemon / external approval broker</strong></td>
+            <td>Introduce a second local daemon to hold sessions, approvals, and PID trees.</td>
+            <td>Could decouple session state from app restarts.</td>
+            <td>Duplicates IPC auth, breaks single-owner workspace truth, adds daemon lifecycle failure modes and scope expansion outside the goal boundary.</td>
+            <td>Only justified if cross-app or headless multi-host orchestration becomes a requirement.</td>
+          </tr>
+          <tr>
+            <td><strong>Rejected: Background PID-polling watcher for resume detection</strong></td>
+            <td>Poll process trees every few seconds per pane.</td>
+            <td>Captures sub-5-minute unhooked tool launches before a hard power loss.</td>
+            <td>Violates <a href="requirements.html#D2">D2</a> / <a href="specification.html#R13">R13</a> (CPU/battery wakeups and resource contention).</td>
+            <td>Hard-rejected by owner constraint <a href="requirements.html#D2">D2</a>.</td>
+          </tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="bindings">
+      <h2>Domain Entity Bindings and Boundary Shapes</h2>
+      <p>Type conventions discovered in <code>Sources/AgentStudioProgrammaticControl/</code> and root <code>AGENTS.md</code>: Swift 6 strict concurrency <code>Sendable</code> closed <code>enum</code>/<code>struct</code> value types, UUIDv7 identifiers via <code>UUIDv7.generate()</code>, GRDB SQLite via <code>WorkspaceLocalRepository</code> / <code>WorkspaceCoreRepository</code> (<code>existing</code>), and <code>@MainActor @Observable</code> publication-only atoms.</p>
+
+      <ex-mermaid id="entity-home-map" label="Entity to semantic owner and module home map"><script type="text/plain">
+flowchart LR
+  E1["E1 Calling Session"] -->|owner| Auth["AgentStudioIPCPrincipalRegistry<br/>AgentStudioAppIPC (modified)"]
+  E2["E2 Destination Target"] -->|owner| WSC["WorkspaceSurfaceCoordinator<br/>AgentStudio/App (modified)"]
+  E3["E3 Action Request"] -->|owner| Srv["AgentStudioAppIPCServer<br/>AgentStudioAppIPC (modified)"]
+  E4["E4 Approval Request"] -->|owner| Broker["ActionApprovalBroker<br/>AgentStudioAppIPC (modified)"]
+  E5["E5 Timed Session Grant"] -->|owner| Ledger["GrantLedger<br/>AgentStudioAppIPC (modified)"]
+  E6["E6 Pane Recovery Record"] -->|owner| Rec["ScrollbackStore + PaneResumeCandidateStore<br/>Features/Terminal/Restore (modified)"]
+  E7["E7 Action Receipt &amp; Notice"] -->|owner| Broker
+  E8["E8 Sidebar Status Entry"] -->|owner| UI["AgentApprovalPresentationAtom +<br/>PaneContextPresentationAtom (modified)"]
+      </script></ex-mermaid>
+
+      <div class="ex-table-scroll"><table>
+        <thead>
+          <tr><th>E</th><th>Semantic owner</th><th>Package / module home</th><th>Schema / type home</th><th>Shape at each boundary</th><th>Disposition</th><th>Storage engine / migration</th><th>Convention</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><a href="specification.html#E1">E1</a> Calling Session</td>
+            <td><code>AgentStudioIPCPrincipalRegistry</code></td>
+            <td><code>AgentStudioAppIPC</code> (modified)</td>
+            <td><code>AgentStudioProgrammaticControl/IPCContracts.swift</code> (modified; extends <code>IPCPrincipalKind</code>)</td>
+            <td><code>IPCSessionKey</code> (grant-token-keyed; never <code>paneId</code>-keyed) + <code>IPCSessionClaim</code> + <code>IPCPrincipalKind.sessionAgent(sessionKey:boundPaneId:)</code> + <code>.sameUIDLocal(claim:)</code> across CLI ↔ AppIPC via <code>auth.login</code> / <code>auth.claimLocalSession</code></td>
+            <td>cached (in-memory runtime registry; Agent-Studio-minted high-entropy 5-min session grant token verified by SHA-256 hash)</td>
+            <td>none (ephemeral per runtime; approval response returns opaque <code>sessionGrantToken</code> for explicit <code>AGENTSTUDIO_SESSION_TOKEN</code> / <code>--token-stdin</code> reuse and, when a non-empty <code>sessionId</code> is present, caches it in <code>0600</code> CLI storage keyed by <code>(socketPath, provider, sessionId)</code>)</td>
+            <td>Swift 6 <code>Sendable</code> closed enum</td>
+          </tr>
+          <tr>
+            <td><a href="specification.html#E2">E2</a> Destination Target</td>
+            <td><code>WorkspaceSurfaceCoordinator</code> / <code>WorkspaceStore</code></td>
+            <td><code>AgentStudio/App</code> &amp; <code>Core</code> (existing)</td>
+            <td><code>AgentStudioProgrammaticControl/IPCContracts.swift</code> (existing; <code>IPCHandle</code>, <code>IPCTargetScope</code>)</td>
+            <td><code>IPCHandle</code> (canonical UUID after resolution) across CLI ↔ AppIPC ↔ Layout/Recovery adapters</td>
+            <td>persisted</td>
+            <td>SQLite via GRDB in <code>WorkspaceCoreRepository</code> (existing); existing migrations</td>
+            <td>Swift 6 <code>Sendable</code> struct/enum; UUIDv7</td>
+          </tr>
+          <tr>
+            <td><a href="specification.html#E3">E3</a> Action Request</td>
+            <td><code>AgentStudioAppIPCServer</code></td>
+            <td><code>AgentStudioAppIPC</code> (modified)</td>
+            <td><code>AgentStudioProgrammaticControl/IPCActionControlContracts.swift</code> (new)</td>
+            <td>Wire methods <code>pane.start</code> (<code>IPCPaneStartParams</code>), <code>pane.restore</code> (<code>IPCPaneRestoreParams</code>), <code>actions.run</code> (<code>IPCActionBatchParams</code>), <code>actions.status</code> (<code>IPCActionStatusParams</code>) with required <code>correlationId: UUID</code></td>
+            <td>derived / cached (bounded idempotency cache in memory)</td>
+            <td>none (in-memory bounded correlation ledger per app launch)</td>
+            <td>Swift 6 <code>Codable &amp; Sendable</code> closed types</td>
+          </tr>
+          <tr>
+            <td><a href="specification.html#E4">E4</a> Approval Request</td>
+            <td><code>ActionApprovalBroker</code> (evolved <code>PermissionBroker</code>)</td>
+            <td><code>AgentStudioAppIPC</code> (modified) + <code>App/IPCComposition/AgentStudioIPCHumanApprovalPort.swift</code> (modified)</td>
+            <td><code>AgentStudioProgrammaticControl/IPCApprovalContracts.swift</code> (new)</td>
+            <td><code>IPCApprovalPromptModel</code> (AppIPC → UI port) and <code>IPCApprovalDecision</code> closed enum (UI → AppIPC)</td>
+            <td>cached (in-memory active/recent request table)</td>
+            <td>none (does not survive app quit; pending prompts cancel on shutdown)</td>
+            <td>Swift 6 <code>Sendable</code> closed enum</td>
+          </tr>
+          <tr>
+            <td><a href="specification.html#E5">E5</a> Timed Session Grant</td>
+            <td><code>GrantLedger</code></td>
+            <td><code>AgentStudioAppIPC</code> (modified)</td>
+            <td><code>AgentStudioProgrammaticControl/IPCApprovalContracts.swift</code> (new)</td>
+            <td><code>IPCTimedSessionGrant</code> (keyed by <code>IPCSessionKey</code>; single-shot off-main <code>Clock</code> expiry wake + <code>revokeGrant</code>)</td>
+            <td>cached (in-memory keyed by <code>IPCSessionKey</code>; injected <code>any Clock&lt;Duration&gt;</code>)</td>
+            <td>none (in-memory runtime lease; revoked on shutdown, natural expiry wake, or user Revoke)</td>
+            <td>Swift 6 <code>Sendable</code>; injected clock</td>
+          </tr>
+          <tr>
+            <td><a href="specification.html#E6">E6</a> Pane Recovery Record</td>
+            <td><code>ScrollbackStore</code> + <code>PaneResumeCandidateStore</code> (off-main <code>actor</code>)</td>
+            <td><code>AgentStudio/Features/Terminal/Restore/</code> (modified)</td>
+            <td><code>AgentStudio/Core/Models/Restore/ResumeInvocation.swift</code> (modified)</td>
+            <td><code>PaneResumeRecord</code> + closed <code>ResumeInvocation</code> (<code>.providerSession</code> | <code>.detectedCommand</code> | <code>.cliLaunch</code>)</td>
+            <td>persisted</td>
+            <td>Scrollback files in <code>ScrollbackStore</code> (existing) + resume metadata via off-main <code>WorkspaceSQLiteDatastoreActor</code> access protocol (existing GRDB engine + 1 additive migration, mirroring <code>SQLitePaneForegroundEvidenceRepository</code>)</td>
+            <td>Swift 6 <code>Sendable</code> closed enum; GRDB</td>
+          </tr>
+          <tr>
+            <td><a href="specification.html#E7">E7</a> Action Receipt &amp; Notice</td>
+            <td><code>ActionApprovalBroker</code> + <code>AgentStudioIPCHumanApprovalPort</code></td>
+            <td><code>AgentStudioAppIPC</code> (modified) + <code>App/IPCComposition</code> (modified)</td>
+            <td><code>AgentStudioProgrammaticControl/IPCActionControlContracts.swift</code> (new)</td>
+            <td><code>IPCActionBatchReceipt</code> + <code>IPCActionEntryOutcome</code> (closed reason enums) + <code>SidebarActionNotice</code> published to <code>AgentApprovalPresentationAtom.recentNotices</code> (and optional single-pane notice via <code>PaneContextService</code>)</td>
+            <td>cached (idempotency lookup) + UI Notice projection</td>
+            <td>none (CLI returns receipt synchronously; workspace/app notices live in <code>AgentApprovalPresentationAtom</code>)</td>
+            <td>Swift 6 <code>Codable &amp; Sendable</code> closed enum</td>
+          </tr>
+          <tr>
+            <td><a href="specification.html#E8">E8</a> Sidebar Status Entry</td>
+            <td><code>AgentApprovalPresentationAtom</code> (new, <a href="#D9">D9</a>) + <code>PaneContextPresentationAtom</code> (existing; publication-only) fed by off-main <code>PaneStatusReconciliationProjector</code></td>
+            <td><code>AgentStudio/Core/State/MainActor/Atoms/</code> (modified) + <code>App/IPCComposition/</code> (modified) + <code>SharedComponents/PaneContext/</code> (modified)</td>
+            <td><code>AgentStudio/Core/PaneContext/Contracts/PaneAgentStatusPresentation.swift</code> (modified)</td>
+            <td><code>SidebarApprovalAttentionSnapshot</code> (<code>pending</code>, <code>activeGrants</code>, <code>recentNotices</code>) + extended <code>PaneAgentStatusPresentation</code> (with optional <code>cliLaunchLabel</code> and <code>restorePhase</code>)</td>
+            <td>derived / published UI state</td>
+            <td>none (MainActor publication-only atoms; zero SQL, I/O, or business logic in atoms)</td>
+            <td><code>@MainActor @Observable</code> atom rule (<code>AGENTS.md</code>)</td>
+          </tr>
+        </tbody>
+      </table></div>
+
+      <h3>Closed Boundary Contract Shapes (Swift 6)</h3>
+      <pre><code class="language-swift">// Schema home: Sources/AgentStudioProgrammaticControl/IPCApprovalContracts.swift (new)
+public struct IPCSessionClaim: Hashable, Codable, Sendable {
+    public let provider: String        // "claude-code" | "codex" | "agy" | "cursor" | "local-cli"
+    public let sessionId: String       // distinct per thread/session (never a shared server PID)
+    public let displayLabel: String?   // human-readable label for Approval card
+}
+
+public enum IPCSessionKey: Hashable, Codable, Sendable {
+    // Every timed grant is keyed strictly by its Agent-Studio-minted grantId (verified from opaque bearer token).
+    // AGENTSTUDIO_PANE_TOKEN attests optional originPaneId on IPCPrincipalKind for own-pane direct ops only — never a grant key.
+    case approvedSession(grantId: UUID)
+}
+
+public enum IPCGrantScope: Hashable, Codable, Sendable {
+    case workspace(UUID)
+    case app
+}
+
+public enum IPCApprovalDecision: Hashable, Codable, Sendable {
+    case approveOnce
+    case allowForWindow(durationSeconds: Int, scope: IPCGrantScope) // default 300s
+    case deny(reason: String?)
+    case expired
+    case cancelled
+}
+
+public struct IPCApprovalPromptModel: Equatable, Codable, Sendable {
+    public let requestId: UUID
+    public let correlationId: UUID
+    public let requesterLabel: String
+    public let requesterClaim: IPCSessionClaim? // caller context only; pending prompt has no grant key yet
+    public let originPaneId: UUID?              // optional authenticated origin pane for card display only
+    public let defaultScope: IPCGrantScope
+    public let offersWholeAppScope: Bool // true when batch spans multiple workspaces
+    public let actions: [IPCApprovalActionPreview] // exact destination, summary, stopsLiveDaemon: Bool
+    public let createdAt: Date
+    public let expiresAt: Date
+}
+
+public struct IPCTimedSessionGrant: Equatable, Codable, Sendable {
+    public let grantId: UUID
+    public let sessionKey: IPCSessionKey
+    public let requesterLabel: String
+    public let scope: IPCGrantScope
+    public let grantedAt: Date
+    public let expiresAt: Date
+}
+
+// Schema home: Sources/AgentStudioProgrammaticControl/IPCActionControlContracts.swift (new)
+public enum IPCAgentPreset: String, Equatable, Codable, Sendable {
+    case claude, codex, agy, cursor
+}
+
+public enum IPCPaneLaunchSpec: Equatable, Codable, Sendable {
+    case preset(agent: IPCAgentPreset, extraArgs: [String])
+    case command(executable: String, args: [String])
+}
+
+public enum IPCPanePlacement: Equatable, Codable, Sendable {
+    case newTab(workspaceId: UUID)
+    case split(targetPaneId: UUID, direction: IPCSplitDirection)
+    case drawer(parentPaneId: UUID)
+}
+
+public struct IPCPaneStartParams: Equatable, Codable, Sendable {
+    public let placement: IPCPanePlacement
+    public let cwd: String
+    public let launch: IPCPaneLaunchSpec
+    public let label: String?
+    public let correlationId: UUID
+}
+
+public struct IPCPaneRestoreParams: Equatable, Codable, Sendable {
+    public let workspaceId: UUID?
+    public let paneIds: [UUID]
+    public let allowLiveDaemonStop: Bool
+    public let correlationId: UUID
+}
+
+public struct IPCActionBatchStep: Equatable, Codable, Sendable {
+    public let stepIndex: Int
+    public let dependsOnStep: Int? // when non-nil and prerequisite failed/stale, this step skips with .dependencySkipped
+    public let method: String
+    public let parametersJSON: Data
+}
+
+public struct IPCActionBatchParams: Equatable, Codable, Sendable {
+    public let correlationId: UUID
+    public let reason: String?
+    public let waitTimeoutSeconds: Int? // default 120, clamped &lt;= 300
+    public let steps: [IPCActionBatchStep]
+}
+
+public enum IPCActionFailureReason: String, Equatable, Codable, Sendable {
+    case targetNotFound, targetStale, invalidWorkingDirectory, liveDaemonStopNotConfirmed
+    case refusedForAgent, approvalDenied, approvalExpired, outsideGrantScope
+    case dependencySkipped, conflictingCorrelationId, executionFailed, executionUncertain
+}
+
+public enum IPCActionEntryOutcome: Equatable, Codable, Sendable {
+    case applied(summary: String, createdPaneId: UUID?)
+    case restored(paneId: UUID, scrollbackReplayed: Bool, resumedTool: String?)
+    case restarted(paneId: UUID, scrollbackReplayed: Bool, resumedTool: String?)
+    case alreadyHealthy(paneId: UUID)
+    case skippedStale(targetId: String, reason: IPCActionFailureReason)
+    case refused(reason: IPCActionFailureReason)
+    case failed(reason: IPCActionFailureReason, detail: String?)
+    case uncertain(reason: IPCActionFailureReason, detail: String?)
+}
+
+public struct IPCActionBatchReceipt: Equatable, Codable, Sendable {
+    public let requestId: UUID
+    public let correlationId: UUID
+    public let grantedSessionToken: String? // returned once over socket when same-UID caller receives a 5-min E5
+    public let grantExpiresAt: Date?
+    public let entries: [IPCActionEntryOutcome]
+}
+
+// Schema home: Sources/AgentStudio/Core/Models/Restore/ResumeInvocation.swift (modified)
+package enum ResumeInvocation: Equatable, Sendable {
+    case providerSession(provider: ResumeProvider, sessionId: ProviderSessionId, argv: [String])
+    case detectedCommand(tool: DetectedResumeTool, argv: [String], cwd: String) // .claude | .codex | .agy | .cursor | .ssh
+    case cliLaunch(label: String, argv: [String], cwd: String)
+    package var argv: [String] { ... }
+}
+
+package struct PaneResumeRecord: Equatable, Sendable {
+    package let paneId: UUID
+    package let source: PaneResumeSource // .osc7577Reserved | .providerHook | .cliLaunch | .detectedRule
+    package let invocation: ResumeInvocation
+    package let capturedAt: Date
+}
+
+// Schema home: Sources/AgentStudio/Core/PaneContext/Contracts/SidebarApprovalAttentionSnapshot.swift (new)
+// Core-native immutable display projections (preserves hard DAG: Core does NOT import AgentStudioProgrammaticControl;
+// App/IPCComposition/AgentStudioIPCHumanApprovalPort maps wire DTOs off-main into these Core projections and routes UI decisions back).
+package struct SidebarApprovalAttentionSnapshot: Equatable, Sendable {
+    package let pendingApprovals: [SidebarPendingApprovalPresentation]
+    package let activeGrants: [SidebarActiveGrantPresentation]
+    package let recentNotices: [SidebarActionNotice]
+}</code></pre>
+
+      <aside class="design-item" id="D9" data-design-item="decision" data-authority="owner-accepted"
+             data-source="session:8f73b9d7-e8e6-445a-90cb-031f1ca7e449#2026-11-28T15:11:16-05:00">
+        <p><strong>New MainActor publication atom approved (resolves prior A3):</strong> The owner approved adding one publication-only atom (<code>AgentApprovalPresentationAtom</code> under <code>Core/State/MainActor/Atoms/</code>) for pane-less pending approvals and active 5-minute grant countdowns, with zero SQL, I/O, or syscalls in the atom.</p>
+        <p>The owner confirmed the wording:</p>
+        <blockquote>yes. and i want yo uto develop in suncalw use the preflight skill</blockquote>
+      </aside>
+    </section>
+
+    <section id="components-ownership">
+      <h2>Target Component Composition and Import Boundaries</h2>
+      <p>Every dependency obeys Agent Studio's hard import graph: <code>AgentStudioIPCClientCore</code> never imports <code>AgentStudioAppIPC</code> or the executable target; <code>AgentStudioAppIPC</code> defines protocol ports and never reads atoms or imports concrete app owners; <code>App/IPCComposition</code> bridges ports into <code>WorkspaceSurfaceCoordinator</code>, <code>TerminalRestoreRuntime</code>, and MainActor publication atoms.</p>
+
+      <ex-mermaid id="component-topology" label="Target ownership and allowed dependency edges"><script type="text/plain">
+flowchart TD
+  CLI["AgentStudioIPCClientCore<br/>(pane start/restore, batch,<br/>same-UID discovery, 5-min token cache)"] -->|Unix socket NDJSON| Server["AgentStudioAppIPCServer<br/>(peer-UID gate, auth, correlation)"]
+  Server --> AuthReg["AgentStudioIPCPrincipalRegistry<br/>(owns E1 session identity)"]
+  Server --> AuthSvc["AuthorizationService<br/>(owns 3-tier classification + GrantLedger check)"]
+  AuthSvc --> Broker["ActionApprovalBroker + GrantLedger<br/>(owns E4/E5/E7 lifecycle + Clock)"]
+  Broker -->|AppIPCPermissionApprovalPort| Port["App/IPCComposition<br/>HumanApprovalPort + Layout/Recovery Adapters"]
+  Port --> WSC["WorkspaceSurfaceCoordinator<br/>(owns E2 layout &amp; pane.start)"]
+  Port --> Restore["TerminalRestoreRuntime + ScrollbackSnapshotter<br/>(owns E6 scrollback + 2-hop allowlist resume)"]
+  Port --> Atoms["AgentApprovalPresentationAtom +<br/>PaneContextPresentationAtom (owns E8 UI pub)"]
+  Atoms --> Sidebar["Sidebar Approval Attention +<br/>Panes Row + ⌘R Card (pure SwiftUI views)"]
+      </script></ex-mermaid>
+    </section>
+
+    <section id="call-paths">
+      <h2>Current vs. Proposed Entry-to-Effect Paths</h2>
+
+      <h3>Path A — Guarded CLI Call from Pane-less Session to Approval and Execution</h3>
+      <p><strong>Current path (broken for server/standalone agents):</strong> <code>AgentStudioIPCClientArguments.parseGlobal</code> requires <code>AGENTSTUDIO_PANE_TOKEN</code> → <code>AgentStudioIPCPrincipalRegistry.authenticate</code> mints random ephemeral <code>principalId</code> → <code>AuthorizationService.authorize</code> (<a href="../../../Sources/AgentStudioAppIPC/AgentStudioIPCRegistryAuthorization.swift#L395-L401">L395-401</a>) short-circuits to <code>AppIPCPaneAgentAuthorization</code> (returns <code>.notYetAllowed</code>, never reading <code>GrantLedger</code>) → socket close calls <code>releaseLease</code> wiping all grants.</p>
+      <p><strong>Proposed path (delta edges marked):</strong></p>
+      <ex-mermaid id="call-path-approval" label="Proposed inline-blocking guarded CLI call and 5-minute follow-up"><script type="text/plain">
+sequenceDiagram
+  participant CLI as AgentStudioIPCClientCore
+  participant Srv as AgentStudioAppIPCServer
+  participant Auth as AuthorizationService + GrantLedger
+  participant Broker as ActionApprovalBroker
+  participant UI as Sidebar Approval Card (MainActor)
+  participant Exec as Layout / Recovery Adapter
+
+  CLI->>Srv: [changed] Connect (same-UID gate) + session/pane token or local session claim
+  Srv->>Auth: [changed] Classify action tier (Direct / ApprovalRequired / Refused)
+  alt Refused tier
+    Auth-->>CLI: [preserved] refusedForAgent (never bypassed by grant)
+  else ApprovalRequired &amp; no active E5 covering (E1, E2)
+    Auth->>Broker: [added] awaitApproval(E3, E1, resolved E2 preview)
+    Broker->>UI: [added] publish pending E4 into AgentApprovalPresentationAtom
+    Broker-->>CLI: [added] push awaitingApproval progress frame -> CLI flushes 1 status line to stderr (stdout stays pure JSON)
+    Note over CLI,UI: CLI blocks up to wait deadline (120s default)
+    UI->>Broker: [added] resolve(E4, .allowForWindow(300s, .workspace(id)))
+    Broker->>Auth: [added] mint E5 keyed by IPCSessionKey (survives socket close)
+    Broker->>Exec: [added] recheck E2 preconditions -&gt; dispatch action(s) in order
+    Exec-->>Broker: [added] per-action outcomes (E7)
+    Broker->>UI: [added] clear pending E4, publish active E5 chip + completion Notice
+    Broker-->>CLI: [added] return E7 + 5-min session credential (if same-UID caller)
+  else ApprovalRequired &amp; active E5 covers (E1, E2)
+    Auth->>Exec: [added] recheck E2 preconditions -&gt; dispatch immediately
+    Exec-->>CLI: [added] return E7 (zero prompt)
+  end
+      </script></ex-mermaid>
+      <p><strong>Key preservation &amp; adapter-assertion edges:</strong></p>
+      <ul>
+        <li><code>AuthorizationDecision</code> returns a closed variant distinguishing <code>.directOwnPane(AppIPCOwnPaneAssertion)</code> (passes the non-nil assertion into <code>AppIPCBuiltInLayoutAndTerminalRegistrations</code> / <code>AgentStudioIPCRuntimeAdapter</code> / <code>AgentStudioIPCLayoutAdapter</code> / <code>AgentStudioIPCQueryAdapter</code> so unapproved pane-bound agents retain strict own-pane isolation) from <code>.approvedExplicitTarget</code> (passes <code>ownPaneAssertion: nil</code> into those adapters after <code>ActionApprovalBroker</code> or <code>GrantLedger</code> admits an explicit-target call, while self-close stays unconditionally refused before dispatch per <a href="specification.html#R3">R3</a>).</li>
+        <li>Existing pane-bound <code>direct</code> paths (own-drawer actions, <code>drawer.browse</code>, discovery) stay synchronous and zero-prompt; <code>releaseLease</code> on socket close revokes only connection-bound leases and leaves session-keyed <code>E5</code> grants intact until natural expiry, explicit <code>Revoke</code>, pane final retirement, or app shutdown.</li>
+      </ul>
+
+      <h3>Path B — Piggybacked 2-Hop Detection Resume &amp; Cold Restore</h3>
+      <p><strong>Current path:</strong> <code>ScrollbackSnapshotter</code> captures <code>zmx history</code> every <code>300s</code> and at quit; <code>ZmxSessionInventory</code> reports <code>case alive(wrapperPid: Int32)</code> (zmx's PTY wrapper process, whose child is the login shell); <code>ColdRestoreResumeDecision</code> consults only hook-backed <code>SessionsResumeResolver</code> (<code>claude-code</code> / <code>codex</code>); <code>ZmxBackend.buildColdRestoreCommand</code> replays scrollback and executes the resume invocation inside the login shell before handing off to an interactive login shell.</p>
+      <p><strong>Proposed path (delta):</strong></p>
+      <ol>
+        <li><strong>Capture (strictly off-main, zero new timers):</strong> Inside <code>ScrollbackSnapshotter</code>'s existing per-pane capture pass (300s cadence, <code>captureForQuit</code>, and pre-stop CLI/UI restart), right beside capturing scrollback for pane <code>P</code>:
+          <ul>
+            <li>If <code>P</code> already has an active hook-verified provider session or CLI launch spec, no process probe runs.</li>
+            <li>Otherwise, take <code>P</code>'s known <code>wrapperPid</code> from the already-fetched <code>ZmxSessionInventory</code> and perform a <strong>bounded 2-hop direct-child lookup</strong> (zero <code>proc_listallpids</code>): hop 1 resolves the login shell PID via <code>proc_listchildpids(wrapperPid)</code> (or <code>ZmxSessionIdentity.terminalLeader.pid</code>); hop 2 inspects direct children via <code>proc_listchildpids(shellPid)</code>.</li>
+            <li>If 0 direct children under <code>shellPid</code> → clear any stored detected resume candidate for <code>P</code> in <code>PaneResumeCandidateStore</code>.</li>
+            <li>For a direct child, reuse existing <code>DarwinProcessChainExecutableReader</code> (<code>proc_pidpath</code> + <code>DarwinProcessChainFactsReader.providerName(at:)</code>, which correctly resolves both direct binaries and <code>node</code>-wrapped <code>cursor-agent</code> / versioned <code>claude</code> paths) to check the 5-tool allowlist (<code>claude</code>, <code>codex</code>, <code>agy</code>, <code>cursor</code>, <code>ssh</code>). Only on an allowlist match, read <code>KERN_PROCARGS2</code> via existing <code>ProcessArgumentsReader</code>, validate against safe argument rules, and persist <code>PaneResumeRecord</code> in the off-main <code>PaneResumeCandidateStore</code> actor (via narrow <code>WorkspaceSQLiteDatastoreActor</code> access).</li>
+          </ul>
+        </li>
+        <li><strong>Live-daemon stop safety:</strong> Before stopping an incompatible or live daemon, run the bounded single-pane scrollback + resume capture; if scrollback capture returns empty/error, keep any prior valid snapshot in <code>ScrollbackStore</code> untouched.</li>
+        <li><strong>Restore execution:</strong> <code>TerminalColdRestorePlanBuilder</code> selects resume in priority order: (1) Tier 1 reserved <code>OSC 7577</code> slot (returns <code>nil</code> in this build), (2) Tier 2 <code>SessionsResumeResolver</code> → CLI-launched <code>PaneResumeRecord</code> → detected allowlist <code>PaneResumeRecord</code>, (3) Tier 3 <code>nil</code> (login shell in saved <code>cwd</code>). Existing <code>ZmxBackend.buildColdRestoreCommand</code> executes <code>cd</code> → replay scrollback → <code>exec</code> login shell running resume, then hand off via <code>exec</code> interactive login shell unchanged (<a href="../../../Sources/AgentStudio/Core/RuntimeEventSystem/Runtime/ZmxBackend.swift#L309-L317">ZmxBackend.swift:309-317</a>).</li>
+      </ol>
+    </section>
+
+    <section id="state-lifecycle">
+      <h2>Approval &amp; Timed Grant State Machines</h2>
+      <ex-mermaid id="approval-state-machine" label="ApprovalRequest (E4) and TimedSessionGrant (E5) transitions"><script type="text/plain">
+stateDiagram-v2
+  [*] --> pending : guarded E3 without covering E5
+  pending --> approvedOnce : owner clicks Approve once
+  pending --> approvedWindow : owner clicks Allow 5 min (mints active E5)
+  pending --> denied : owner clicks Deny
+  pending --> expired : CLI wait deadline reached
+  pending --> cancelled : app shutdown or caller withdraw
+  approvedOnce --> [*] : E3 settled (E7 recorded)
+  approvedWindow --> [*] : E3 settled (E5 stays active 300s)
+  denied --> [*] : zero actions run
+  expired --> [*] : zero actions run
+  cancelled --> [*] : zero actions run
+      </script></ex-mermaid>
+      <p><strong>Illegal transitions (enforced atomically inside <code>ActionApprovalBroker</code> actor/lock):</strong></p>
+      <ul>
+        <li>Resolving a non-<code>pending</code> <code>E4</code> (e.g., double-click or clicking after timeout) returns the existing terminal state without re-executing or minting a second grant.</li>
+        <li>Self-approval by an agent session over IPC is impossible: only the MainActor UI callback bound to <code>AgentStudioIPCHumanApprovalPort</code> may resolve human <code>E4</code> records.</li>
+        <li>Expired or revoked <code>E5</code> never transitions back to <code>active</code>; a new 5-minute window requires a fresh <code>E4</code>.</li>
+      </ul>
+    </section>
+
+    <section id="sidebar-ui">
+      <h2>Sidebar UI &amp; Failure / Concurrency Policy</h2>
+      <ul>
+        <li><strong>Sidebar composition &amp; zero-polling grant expiry:</strong> <code>AgentApprovalPresentationAtom</code> is strictly publication-only (<code>apply(_ snapshot:)</code> only; zero business logic or callbacks). Clicking a pending attention row opens a popover reusing <code>AskAnswerForm</code> (extended with <code>Approve once</code> / <code>Allow for 5 minutes</code> + optional workspace/all-workspaces scope toggle when actions span workspaces + <code>Deny</code>), which invokes <code>AgentStudioIPCHumanApprovalPort.submitDecision(...)</code> / <code>revokeGrant(...)</code>. Active grants render a compact countdown pill using SwiftUI's native <code>Text(grant.expiresAt, style: .timer)</code> — zero 1-second MainActor timer ticks. To prevent <code>style: .timer</code> from counting upward past <code>0:00</code>, <code>GrantLedger</code> schedules <strong>one single-shot off-main <code>Clock</code> sleep wake per active <code>E5</code></strong> (cancelled immediately on <code>Revoke</code> or shutdown; zero wakeups when no grant is active) that transitions <code>E5</code> to <code>.expired</code> and publishes the updated snapshot clearing the chip at <code>expiresAt</code>.</li>
+        <li><strong>Strict MainActor isolation:</strong> All IPC transport, peer-UID checks, authentication, <code>GrantLedger</code> checks and single-shot expiry wakes, <code>ActionApprovalBroker</code> orchestration, off-main <code>PaneResumeCandidateStore</code> SQLite access (via <code>WorkspaceSQLiteDatastoreActor</code>), <code>PaneStatusReconciliationProjector</code>, and <code>PaneResumeDetector</code> syscalls execute strictly off-main (<code>actor</code> / <code>@concurrent nonisolated</code>). MainActor only applies pre-computed value snapshots into publication atoms (&lt; 1 ms MainActor per publication; zero SQL, I/O, or syscalls in atoms, enforced by <code>Tools/AgentStudioArchitectureLint</code>).</li>
+        <li><strong>Pane status reconciliation (off-main):</strong> <code>PaneStatusReconciliationProjector</code> (off-main) combines verified provider hook status, CLI launch labels, and restore phases (<code>incompatibleDaemon</code>, <code>restoring</code>, <code>restoreFailed</code>) — giving verified hooks precedence over CLI launch hints once hooks arrive — and publishes immutable <code>PaneContextDisplay</code> snapshots to existing <code>PaneContextPresentationAtom.apply(...)</code>. <code>PaneActivityStatusAtom</code> (which owns only settled <code>lastOutputLine</code>) stays untouched.</li>
+        <li><strong>Concurrency &amp; idempotency:</strong> All <code>E3</code> requests carry UUIDv7 <code>correlationId</code>. Duplicate submissions of an in-flight or settled <code>correlationId</code> with matching payload coalesce onto the existing <code>E4</code>/<code>E7</code>; mismatched payload rejects with <code>conflictingCorrelationId</code>. Per-pane recovery serializes per <code>paneId</code> so concurrent CLI restore calls cannot double-kill a daemon.</li>
+        <li><strong>Unified 5-minute session token handoff &amp; trust boundary:</strong> Every caller — whether pane-less (shared-server Codex threads, <code>agy</code>, <code>claude --bg</code>) or carrying an inherited <code>AGENTSTUDIO_PANE_TOKEN</code> — receives an Agent-Studio-minted high-entropy opaque <code>sessionGrantToken</code> (stored server-side as SHA-256 verifier mapped to <code>IPCSessionKey.approvedSession(grantId:)</code>) in the approval response JSON when the owner clicks <code>Allow for 5 minutes</code>. <code>AGENTSTUDIO_PANE_TOKEN</code> never keys a timed grant, so sibling sessions inheriting the same pane environment cannot share a grant. Follow-up CLI invocations present the token via explicit <code>AGENTSTUDIO_SESSION_TOKEN</code> / <code>--token-stdin</code> or, when the caller carries a non-empty session ID (<code>CODEX_THREAD_ID</code>, <code>CLAUDE_CODE_SESSION_ID</code>, <code>CURSOR_CONVERSATION_ID</code>, <code>AGY_CONVERSATION_ID</code>, <code>AGENTSTUDIO_AGENT_SESSION_ID</code>, or <code>--session-id</code>), via an automatic owner-only <code>0600</code> CLI cache file keyed by <code>sha256(socketPath + "\0" + provider + "\0" + sessionId)</code> (anonymous shells with no session ID never read or write a shared wildcard cache file; tokens never appear in argv). <em>Trust boundary:</em> OS enforcement is same-UID (<code>AgentStudioIPCPeerCredentialGate</code>); per-session separation is cooperative isolation across concurrent same-UID local sessions, not an OS sandbox against malicious same-UID processes.</li>
+      </ul>
+
+      <aside class="design-item" id="A4" data-design-item="assumption" data-authority="author">
+        <p>Standalone local CLI agents that run multiple separate subprocesses (like <code>agy</code> or <code>claude --bg</code>) identify their session across CLI invocations via their existing host session env var (<code>CLAUDE_CODE_SESSION_ID</code>, <code>CODEX_THREAD_ID</code>, <code>CURSOR_CONVERSATION_ID</code>, or an explicit <code>--session-id</code> / CLI-persisted <code>0600</code> token file keyed to that session) so the 5-minute token is reused cleanly without tokens in argv.</p>
+        <p>Depends on it: <a href="specification.html#R1">R1</a>, <a href="specification.html#R6">R6</a>.</p>
+      </aside>
+    </section>
+
+    <section id="trace">
+      <h2>Requirement / Design / Proof Trace Table</h2>
+      <div class="ex-table-scroll"><table>
+        <thead>
+          <tr><th>U</th><th>R</th><th>E</th><th>Owner</th><th>Interface</th><th>Shape &amp; Home</th><th>State</th><th>Failure</th><th>Proof seam</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><a href="requirements.html#U1">U1</a></td>
+            <td><a href="specification.html#R1">R1</a>: Pane-independent session identity &amp; sibling isolation (<a href="specification.html#C1">C1</a>)</td>
+            <td><a href="specification.html#E1">E1</a>, <a href="specification.html#E2">E2</a>, <a href="specification.html#E5">E5</a></td>
+            <td><code>AgentStudioIPCPrincipalRegistry</code></td>
+            <td><code>authenticate(subjectToken:)</code> + <code>authenticateSameUIDLocal(sessionClaim:)</code></td>
+            <td><code>IPCSessionKey</code>, <code>IPCPrincipalKind</code> in <code>AgentStudioProgrammaticControl/IPCContracts.swift</code></td>
+            <td><code>unverified-local</code> → <code>session-authenticated</code> → <code>revoked</code></td>
+            <td>Wrong UID → <code>peerUserMismatch</code>; bad token → <code>unauthenticated</code>; sibling thread has distinct <code>IPCSessionKey</code></td>
+            <td>Real Unix socket IPC integration seam with two distinct session principals on one host process</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U1">U1</a>, <a href="requirements.html#U3">U3</a></td>
+            <td><a href="specification.html#R2">R2</a>: Direct read-only discovery without pane token (<a href="specification.html#C1">C1</a>)</td>
+            <td><a href="specification.html#E1">E1</a>, <a href="specification.html#E2">E2</a>, <a href="specification.html#E3">E3</a></td>
+            <td><code>AgentStudioIPCQueryAdapter</code></td>
+            <td><code>listWorkspaces()</code>, <code>listPanes()</code>, <code>paneRecoverySnapshot()</code></td>
+            <td><code>IPCPaneSummary</code> (with <code>recoveryState</code>) in <code>AgentStudioProgrammaticControl/IPCQueryContracts.swift</code></td>
+            <td>Read-only snapshot</td>
+            <td>Cross-UID rejected at peer gate; no raw PTY text or tokens serialized (type-enforced)</td>
+            <td>CLI-to-socket discovery seam with unauthenticated same-UID caller + negative UID unit seam</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U3">U3</a></td>
+            <td><a href="specification.html#R3">R3</a>: Uniform 3-tier action classification (<a href="specification.html#C1">C1</a>)</td>
+            <td><a href="specification.html#E1">E1</a>, <a href="specification.html#E3">E3</a>, <a href="specification.html#E5">E5</a></td>
+            <td><code>AuthorizationService</code></td>
+            <td><code>authorize(principal:request:)</code> → closed <code>AuthorizationDecision</code> (<code>.directOwnPane(AppIPCOwnPaneAssertion)</code> | <code>.approvedExplicitTarget</code> | <code>.refused</code>)</td>
+            <td><code>IPCAgentEligibility</code> (<code>.direct</code>, <code>.approvalRequired</code>, <code>.refused</code>) in <code>AgentStudioProgrammaticControl/IPCAgentEligibility.swift</code></td>
+            <td>Stateless policy check + <code>GrantLedger</code> lookup; adapter receives <code>ownPaneAssertion: nil</code> on <code>.approvedExplicitTarget</code></td>
+            <td><code>.refused</code> throws <code>refusedForAgent</code> before grant check; self-close stays refused; exhaustiveness enforced by Swift switch</td>
+            <td>Authorization unit seam covering every tier + pane-bound cross-pane approved call seam through real adapters</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U2">U2</a></td>
+            <td><a href="specification.html#R4">R4</a>: Start panes with agents and commands (<a href="specification.html#C2">C2</a>)</td>
+            <td><a href="specification.html#E1">E1</a>, <a href="specification.html#E2">E2</a>, <a href="specification.html#E3">E3</a>, <a href="specification.html#E6">E6</a>, <a href="specification.html#E7">E7</a></td>
+            <td><code>AgentStudioIPCLayoutAdapter</code> → <code>WorkspaceSurfaceCoordinator</code></td>
+            <td><code>startPane(_ params: IPCPaneStartParams)</code></td>
+            <td><code>IPCPaneStartParams</code>, <code>IPCPaneLaunchSpec</code>, <code>IPCPaneStartResult</code> in <code>AgentStudioProgrammaticControl/IPCActionControlContracts.swift</code></td>
+            <td>Pane created with placeholder host → mounted terminal + <code>PaneResumeRecord</code> saved</td>
+            <td>Invalid target or missing <code>cwd</code> refuses before mutating pane graph (zero orphan panes)</td>
+            <td>Live debug app CLI-to-pane creation seam observing real mounted terminal + process launch</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U4">U4</a></td>
+            <td><a href="specification.html#R5">R5</a>: Inline-blocking approval &amp; batch (<a href="specification.html#C4">C4</a>)</td>
+            <td><a href="specification.html#E1">E1</a>, <a href="specification.html#E3">E3</a>, <a href="specification.html#E4">E4</a>, <a href="specification.html#E7">E7</a></td>
+            <td><code>ActionApprovalBroker</code></td>
+            <td><code>submitOrAwaitApproval(_ batch: IPCActionBatchParams, caller: IPCPrincipal)</code></td>
+            <td><code>IPCApprovalPromptModel</code>, <code>IPCApprovalDecision</code> in <code>AgentStudioProgrammaticControl/IPCApprovalContracts.swift</code></td>
+            <td><code>pending</code> → <code>approvedOnce</code> | <code>approvedWindow</code> | <code>denied</code> | <code>expired</code> | <code>cancelled</code></td>
+            <td>Deny/timeout executes zero actions; duplicate <code>correlationId</code> coalesces without double execution</td>
+            <td>Broker async concurrency seam with injected clock + real socket blocking CLI call seam</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U4">U4</a></td>
+            <td><a href="specification.html#R6">R6</a>: 5-minute session grant surviving CLI calls (<a href="specification.html#C4">C4</a>)</td>
+            <td><a href="specification.html#E1">E1</a>, <a href="specification.html#E4">E4</a>, <a href="specification.html#E5">E5</a></td>
+            <td><code>GrantLedger</code></td>
+            <td><code>mintTimedGrant(for:scope:duration:)</code>, <code>hasActiveGrant(for:target:now:)</code></td>
+            <td><code>IPCTimedSessionGrant</code>, <code>IPCGrantScope</code> in <code>AgentStudioProgrammaticControl/IPCApprovalContracts.swift</code></td>
+            <td><code>active</code> (300s from approval click); survives socket disconnect</td>
+            <td>Out-of-scope workspace target returns <code>outsideGrantScope</code> and opens fresh <code>E4</code></td>
+            <td>Multi-connection CLI integration seam proving second CLI process succeeds without prompt in same workspace and prompts in second workspace</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U4">U4</a></td>
+            <td><a href="specification.html#R7">R7</a>: Expiry &amp; early revocation (<a href="specification.html#C4">C4</a>)</td>
+            <td><a href="specification.html#E1">E1</a>, <a href="specification.html#E3">E3</a>, <a href="specification.html#E5">E5</a>, <a href="specification.html#E7">E7</a></td>
+            <td><code>GrantLedger</code></td>
+            <td><code>revokeGrant(_ grantId: UUID)</code> + single-shot off-main <code>Clock</code> expiry wake + clock-checked admission</td>
+            <td><code>IPCTimedSessionGrant</code> in <code>AgentStudioProgrammaticControl/IPCApprovalContracts.swift</code></td>
+            <td><code>active</code> → <code>expired</code> (at <code>expiresAt</code> wake) | <code>revoked</code> (cancels wake)</td>
+            <td>New calls blocked immediately after expiry/revoke; sidebar chip cleared at <code>expiresAt</code>; in-flight execution finishes and records <code>E7</code></td>
+            <td>Deterministic injected-clock unit seam (including natural expiry wake clearing chip) + live Revoke button UI seam</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U5">U5</a></td>
+            <td><a href="specification.html#R8">R8</a>: Pre-dispatch target recheck &amp; receipts (<a href="specification.html#C4">C4</a>)</td>
+            <td><a href="specification.html#E2">E2</a>, <a href="specification.html#E3">E3</a>, <a href="specification.html#E7">E7</a></td>
+            <td><code>ActionApprovalBroker</code></td>
+            <td><code>executeApprovedBatch(_ request: ApprovedActionBatch)</code></td>
+            <td><code>IPCActionBatchReceipt</code>, <code>IPCActionEntryOutcome</code> in <code>AgentStudioProgrammaticControl/IPCActionControlContracts.swift</code></td>
+            <td>Per-action precondition check → execute → finalize immutable <code>E7</code> + post Notice</td>
+            <td>Changed target skips with <code>skippedStale</code>; independent actions continue; dependent actions skip</td>
+            <td>Batch execution integration seam with mid-review target mutation + Notice publication check</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U6">U6</a></td>
+            <td><a href="specification.html#R9">R9</a>: Consistent <code>zmx</code> restore &amp; scrollback (<a href="specification.html#C3">C3</a>)</td>
+            <td><a href="specification.html#E2">E2</a>, <a href="specification.html#E6">E6</a></td>
+            <td><code>TerminalRestoreRuntime</code> + <code>TerminalColdRestorePlanBuilder</code></td>
+            <td><code>startupCommand(for:kind:)</code>, <code>ZmxBackend.buildColdRestoreCommand(_:)</code></td>
+            <td><code>TerminalColdRestorePlan</code> in <code>Core/RuntimeEventSystem/Runtime/TerminalColdRestorePlan.swift</code> (existing)</td>
+            <td><code>warm</code> | <code>incompatible</code> | <code>cold</code> → running shell</td>
+            <td>Unreadable/absent snapshot prints <code>no saved output</code> and opens shell in fallback folder</td>
+            <td>Live debug build multi-pane restore seam (0.8.1 incompatible + stale socket + v1 warm control)</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U6">U6</a></td>
+            <td><a href="specification.html#R10">R10</a>: Snapshot before stopping live daemon (<a href="specification.html#C3">C3</a>)</td>
+            <td><a href="specification.html#E2">E2</a>, <a href="specification.html#E6">E6</a></td>
+            <td><code>ScrollbackSnapshotter</code> + <code>ScrollbackStore</code></td>
+            <td><code>captureSinglePaneBeforeStop(paneId:sessionId:)</code></td>
+            <td><code>ScrollbackCaptureResult</code> in <code>Features/Terminal/Restore/ScrollbackStore.swift</code> (existing)</td>
+            <td>Live capture → conditional commit (never overwrites valid file with empty/error)</td>
+            <td>Failed/empty live capture retains prior valid snapshot untouched</td>
+            <td><code>ScrollbackStore</code> unit seam (failed capture preserves prior file) + live restart replay seam</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U7">U7</a></td>
+            <td><a href="specification.html#R11">R11</a>: Built-in trusted resume for 5 tools (<a href="specification.html#C3">C3</a>)</td>
+            <td><a href="specification.html#E2">E2</a>, <a href="specification.html#E6">E6</a></td>
+            <td><code>PaneResumeDetector</code> + <code>PaneResumeCandidateStore</code> + <code>TerminalColdRestorePlanBuilder</code></td>
+            <td><code>detectResume(wrapperPid:cwd:)</code> (2-hop <code>wrapperPid → shellPid → child</code> + <code>DarwinProcessChainExecutableReader</code>) + <code>resolveResume(paneId:)</code></td>
+            <td><code>PaneResumeRecord</code>, closed <code>ResumeInvocation</code> (<code>.providerSession</code> | <code>.detectedCommand</code> | <code>.cliLaunch</code>) in <code>Core/Models/Restore/ResumeInvocation.swift</code></td>
+            <td>Tier 1 (reserved nil) → Tier 2 (hook / CLI launch / allowlist) → Tier 3 (nil)</td>
+            <td>Exited tool clears record; non-allowlisted command (<code>nvim</code>, <code>rm</code>) rejected; unsafe argv rejected</td>
+            <td>Pure rule table unit seam for all 5 tools (including <code>node</code>-wrapped <code>cursor-agent</code>) + rejected commands + live cold-restore relaunch check</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U8">U8</a>, <a href="requirements.html#U5">U5</a></td>
+            <td><a href="specification.html#R12">R12</a>: CLI recovery &amp; restart action (<a href="specification.html#C3">C3</a>)</td>
+            <td><a href="specification.html#E1">E1</a>, <a href="specification.html#E2">E2</a>, <a href="specification.html#E3">E3</a>, <a href="specification.html#E6">E6</a>, <a href="specification.html#E7">E7</a></td>
+            <td><code>AgentStudioIPCRecoveryAdapter</code></td>
+            <td><code>restorePanes(_ params: IPCPaneRestoreParams)</code></td>
+            <td><code>IPCPaneRestoreParams</code>, <code>IPCActionEntryOutcome</code> in <code>AgentStudioProgrammaticControl/IPCActionControlContracts.swift</code></td>
+            <td>Per-pane serialized recovery: snapshot → optional stop → cold restore → verify ready</td>
+            <td>Missing <code>allowLiveDaemonStop</code> refuses live daemon kill; partial failures reported per pane</td>
+            <td>End-to-end debug app CLI recovery seam (stale + live incompatible panes)</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U7">U7</a></td>
+            <td><a href="specification.html#R13">R13</a>: Zero PID polling, zero MainActor heavy work, &amp; bounded resource budget (<a href="specification.html#C3">C3</a>, <a href="specification.html#C5">C5</a>)</td>
+            <td><a href="specification.html#E6">E6</a>, <a href="specification.html#E8">E8</a></td>
+            <td><code>ScrollbackSnapshotter</code> + <code>PaneResumeDetector</code> + <code>GrantLedger</code> + <code>AgentApprovalPresentationAtom</code></td>
+            <td>Off-main <code>actor</code> / <code>@concurrent nonisolated</code> boundaries; bounded 2-hop <code>proc_listchildpids</code>; zero-timer <code>Text(expiresAt, style: .timer)</code> + single-shot off-main expiry wake</td>
+            <td><code>ProcessArgumentsReader</code> + <code>DarwinProcessChainExecutableReader</code>; immutable <code>SidebarApprovalAttentionSnapshot</code></td>
+            <td>Stateless off-main pass (max 4 concurrent, 300s cadence); single-shot expiry wake only while grant active; MainActor publication only on state change</td>
+            <td>Denied/failed syscall returns <code>nil</code> without retry loop or MainActor hop; zero wakeups when idle</td>
+            <td><code>Tools/AgentStudioArchitectureLint</code> + 60s idle <code>proc_pid_rusage</code> baseline + <code>ScrollbackPerformanceRecording</code> + <code>AgentStudioInteractionPerformanceProbe</code> + <code>AgentStudioProcessMemorySampler</code> + <code>perf:report</code></td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U9">U9</a></td>
+            <td><a href="specification.html#R14">R14</a>: Sidebar approval &amp; active grant UI (<a href="specification.html#C5">C5</a>)</td>
+            <td><a href="specification.html#E4">E4</a>, <a href="specification.html#E5">E5</a>, <a href="specification.html#E7">E7</a>, <a href="specification.html#E8">E8</a></td>
+            <td><code>AgentStudioIPCHumanApprovalPort</code> → <code>AgentApprovalPresentationAtom</code> (publication-only)</td>
+            <td>Atom: <code>apply(_ snapshot:)</code> only; Port: <code>submitDecision</code>, <code>revokeGrant</code>, <code>publishCompletionNotice</code></td>
+            <td><code>SidebarApprovalAttentionSnapshot</code> in <code>Core/PaneContext/Contracts/SidebarApprovalAttentionSnapshot.swift</code></td>
+            <td><code>pending</code> attention row → Approval popover → active countdown chip → cleared on natural expiry or Revoke + Notice</td>
+            <td>Clicking Revoke, natural expiry wake, or closing popover cleanly updates state; no stale or up-counting chips after expiry</td>
+            <td>Live debug app visual/interaction seam (<code>window.render</code> + native popover capture) + injected-clock natural expiry check</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U10">U10</a></td>
+            <td><a href="specification.html#R15">R15</a>: CLI-started &amp; restore states in sidebar (<a href="specification.html#C5">C5</a>)</td>
+            <td><a href="specification.html#E2">E2</a>, <a href="specification.html#E6">E6</a>, <a href="specification.html#E8">E8</a></td>
+            <td><code>PaneStatusReconciliationProjector</code> (off-main) → <code>PaneContextPresentationAtom</code> (publication-only)</td>
+            <td>Off-main projector: <code>reconcileCLILaunch</code>, <code>reconcileRestorePhase</code> → Atom: <code>apply(_ batch:)</code></td>
+            <td>Extended <code>PaneAgentStatusPresentation</code> in <code>Core/PaneContext/Contracts/PaneAgentStatusPresentation.swift</code></td>
+            <td><code>cli-launched</code> → reconciles to verified hook status; <code>incompatible-daemon</code> → <code>restoring</code> → <code>idle/working</code></td>
+            <td>Failed restore surfaces explicit failure state in row and <code>⌘R</code> card</td>
+            <td>Live debug app sidebar row &amp; <code>⌘R</code> card capture seam (extending J5/J8)</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#D1">D1</a></td>
+            <td><a href="specification.html#R16">R16</a>: Upstream-only vendor boundary</td>
+            <td>none (vendor constraint)</td>
+            <td>Build / submodule baseline</td>
+            <td><code>git submodule status</code> + <code>mise run test</code></td>
+            <td><code>vendor/ghostty</code> (<code>83fb9562</code>), <code>vendor/zmx</code> (<code>3569338</code>)</td>
+            <td>Pinned upstream commits</td>
+            <td>Any dirty vendor diff or non-upstream commit fails verification</td>
+            <td>Structural git submodule check + full <code>mise run test</code> gate</td>
+          </tr>
+        </tbody>
+      </table></div>
+    </section>
+  </ex-document>
+</body>
+</html>

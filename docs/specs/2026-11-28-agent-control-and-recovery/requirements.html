@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Requirements — Agent Control, Restore &amp; Sidebar Status</title>
+  <link rel="stylesheet" href="https://demistify.getagentstudio.dev/v1/theme.css">
+  <script type="module" src="https://demistify.getagentstudio.dev/v1/runtime.js"></script>
+</head>
+<body>
+  <ex-nav for="content" src="./navigation.json"></ex-nav>
+  <ex-document id="content">
+    <h1>Requirements: Agent Control, Restore &amp; Sidebar Status</h1>
+
+    <p>The owner wants coding agents running anywhere on the same Mac — inside an Agent Studio pane, on a shared Codex <code>app-server</code>, in a background Claude worker, or in a standalone CLI such as <code>agy</code> — to operate Agent Studio safely through its CLI. The first jobs are starting panes with different agents/commands and reliably restoring lost or incompatible terminal panes with their saved scrollback and running tools, governed by one consistent approval system that does not depend on mapping a calling agent to its own pane, with every live state reflected in the sidebar.</p>
+
+    <ex-callout title="Document role and baseline" tone="note" icon="shield-check">
+      <p>This document owns affected people, authorized needs (<code>U1</code>–<code>U10</code>), priorities, limits, and the confirmed goal boundary. Observable obligations and entity definitions live in <a href="specification.html">Specification</a>; internal realization lives in <a href="program-design.html">Program Design</a>; planned proof lives in <a href="verification.html">Verification Design</a>.</p>
+    </ex-callout>
+
+    <section id="capability-map">
+      <h2>Capability Map</h2>
+      <p>Needs span three user-recognizable capabilities. Each <code>U</code> row belongs to one home capability below and is linked rather than repeated elsewhere.</p>
+      <div class="ex-table-scroll"><table>
+        <thead>
+          <tr><th>Key</th><th>Capability</th><th>Purpose (what the user gets)</th><th>Home needs</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>agent-cli-approvals</code></td>
+            <td><a href="#cap-agent-cli-approvals">Agent CLI &amp; Consistent Approvals</a></td>
+            <td>Any local agent session can discover destinations, start agent panes, and run guarded CLI actions under one pane-independent approval and 5-minute grant flow.</td>
+            <td><a href="#U1">U1</a>, <a href="#U2">U2</a>, <a href="#U3">U3</a>, <a href="#U4">U4</a>, <a href="#U5">U5</a></td>
+          </tr>
+          <tr>
+            <td><code>scrollback-resume</code></td>
+            <td><a href="#cap-scrollback-resume">Consistent Restore, Scrollback &amp; Built-in Resume</a></td>
+            <td>Terminal panes recover consistently across <code>zmx</code> restarts and upgrades, preserving saved scrollback and relaunching common agent/remote tools without resource-heavy polling.</td>
+            <td><a href="#U6">U6</a>, <a href="#U7">U7</a>, <a href="#U8">U8</a></td>
+          </tr>
+          <tr>
+            <td><code>sidebar-status</code></td>
+            <td><a href="#cap-sidebar-status">Sidebar Status Integration</a></td>
+            <td>The sidebar Panes list and <code>⌘R</code> card surface CLI-started agent panes, pane restore/restart progress, pending approvals from pane-less agents, and active 5-minute grants in one place.</td>
+            <td><a href="#U9">U9</a>, <a href="#U10">U10</a></td>
+          </tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="consumers-authority">
+      <h2>Affected People and Source Authority</h2>
+      <div class="ex-table-scroll"><table>
+        <thead>
+          <tr><th>Class</th><th>Role &amp; job</th><th>Authority in this set</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Owner / Interactive Operator</strong></td>
+            <td>Runs multiple coding agents across workspaces, reviews and approves agent-requested Agent Studio actions, monitors sidebar status, and recovers panes after restarts or <code>zmx</code> upgrades.</td>
+            <td>Authorizes product meaning, priorities, scope boundaries, approval policy, and vendor baselines.</td>
+          </tr>
+          <tr>
+            <td><strong>Calling Agent Session</strong></td>
+            <td>An automated session (pane-local agent, shared Codex <code>app-server</code> thread, background Claude worker, or standalone CLI agent such as <code>agy</code>) that discovers workspaces/panes and invokes Agent Studio CLI actions on the owner's behalf.</td>
+            <td>Consumer of the CLI contract; holds no policy or scope authority.</td>
+          </tr>
+          <tr>
+            <td><strong>Maintainer / Verifier</strong></td>
+            <td>Implements, maintains, and proves Agent Studio behavior without introducing vendor forks or background resource regressions.</td>
+            <td>Consumes Specification, Program Design, and Verification Design; cannot expand owner scope.</td>
+          </tr>
+        </tbody>
+      </table></div>
+
+      <p><strong>Governing sources for this design set:</strong></p>
+      <ul>
+        <li><strong>Normative:</strong> Owner handoff <a href="../../wip/2026-11-28-agent-control-and-recovery-handoff.md">2026-11-28-agent-control-and-recovery-handoff.md</a> and direct owner decisions recorded in this session (<code>2026-11-28</code>, cited inline on <code>D1</code>–<code>D8</code>).</li>
+        <li><strong>Observational:</strong> Current codebase at <code>d77e97bb3</code> (<code>Sources/AgentStudioAppIPC/</code>, <code>Sources/AgentStudioIPCClientCore/</code>, <code>Sources/AgentStudio/Features/Terminal/Restore/</code>, <code>Sources/AgentStudio/Core/PaneContext/</code>), upstream <code>ghostty-org/ghostty</code> <code>main</code> (<code>ef85c9cad</code>), upstream <code>neurosnap/zmx</code> <code>v1.0.0</code> (<code>3569338</code>), and <code>.agents/skills/verify-agentstudio/</code>.</li>
+        <li><strong>Advisory / superseded:</strong> <a href="../../wip/2026-11-26-agent-control-and-recovery.html">2026-11-26-agent-control-and-recovery.html</a> (useful context for recovery and approval UX; its <code>#session-pane</code> viewer-binding and MCP <code>self</code> assumptions are superseded by the Nov 28 handoff and owner decisions).</li>
+      </ul>
+    </section>
+
+    <section id="goal-boundary">
+      <h2>Confirmed Goal Boundary and Hard Constraints</h2>
+      <p>Every need below operates inside the owner-confirmed boundary settled on <code>2026-11-28</code>:</p>
+      <ul>
+        <li><strong>Existing foundation to reuse:</strong> Local Unix socket IPC + same-UID peer gate, <code>AppCommand</code> / <code>AppCommandDispatcher</code>, <code>WorkspaceActionExecutor</code>, <code>ScrollbackStore</code> + <code>ScrollbackSnapshotter</code>, <code>TerminalColdRestorePlan</code> + <code>ZmxBackend.buildColdRestoreCommand</code>, existing <code>AskAnswerForm</code> Approval and Notice visual grammar, and sidebar <code>PaneAgentStatusPresentation</code>.</li>
+        <li><strong>Hard vendor baseline (<a href="#D1">D1</a>):</strong> Zero forks or patches to <code>vendor/ghostty</code> or <code>vendor/zmx</code> unless explicitly approved by the owner; both track real upstream commits.</li>
+        <li><strong>Hard performance guardrail (<a href="#D2">D2</a>):</strong> Built-in resume detection must not introduce continuous background PID polling, global process-table scanning, or MainActor process inspection.</li>
+        <li><strong>Explicit non-goals for this set:</strong>
+          <ul>
+            <li>Rex <code>OSC 7501</code> (Program Status) and <code>OSC 7577</code> (Program Resume) live wire integration — deferred because upstream Ghostty <code>ef85c9cad</code> drops <code>.program_status</code> in <code>stream_handler.zig</code> and does not parse <code>OSC 7577</code> (<a href="#D3">D3</a>). Clean internal seams are kept so future upstream Ghostty support plugs in later.</li>
+            <li>Kitty graphics, animation, rich clipboard, and drag-and-drop — separate later track.</li>
+            <li><code>nvim</code> detection resume and user-editable resume config files — out of scope for now (<a href="#D4">D4</a>).</li>
+            <li>Unmanaged viewer-to-pane attribution — separate later work only if trustworthy viewer attachment evidence exists.</li>
+          </ul>
+        </li>
+      </ul>
+
+      <aside class="design-item" id="D1" data-design-item="decision" data-authority="owner-words"
+             data-source="session:8f73b9d7-e8e6-445a-90cb-031f1ca7e449#2026-11-28T13:12:56-05:00">
+        <p>No forks or patches to Ghostty or <code>zmx</code> without explicit owner approval; track real upstream commits.</p>
+        <blockquote>ok let me set baslien. absoltuly no forks or patches unless i expliclty approve. also ghostty is amostly away supdted with rex. so we wea re usigng a comit of hgost nto sume random verison</blockquote>
+      </aside>
+
+      <aside class="design-item" id="D2" data-design-item="decision" data-authority="owner-words"
+             data-source="session:8f73b9d7-e8e6-445a-90cb-031f1ca7e449#2026-11-28T14:10:59-05:00">
+        <p>Process-based resume detection must stay low-overhead and never become a resource-intensive PID-polling system.</p>
+        <blockquote>ok i nee dot amke srue this is not some all consukming proces sitnensive and also resoru cintesntive skystem. i had an agent do this with some pid stuff. id otn want this</blockquote>
+      </aside>
+
+      <aside class="design-item" id="D3" data-design-item="decision" data-authority="owner-words"
+             data-source="session:8f73b9d7-e8e6-445a-90cb-031f1ca7e449#2026-11-28T13:14:25-05:00">
+        <p>Drop live <code>OSC 7501</code> and <code>OSC 7577</code> implementation from this cycle while keeping clean seams for future upstream Ghostty support.</p>
+        <blockquote>ok we can tsuporthe osc standards its fine. back to othe rmilestones</blockquote>
+      </aside>
+
+      <aside class="design-item" id="D4" data-design-item="decision" data-authority="owner-words"
+             data-source="session:8f73b9d7-e8e6-445a-90cb-031f1ca7e449#2026-11-28T13:32:01-05:00">
+        <p>Built-in resume targets <code>claude</code>, <code>codex</code>, <code>agy</code>, <code>cursor</code>, and <code>ssh</code>; <code>nvim</code> is excluded for now.</p>
+        <blockquote>for now we ened scorllback and resume for claude, codex, agy, cursor ssh etc. i dotn care about and nvim. sscrollback shoudk b eremembered.</blockquote>
+      </aside>
+    </section>
+
+    <section id="cap-agent-cli-approvals">
+      <h2>1. Agent CLI &amp; Consistent Approvals</h2>
+      <p><strong>Priority:</strong> P0 (highest priority to enable; assigned by owner on <code>2026-11-28</code>). This group opens the Agent Studio CLI to agents regardless of whether their own pane is known, lets agents start panes with different agents/commands, and governs all wider actions through one consistent approval and 5-minute grant system.</p>
+
+      <div class="ex-table-scroll"><table>
+        <thead>
+          <tr><th>ID</th><th>Need</th><th>User outcome &amp; why it matters</th><th>Authority &amp; evidence</th></tr>
+        </thead>
+        <tbody>
+          <tr id="U1">
+            <th scope="row">U1</th>
+            <td><strong>Act without a caller pane ID</strong></td>
+            <td>A calling agent session (shared Codex <code>app-server</code> thread, background Claude worker, or standalone CLI agent like <code>agy</code>) can discover workspaces, tabs, and panes and invoke actions on explicit destinations even when its own pane ID is unavailable, without sharing authority with sibling threads on the same server.</td>
+            <td><code>authorized</code> · Nov 28 handoff + <a href="#D8">D8</a>. Current pain: CLI requires <code>AGENTSTUDIO_PANE_TOKEN</code> and wipes grants on disconnect.</td>
+          </tr>
+          <tr id="U2">
+            <th scope="row">U2</th>
+            <td><strong>Start panes with different agents &amp; commands</strong></td>
+            <td>An approved agent can open a new pane (tab, split, or drawer) in a chosen workspace and working directory running a specified agent or command (e.g., <code>claude</code>, <code>codex</code>, <code>agy</code>, <code>cursor</code>, or a shell command) so one orchestrating agent can spin up specialized workers for the owner.</td>
+            <td><code>authorized</code> · Owner request (<code>2026-11-28T13:00:26</code>). Current pain: <code>pane.split</code> is <code>.notYetAllowed</code> and creates only bare terminals.</td>
+          </tr>
+          <tr id="U3">
+            <th scope="row">U3</th>
+            <td><strong>Consistent action classification</strong></td>
+            <td>Every CLI action falls into one clear tier: direct read-only discovery (plus own-drawer convenience when pane-bound and <code>drawer.browse</code>), one unified approval-required tier (starting panes, restoring/restarting panes, cross-pane layout, cross-pane <code>terminal.send</code>, and cross-pane terminal runtime inspection via <code>terminal.status</code>/<code>terminal.snapshot</code>/<code>terminal.wait</code>), or refused for agents (debug-only methods, self-closing).</td>
+            <td><code>authorized</code> · Owner request + <a href="#D5">D5</a>. Current pain: pane-agent routing blocks methods before <code>GrantLedger</code> and <code>PermissionBroker</code> rejects <code>.layoutMutate</code>.</td>
+          </tr>
+          <tr id="U4">
+            <th scope="row">U4</th>
+            <td><strong>Inline approval with 5-minute follow-up grant</strong></td>
+            <td>When an agent runs a guarded CLI command with no active grant, the command pauses while Agent Studio shows one Approval card naming the requesting session, exact targets, and effects. The owner can click <code>Approve once</code> (for that action or batch), <code>Allow for 5 minutes</code> (defaulting to one workspace, with a whole-app option when actions span workspaces), or <code>Deny</code>. Under a 5-minute grant, that same session can inspect results and execute newly discovered follow-up actions across separate CLI calls without re-prompting, and the owner can revoke early.</td>
+            <td><code>authorized</code> · Nov 28 handoff + <a href="#D6">D6</a> + <a href="#D7">D7</a>. Current pain: <code>pane.message.ask</code> requires <code>handle: "self"</code> and grants zero execution authority.</td>
+          </tr>
+          <tr id="U5">
+            <th scope="row">U5</th>
+            <td><strong>Honest per-action receipts &amp; outcome notices</strong></td>
+            <td>Both the calling agent (via CLI output) and the owner (via completion Notice) receive truthful per-action outcomes — distinguishing applied, skipped because a target changed while awaiting review, refused, failed, and uncertain — so nobody mistakes an acknowledgement for a completed effect.</td>
+            <td><code>authorized</code> · Nov 28 handoff. Current pain: no linked execution receipt or multi-action outcome notice exists.</td>
+          </tr>
+        </tbody>
+      </table></div>
+
+      <aside class="design-item" id="D5" data-design-item="decision" data-authority="owner-words"
+             data-source="session:8f73b9d7-e8e6-445a-90cb-031f1ca7e449#2026-11-28T14:23:02-05:00">
+        <p>Higher-risk cross-pane actions (<code>terminal.send</code> and cross-pane terminal readback) belong in the same unified <code>Approve once</code> / <code>Allow for 5 minutes</code> tier.</p>
+        <blockquote>yeah higher ris shodu be part of teh approve onc eapprove all for 5 mintues</blockquote>
+      </aside>
+
+      <aside class="design-item" id="D6" data-design-item="decision" data-authority="owner-accepted"
+             data-source="session:8f73b9d7-e8e6-445a-90cb-031f1ca7e449#2026-11-28T14:24:29-05:00">
+        <p>The 5-minute grant defaults to one workspace, with a whole-app option on the card when actions span workspaces.</p>
+        <p>The owner selected the option worded:</p>
+        <blockquote>(Recommended) One workspace by default (with whole-app option on the card when actions span workspaces)</blockquote>
+      </aside>
+
+      <aside class="design-item" id="D7" data-design-item="decision" data-authority="owner-accepted"
+             data-source="session:8f73b9d7-e8e6-445a-90cb-031f1ca7e449#2026-11-28T14:26:00-05:00">
+        <p>Guarded CLI calls pause inline while awaiting approval, with optional upfront batch/group requests.</p>
+        <p>The owner selected the option worded:</p>
+        <blockquote>(Recommended) Option A — Wait for my click (pause like Touch ID, plus optional batch)</blockquote>
+      </aside>
+
+      <aside class="design-item" id="D8" data-design-item="decision" data-authority="owner-accepted"
+             data-source="session:8f73b9d7-e8e6-445a-90cb-031f1ca7e449#2026-11-28T14:26:00-05:00">
+        <p>Standalone local same-UID CLI agents (such as <code>agy</code> or <code>claude --bg</code>) may run read-only discovery and trigger the Approval card, receiving a 5-minute session token on click.</p>
+        <p>The owner selected the option worded:</p>
+        <blockquote>(Recommended) Option A — Let local same-user agents (agy, claude --bg) list panes and pop the Approval card (issuing a 5-min token on click)</blockquote>
+      </aside>
+
+      <h3>Owner &amp; Agent Journey: Server-Backed Agent Discovers, Gets Approved, and Acts</h3>
+      <p>This journey traces <a href="#U1">U1</a>–<a href="#U5">U5</a> from the user's and calling agent's perspective with Agent Studio treated as one opaque system.</p>
+      <ex-mermaid id="journey-agent-approval" label="Pane-less agent discovers, blocks for one 5-minute approval, and executes follow-ups"><script type="text/plain">
+sequenceDiagram
+  actor Owner
+  participant Agent as Calling Agent Session (no pane ID)
+  participant Studio as Agent Studio
+  Agent->>Studio: Discover workspaces, tabs, and panes (direct)
+  Studio-->>Agent: Return stable IDs and recovery status
+  Agent->>Studio: Run guarded CLI action (restore pane or start agent pane)
+  Note over Agent,Studio: CLI pauses awaiting owner decision (no pane association needed)
+  Studio->>Owner: Show Approval card in sidebar attention entry
+  Owner->>Studio: Click Allow for 5 minutes (workspace scope)
+  Studio-->>Agent: Execute action, return receipt + 5-min session grant
+  Studio->>Owner: Post completion Notice + show active 5-min countdown chip
+  Agent->>Studio: Run newly discovered follow-up action in same workspace
+  Studio-->>Agent: Execute immediately under active grant and return receipt
+      </script></ex-mermaid>
+      <p><strong>Observed pain today:</strong> a server-backed or standalone agent cannot authenticate without a pane token, gets blocked before any grant check, and has no approval card or cross-call session grant. <strong>Desired difference:</strong> one click authorizes the session for 5 minutes across subsequent CLI calls while isolating sibling threads on the same server.</p>
+    </section>
+
+    <section id="cap-scrollback-resume">
+      <h2>2. Consistent Restore, Scrollback &amp; Built-in Resume</h2>
+      <p><strong>Priority:</strong> P0 (foundation for recovery; assigned by owner on <code>2026-11-28</code>). Terminal panes must recover predictably across crashes, app restarts, and <code>zmx</code> upgrades with saved output replayed and supported tools relaunched without heavy background process polling.</p>
+
+      <div class="ex-table-scroll"><table>
+        <thead>
+          <tr><th>ID</th><th>Need</th><th>User outcome &amp; why it matters</th><th>Authority &amp; evidence</th></tr>
+        </thead>
+        <tbody>
+          <tr id="U6">
+            <th scope="row">U6</th>
+            <td><strong>Consistent <code>zmx</code> restore &amp; remembered scrollback</strong></td>
+            <td>Across stale sockets, dead sessions, and restarts of incompatible live <code>zmx</code> daemons, each original pane returns in its saved layout, remembers and replays its saved scrollback (capturing before stopping a live daemon and never overwriting valid scrollback with empty output), and lands in a usable shell in its saved folder. Compatible live sessions warm-reattach cleanly.</td>
+            <td><code>authorized</code> · Nov 28 handoff + <a href="#D4">D4</a>. Current gap: PR 679's <code>0.0.127-beta.115</code> fixes are unverified on the live <code>0.8.1</code> → <code>v1</code> upgrade matrix.</td>
+          </tr>
+          <tr id="U7">
+            <th scope="row">U7</th>
+            <td><strong>Built-in resume for <code>claude</code>, <code>codex</code>, <code>agy</code>, <code>cursor</code>, <code>ssh</code></strong></td>
+            <td>When a pane cold-restores, Agent Studio automatically relaunches supported tools (<code>claude</code>, <code>codex</code>, <code>agy</code>, <code>cursor</code>, <code>ssh</code>, and CLI-launched agent panes) in the saved folder after replaying scrollback, without an approval prompt and without continuous PID polling (<a href="#D2">D2</a>). Cleanly exited tools are not resurrected; unrecognized commands fall back to the login shell.</td>
+            <td><code>authorized</code> · <a href="#D2">D2</a> + <a href="#D4">D4</a>. Current gap: <code>ResumeProvider</code> only covers hook-bound <code>claude-code</code> and <code>codex</code>.</td>
+          </tr>
+          <tr id="U8">
+            <th scope="row">U8</th>
+            <td><strong>Agent-driven pane recovery via CLI</strong></td>
+            <td>An approved agent can inspect recoverable/incompatible panes and trigger pane restore or daemon restart via the CLI, receiving per-pane outcomes including whether scrollback replayed and whether a tool resumed.</td>
+            <td><code>authorized</code> · Nov 28 handoff + Owner request (<code>2026-11-28T13:00:26</code>). Current gap: no IPC method or <code>AppCommand</code> exposes pane recovery.</td>
+          </tr>
+        </tbody>
+      </table></div>
+
+      <h3>Owner Journey: Recovering Panes After a <code>zmx</code> Upgrade or Crash</h3>
+      <p>This journey traces <a href="#U6">U6</a>–<a href="#U8">U8</a> across the three restore outcomes without prescribing internal components.</p>
+      <ex-mermaid id="journey-restore" label="Per-pane restore decision with scrollback and built-in resume"><script type="text/plain">
+flowchart LR
+  Saved["Saved Pane<br/>(same pane ID &amp; layout)"] --> Probe{"Session state"}
+  Probe -->|Compatible live| Warm["Warm reattach<br/>(no disruption)"]
+  Probe -->|Live incompatible| Wait["Show incompatible state<br/>Await owner or approved CLI restart"]
+  Wait -->|Approved restart| Snap["Preserve scrollback &amp;<br/>detected resume, stop old daemon"] --> Cold
+  Probe -->|Confirmed gone / stale| Cold["Cold restore<br/>cd saved cwd + replay scrollback"]
+  Cold --> Resume{"Trusted resume for<br/>claude/codex/agy/cursor/ssh?"}
+  Resume -->|Yes| Relaunch["Relaunch tool,<br/>then drop to login shell"]
+  Resume -->|No / exited| Shell["Start fresh login shell"]
+      </script></ex-mermaid>
+    </section>
+
+    <section id="cap-sidebar-status">
+      <h2>3. Sidebar Status Integration</h2>
+      <p><strong>Priority:</strong> P1 (ties M1 and M2 into the user's primary monitoring surface; assigned by owner on <code>2026-11-28</code>). Everything an agent starts, restores, or asks to approve must be visible in the sidebar Panes list and <code>⌘R</code> card.</p>
+
+      <div class="ex-table-scroll"><table>
+        <thead>
+          <tr><th>ID</th><th>Need</th><th>User outcome &amp; why it matters</th><th>Authority &amp; evidence</th></tr>
+        </thead>
+        <tbody>
+          <tr id="U9">
+            <th scope="row">U9</th>
+            <td><strong>Pane-less approval &amp; active-grant visibility in sidebar</strong></td>
+            <td>When an agent with no known pane requests approval, the sidebar surfaces a visible workspace/app-level attention entry (<code>Needs you</code>) that opens the Approval card in one click; while a 5-minute grant is active, the sidebar shows which agent session has access, remaining time, and a one-click <code>Revoke</code> control, plus completion Notices.</td>
+            <td><code>authorized</code> · Owner request (<code>2026-11-28T13:00:26</code>) + Nov 28 handoff. UI moment: <code>no current UI</code> for workspace-level approval attention entry or active-grant countdown chip (reuses existing <code>AskAnswerForm</code> and Notice visual grammar).</td>
+          </tr>
+          <tr id="U10">
+            <th scope="row">U10</th>
+            <td><strong>CLI-started panes &amp; restore states in sidebar status</strong></td>
+            <td>Panes started by an agent via CLI display their launched agent/command identity immediately in the sidebar row and <code>⌘R</code> card (even before provider hooks fire), and panes undergoing restore or waiting on incompatible-daemon restart show their truthful recovery state until healthy or failed.</td>
+            <td><code>authorized</code> · Owner request (<code>2026-11-28T13:00:26</code>). Grounded in current sidebar Panes row and <code>⌘R</code> card UI (<code>PaneAgentStatusPresentation</code>).</td>
+          </tr>
+        </tbody>
+      </table></div>
+
+      <aside class="design-item" id="A1" data-design-item="assumption" data-authority="author" data-reads="U9">
+        <p>The new workspace/app-level approval entry and active 5-minute grant chip have <code>no current UI</code> in Agent Studio today (the old Inbox is retired); they will be hosted in the Repo/Panes sidebar header area reusing <code>AskAnswerForm</code> and Notice styling.</p>
+        <p>Depends on it: <a href="specification.html#R14">R14</a>, <a href="program-design.html#sidebar-ui">Program Design sidebar UI</a>.</p>
+      </aside>
+    </section>
+
+    <section id="open-gaps">
+      <h2>Recorded Limits and Deferred Tracks</h2>
+      <ul>
+        <li><strong>In-TUI thread switches without <code>OSC 7577</code>:</strong> Process <code>argv</code> inspection can only detect how an unhooked viewer was launched (e.g., <code>codex --remote &lt;endpoint&gt;</code> or <code>agy --resume &lt;id&gt;</code>), not a thread switched interactively later inside an unmanaged TUI. Closing that gap waits on upstream Ghostty exposing <code>OSC 7577</code> (<a href="#D1">D1</a>, <a href="#D3">D3</a>).</li>
+        <li><strong>Crash within 5 minutes of launching an unhooked tool:</strong> Because detection resume piggybacks on quit, explicit restart, and the existing 5-minute scrollback cadence (<a href="#D2">D2</a>), a sudden system crash before the first snapshot falls back to shell + saved <code>cwd</code> + scrollback.</li>
+      </ul>
+    </section>
+  </ex-document>
+</body>
+</html>

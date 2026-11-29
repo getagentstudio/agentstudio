@@ -13,10 +13,13 @@ Usage (declared build and explicit fault grant required):
   cold-restore.sh select DECLARED_BUILD_COMMIT RUN_DIR NEW_PANE_UUID
   cold-restore.sh list DECLARED_BUILD_COMMIT RUN_DIR
   cold-restore.sh kill DECLARED_BUILD_COMMIT RUN_DIR
+  cold-restore.sh snapshot-fingerprint DECLARED_BUILD_COMMIT RUN_DIR before|after
 Live modes require an explicit run commission and VERIFY_RESTORE_RUN_AUTHORIZED=1.
 The full commit must match the J1 launch receipt and the Lead's declaration.
 select is a read-only DB mapping; list/kill require owned-app retirement.
 kill targets one mapped newly created pane session found in a fresh same-root list.
+snapshot-fingerprint records the selected pane's nonempty snapshot digest.
+Pair it with the owner's exact failed-capture fact; equal bytes alone prove no fault.
 Every zmx invocation uses ZMX_DIR from the owned launch state, never a default root.
 HELP
 }
@@ -36,6 +39,7 @@ restore_namespace_self_test() {
   if restore_build_matches aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; then failed_count=$((failed_count + 1)); fi
   printf '%s passed, %s failed; namespace and declared-build guards, no zmx/process operation\n' "$((6 - failed_count))" "$failed_count"
   [ "$failed_count" -eq 0 ]
+  restore_snapshot_self_test
 }
 restore_build_matches() {
   [[ "$1" =~ ^[a-fA-F0-9]{40}$ ]] && [ "$1" = "$2" ]
@@ -63,13 +67,15 @@ restore_select() {
     printf 'RESTORE_SESSION_ID=%q\n' "$stored_session"
   } > "$VERIFY_RUN_DIR/selected-session.env"
 }
-restore_require_retired() {
-  restore_require_pin "$1" || return
+restore_load_selected() {
   [ -f "$VERIFY_RUN_DIR/selected-session.env" ] && [ ! -L "$VERIFY_RUN_DIR/selected-session.env" ] ||
     { verify_fail "No selected new-pane session"; return 1; }
   # shellcheck source=/dev/null
   source "$VERIFY_RUN_DIR/selected-session.env"
-  verify_require_new_pane "$RESTORE_PANE_ID" && verify_validate_uuid "$RESTORE_SESSION_ID" || return
+  verify_require_new_pane "$RESTORE_PANE_ID" && verify_validate_uuid "$RESTORE_SESSION_ID"
+}
+restore_require_retired() {
+  restore_require_pin "$1" && restore_load_selected || return
   [ -f "$VERIFY_RUN_DIR/quit-confirmed" ] ||
     { verify_fail "Owned-app retirement has not been observed"; return 1; }
   verify_confirm_quit "$1" || return
@@ -80,6 +86,56 @@ restore_require_retired() {
     [ "$(cd "$VERIFY_DATA_ROOT/bin" && pwd -P)" = "$VERIFY_DATA_ROOT/bin" ] &&
     [ ! -L "$VERIFY_DATA_ROOT/bin/zmx" ] && [ -x "$VERIFY_DATA_ROOT/bin/zmx" ] ||
     { verify_fail "Missing/mismatched/escaped debug ZMX_DIR or debug zmx binary; no invocation"; return 1; }
+}
+restore_read_snapshot_digest() {
+  local snapshot_path="$1" hash_line
+  [ -f "$snapshot_path" ] && [ -s "$snapshot_path" ] && [ ! -L "$snapshot_path" ] ||
+    { verify_fail "Need a nonempty regular snapshot for the owned pane"; return 1; }
+  hash_line="$(/usr/bin/shasum -a 256 < "$snapshot_path")" || return
+  printf '%s\n' "${hash_line%% *}"
+}
+restore_snapshot_self_test() (
+  local fixture_directory
+  fixture_directory="$(mktemp -d -t verify-j3-snapshot)"
+  trap 'rm -f -- "$fixture_directory/snapshot" "$fixture_directory/linked"; rmdir "$fixture_directory"' EXIT
+  printf 'abc' > "$fixture_directory/snapshot"
+  [ "$(restore_read_snapshot_digest "$fixture_directory/snapshot")" = \
+    ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad ]
+  ln -s "$fixture_directory/snapshot" "$fixture_directory/linked"
+  if restore_read_snapshot_digest "$fixture_directory/linked" 2>/dev/null; then return 1; fi
+  : > "$fixture_directory/snapshot"
+  if restore_read_snapshot_digest "$fixture_directory/snapshot" 2>/dev/null; then return 1; fi
+  printf '3 passed, 0 failed; selected snapshot digest guards\n'
+)
+restore_snapshot_fingerprint() {
+  local run_directory="$1" phase="$2" snapshot_directory pane_lower receipt_path
+  case "$phase" in before|after) ;; *) verify_fail "Expected before or after"; return 2 ;; esac
+  [ "${VERIFY_RESTORE_SNAPSHOT_READ_AUTHORIZED:-0}" = 1 ] ||
+    { verify_fail "Need explicit snapshot digest permission for the selected pane"; return 1; }
+  restore_require_pin "$run_directory" && restore_load_selected || return
+  if [ "$phase" = after ] && [ -f "$VERIFY_RUN_DIR/quit-confirmed" ]; then
+    verify_confirm_quit "$run_directory" || return
+  else
+    verify_owned_live "$run_directory" || return
+  fi
+  pane_lower="$(printf '%s' "$RESTORE_PANE_ID" | tr '[:upper:]' '[:lower:]')"
+  snapshot_directory="$VERIFY_DATA_ROOT/scrollback"
+  [ -d "$snapshot_directory" ] && [ "$(cd "$snapshot_directory" && pwd -P)" = "$snapshot_directory" ] ||
+    { verify_fail "The owned snapshot directory is unavailable or redirected"; return 1; }
+  receipt_path="$VERIFY_RUN_DIR/restore-snapshot-$phase.sha256"
+  [ ! -e "$receipt_path" ] && [ ! -L "$receipt_path" ] ||
+    { verify_fail "Snapshot receipt already exists"; return 1; }
+  if [ "$phase" = after ]; then
+    [ -s "$VERIFY_RUN_DIR/restore-snapshot-before.sha256" ] && [ ! -L "$VERIFY_RUN_DIR/restore-snapshot-before.sha256" ] ||
+      { verify_fail "No before receipt for this fault trial"; return 1; }
+  fi
+  verify_logged "restore-snapshot-$phase" restore_read_snapshot_digest "$snapshot_directory/$pane_lower.vt" || return
+  ( set -o noclobber; cat "$VERIFY_LAST_LOG.stdout" > "$receipt_path" ) || return
+  if [ "$phase" = after ]; then
+    cmp -s "$VERIFY_RUN_DIR/restore-snapshot-before.sha256" "$receipt_path" ||
+      { verify_fail "The selected snapshot changed"; return 1; }
+    printf 'Snapshot bytes are unchanged. Inspect the correlated capture failure and visible replay.\n'
+  fi
 }
 restore_zmx_list() {
   local run_directory="$1"
@@ -147,6 +203,7 @@ restore_main() {
     select) [ "$#" -eq 2 ] && restore_select "$@" ;;
     list) [ "$#" -eq 1 ] && restore_zmx_list "$@" ;;
     kill) [ "$#" -eq 1 ] && restore_kill_one "$@" ;;
+    snapshot-fingerprint) [ "$#" -eq 2 ] && restore_snapshot_fingerprint "$@" ;;
     *) restore_help; return 2 ;;
   esac
 }

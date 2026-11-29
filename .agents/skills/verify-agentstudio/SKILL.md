@@ -1,6 +1,6 @@
 ---
 name: verify-agentstudio
-description: "Use when verifying a declared Agent Studio debug build's pane context: sidebar, drawer toolbar, ⌘R card, Messages and Agent Line popovers, displayed-agent status, credential warnings, terminal rendering (colour, truecolor, TUI widths), foreground keyboard input, or terminal lifecycle/restore and warm reattach. Includes source-backed scenario setup and native capture; not product repair, builds, performance acceptance or releases."
+description: "Verify a declared Agent Studio debug build's pane UI, caller-scoped CLI control and approvals, terminal rendering and input, terminal recovery, and resource observations. Includes isolated scenario setup and native capture."
 ---
 
 # Verify Agent Studio
@@ -41,7 +41,7 @@ An independently observed failure wins over an UNKNOWN sub-observation.
 | --- | --- | --- |
 | J1 — isolated lifecycle | `references/debug-launch.md`; declared background debug launcher, authenticated readiness/health and owned quit | Correct process/build/root, pane/window readbacks, confirmed owned PID retirement. `scripts/debug-lifecycle.sh`. |
 | J2 — Panes row motion | `references/panes-row.md`; declared real compatible provider/CLI stimulus | Working glyph breathes, monitoring rotates, others still; chip never pulses, Reduce Motion stops it, branch/recency correct. Legacy stateful-line stimulus requires old applicability. `scripts/panes-row.sh`, `frame_diff.py`. |
-| J3 — cold restore | `references/cold-restore.md`; explicit owned single-session fault grant | Same pane/stored session, restore notice → saved text → restart marker → usable new shell (Spec 13 / Program Design 28 item 2; foreground material superseded). Warm reconnect insufficient. `scripts/cold-restore.sh`. |
+| J3 — cold restore | `references/cold-restore.md`; explicit owned single-session fault grant | Same pane/stored session, saved text → restart marker → restore notice → usable new shell. O2 adds live incompatible zmx, failed-capture preservation and allowlisted cold relaunch. `scripts/cold-restore.sh`. |
 | J4 — drawer toolbar | `references/drawer-toolbar.md`; real pane-origin line/notice/ask plus actual chip interaction | One line, notes divider, all chips XOR Agent Line XOR empty, complete bracketed line age, no status/warning; fixed groups/height. `scripts/window-frame.sh`, `toolbar_geometry.py`, `pane-chrome.sh`. |
 | J5 — ⌘R card | `references/pane-card.md`; select pane/open actual management layer, real request/service actions | Correct status/line/request/unread/ACTIVE, no recency/play chips; exact selected ask/receipt/rebind, conditional metadata/copy and independent clocks. `scripts/window-frame.sh`, `pane-chrome.sh`. |
 | J6 — credential warning | `references/credential-warning.md`; genuine owned protected refusal | Quiet success neither creates nor clears refusal; current warning card-only, no toolbar/sidebar warning. `scripts/window-frame.sh`. |
@@ -52,6 +52,9 @@ An independently observed failure wins over an UNKNOWN sub-observation.
 | J11 — terminal rendering (draft) | `references/terminal-journeys.md`; fixture printers and `less -R -S` in a new owned pane, `window.resize` 1400/900/560 | Native originals: plain text, 256-colour cube and truecolor ramps (`terminal_colors.py` PASS), TUI fills/chops/redraws at each applied width. `scripts/terminal-journeys.sh`, `pane-chrome.sh`, `window-frame.sh resize`. |
 | J12 — foreground input (draft) | same reference; frontmost-guarded Peekaboo keyboard input, never `terminal.send` | Typed text echoes before Return; Return runs (marker file); Ctrl-C interrupts (trap marker, `^C`); next command runs. `scripts/terminal-journeys.sh focus/type/press`. |
 | J13 — warm reattach (draft) | same reference; J1 quit, same-identity relaunch, no fault | Same pane and stored session, surviving zmx daemon PID/start reattached (`warm-link`), prior content re-rendered with no restore marker/notice, foreground input runs. Cold replay is J3. |
+| J14 — agent-session-control (draft) | `references/agent-session-control.md`; two disposable same-host callers, explicit CLI grant | Pane-less discovery, targeted start/restore, workspace and sibling isolation, bounded wait and batch receipt vs. actual effects. `scripts/agent-session-control.sh`. |
+| J15 — sidebar-agent-approvals (draft) | `references/sidebar-agent-approvals.md`; J14 stimulus and separately granted unlocked native route | Pending attention and approval card, grant and revoke/expiry, completion Notice, aligned Panes row and ⌘R status. `scripts/sidebar-agent-approvals.sh`. |
+| J16 — resource-and-mainactor-proof (draft) | `references/resource-and-mainactor-proof.md`; matching pinned baseline and candidate runs | 20-pane idle counters and snapshot budget, real 50-call + active-grant burst, publication/stall and post-revoke memory evidence. `scripts/resource-and-mainactor-proof.sh` and product trace harnesses. |
 
 Each indexed script is the single implementation at the existing skill-local
 scripts home; the references do not copy it. Scripts collect one step at a time.
@@ -91,6 +94,9 @@ Run from repository root. Every runtime command needs its separate grant.
 /bin/bash .agents/skills/verify-agentstudio/scripts/pane-context-input.sh --self-test
 /bin/bash .agents/skills/verify-agentstudio/scripts/offline-pane-line.sh --self-test
 /bin/bash .agents/skills/verify-agentstudio/scripts/terminal-journeys.sh --self-test
+/bin/bash .agents/skills/verify-agentstudio/scripts/agent-session-control.sh --self-test
+/bin/bash .agents/skills/verify-agentstudio/scripts/sidebar-agent-approvals.sh --self-test
+/bin/bash .agents/skills/verify-agentstudio/scripts/resource-and-mainactor-proof.sh --self-test
 uv run --offline --with pillow --with numpy python -I .agents/skills/verify-agentstudio/scripts/frame_diff.py --self-test
 uv run --offline --with pillow --with numpy python -I .agents/skills/verify-agentstudio/scripts/toolbar_geometry.py --self-test
 uv run --offline --with pillow --with numpy python -I .agents/skills/verify-agentstudio/scripts/terminal_colors.py --self-test
@@ -98,8 +104,10 @@ uv run --offline --with pillow --with numpy python -I .agents/skills/verify-agen
 
 Use each driver's `--help` before a live command. Tests use only private stubs or
 owned temporary fixtures; no app, real escrow, native capture or network call.
-The Python tools need their declared packages; dependency setup/cache access is
-separate from product observation. Do not install anything as a self-test fallback.
+The Python tools need their declared packages. The resource driver builds its
+sampler with the installed macOS SDK and checks the sampler against its own PID.
+Dependency setup/cache access is separate from product observation. Do not install
+anything as a self-test fallback.
 
 ## Evidence, captures and cleanup
 

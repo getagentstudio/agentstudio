@@ -20,6 +20,15 @@ collector. Build/setup/stack startup are separate grants. Managed writes include
 the isolated debug root and `tmp/debug-observability/latest-observability.env`.
 Escrow/evidence needs its own granted `tmp/verify-agentstudio/<run>/` directory.
 
+For a separately authorized baseline built in a different checkout, set
+`VERIFY_J1_LAUNCH_ROOT` to that canonical checkout and
+`VERIFY_J1_EVIDENCE_ROOT` to the granted absolute subtree under this skill's
+repository `tmp/`. Run from the repository that owns this skill. Keep both
+values the same for launch, readbacks, dependent journeys and retirement.
+The source checkout must match the declared commit. Its usual handoff path
+and home debug root still need the grant. Keep the build receipt separate
+from the driver's source and ownership guards.
+
 ## Exact route
 
 From the repository root after installation:
@@ -86,13 +95,18 @@ mise run run-debug-observability -- --detach --skip-build --build-path "$BUILD_P
 ```
 
 Angle-bracket values are required returned handles, not literal working inputs.
-Create disposable fixture terminals through the live command catalog. The
-source-backed `newTerminalInTab` shape is:
-`{"commandId":"newTerminalInTab","arguments":{"kind":"tab","tabId":"<returned-tab-uuid>"},"correlationId":"<fresh-UUIDv7>"}`.
-Confirm it against `command.list` before dispatch. Use the commissioning harness's
-fresh UUIDv7 correlations, never replay a prior command id. Keep the before/after
-pane lists and use only newly created panes. Shared debug roots do not grant
-ownership of earlier zmx processes.
+Create disposable fixture terminals through the declared build's command
+contract. The source-backed `newTerminalInTab` shape is:
+`{"commandId":"newTerminalInTab","arguments":{"kind":"tab","workspaceWindowId":"<returned-window-uuid>","tabId":"<returned-tab-uuid>"},"correlationId":"<fresh-UUIDv7>"}`.
+For one terminal per new tab, use:
+`{"commandId":"newTab","arguments":{"kind":"newTab","workspaceWindowId":"<returned-window-uuid>","launchDirectory":"<absolute-owned-directory>"},"correlationId":"<fresh-UUIDv7>"}`.
+Confirm against `command.list` where available. On a catalog failure, retain
+its result. `IPCRawCommandExecutionRequest` and the pinned command's argument
+schema allow direct dispatch from that build's checked-in contract. Use the
+commissioning harness's fresh UUIDv7 correlations. Check before/after pane
+lists and attach readiness. When a request's delivery is uncertain, reconcile
+its actual effect before considering another command. Shared debug roots do
+not grant ownership of earlier zmx processes.
 
 ## Owned quit and deciding evidence
 

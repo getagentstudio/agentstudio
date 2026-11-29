@@ -106,6 +106,7 @@ EOF
     VERIFY_LAST_LOG="$fixture_run/mock"
     case "$label" in
       launch)
+        [ "$(pwd -P)" = "${VERIFY_J1_LAUNCH_ROOT:-$fixture}" ] || return 90
         [ "$#" -eq 8 ] && [ "$1" = mise ] && [ "$2" = run ] &&
           [ "$3" = run-debug-observability ] && [ "$4" = -- ] &&
           [ "$5" = --detach ] && [ "$6" = --skip-build ] &&
@@ -194,6 +195,30 @@ EOF
     verify_quit "$fixture_run" || return
     has_event quit && [ -s "$fixture_run/quit-confirmed" ]
   }
+  external_source() {
+    VERIFY_J1_LAUNCH_ROOT="$fixture_build"
+    VERIFY_J1_EVIDENCE_ROOT="$fixture/tmp/verify-agentstudio"
+    git() {
+      [ "$1" = -C ] && [ "$2" = "$fixture_build" ] && [ "$3" = rev-parse ] || return 91
+      case "$4" in
+        --show-toplevel) printf '%s\n' "$fixture_build" ;;
+        HEAD) printf '%s\n' "$fixture_commit" ;;
+        *) return 91 ;;
+      esac
+    }
+  }
+  external_lifecycle() { external_source; legitimate_lifecycle; }
+  moved_external_pin() {
+    external_source
+    if verify_launch "$fixture_run" "$fixture_build" bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb t3st "$fixture_watch"; then
+      return 1
+    fi
+    ! has_event launch
+  }
+  escaped_evidence() {
+    VERIFY_J1_EVIDENCE_ROOT="$fixture/tmp/verify-agentstudio/../../outside"
+    ! verify_run_directory "$VERIFY_J1_EVIDENCE_ROOT/run"
+  }
   failed_launch() {
     mock_launch=fails
     if verify_launch "$fixture_run" "$fixture_build" "$fixture_commit" t3st "$fixture_watch"; then return 1; fi
@@ -217,6 +242,9 @@ EOF
   check_case 'inspection failure cannot certify retirement' denied_retirement
   check_case 'still-live PID cannot certify retirement' alive_retirement
   check_case 'owned launch health quit and observed absence pass' legitimate_lifecycle
+  check_case 'pinned external source still uses the owning checkout evidence root' external_lifecycle
+  check_case 'external HEAD mismatch never dispatches the launcher' moved_external_pin
+  check_case 'declared evidence root cannot traverse out of tmp' escaped_evidence
   check_case 'failed launch cannot adopt a stale successful handoff' failed_launch
   check_case 'non-debug handoff is refused' wrong_flavor
   check_case 'retired owner cannot act again' retired_owner
