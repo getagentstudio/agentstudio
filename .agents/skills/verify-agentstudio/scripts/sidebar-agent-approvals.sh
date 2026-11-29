@@ -12,7 +12,8 @@ sidebar-agent-approvals.sh capture RUN_DIR NEW_LABEL NATIVE_WINDOW_ID
 sidebar-agent-approvals.sh render RUN_DIR WINDOW_UUID NEW_LABEL [SESSION_PANE_UUID]
 
 Use on a separately granted, unlocked J1-owned debug app. Inventory once, then
-capture the actual numeric native window containing the approval popover.
+capture the numeric native window containing the popover opened from
+agentApprovalsToolbarControl (popover identifier: agent-approvals.popover).
 Use render for the settled app content frame. The driver does not click,
 approve, revoke, or infer what the original PNG shows.
 HELP

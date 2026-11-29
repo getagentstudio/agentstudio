@@ -1,10 +1,8 @@
 import AgentStudioCore
 import AgentStudioSharedComponents
 
-enum SidebarApprovalControl: String {
-    case attention
-    case notices
-    case request
+enum AgentApprovalControl: String {
+    case dismissAllNotices = "dismiss-all-notices"
     case approveOnce = "approve-once"
     case allowForWindow = "allow-for-window"
     case deny
@@ -22,22 +20,37 @@ enum SidebarApprovalControl: String {
     }
 
     var presentation: PaneContextControlModel {
-        let action = actionSpec
+        Self.presentation(rawValue, action: actionSpec)
+    }
+
+    static func toolbarActionSpec(symbol: SystemSymbol = .bell) -> ActionSpec {
+        ActionSpec(label: "Agent approvals", helpText: "Review agent approvals and notices", icon: .system(symbol))
+    }
+
+    static func requestPresentation(position: Int) -> PaneContextControlModel {
+        presentation(
+            "request.\(position)",
+            action: ActionSpec(
+                label: String(position), helpText: "Review request \(position)", icon: .system(.docText)),
+            accessibilityLabel: "Request \(position)")
+    }
+
+    private static func presentation(
+        _ actionId: String, action: ActionSpec, accessibilityLabel: String? = nil
+    ) -> PaneContextControlModel {
+        let identifier = "agent-approvals.\(actionId)"
         return PaneContextControlModel(
-            identifier: "sidebar-approval.\(rawValue)", label: action.label,
+            identifier: identifier, label: action.label,
             icon: PaneContextPopoverControlProjection.icon(action.icon),
-            tooltip: action.controlTooltipRenderValue(provenance: .localAction(rawValue: rawValue)),
-            accessibilityHelp: action.helpText)
+            tooltip: action.controlTooltipRenderValue(provenance: .localAction(rawValue: identifier)),
+            accessibilityLabel: accessibilityLabel, accessibilityHelp: action.helpText)
     }
 
     private var actionSpec: ActionSpec {
         switch self {
-        case .attention:
-            ActionSpec(label: "Needs you", helpText: "Review pending agent approvals", icon: .system(.bellBadge))
-        case .notices:
-            ActionSpec(label: "Completion Notices", helpText: "Review completed agent actions", icon: .system(.bell))
-        case .request:
-            ActionSpec(label: "Request", helpText: "Select a pending approval request", icon: .system(.docText))
+        case .dismissAllNotices:
+            ActionSpec(
+                label: "Dismiss all notices", helpText: "Clear recent agent action notices", icon: .system(.trash))
         case .approveOnce:
             ActionSpec(
                 label: "Approve once", helpText: "Allow only the actions on this card", icon: .system(.checkmark))

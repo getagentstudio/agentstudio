@@ -115,6 +115,7 @@ class PaneTabViewController: NSViewController, NSPopoverDelegate, WorkspaceComma
     private let editorChooser: EditorChooserState
     private let sessionsPaneViewedMailbox: SessionsPaneViewedMailbox?
     private let paneContextReaders: PaneContextUIReaders?
+    private let agentApprovalToolbarActions: AgentApprovalToolbarActions?
     private let paneInboxPresentation: PaneInboxPresentation?
     private let closeTransitionCoordinator: PaneCloseTransitionCoordinator
     private let performanceTraceRecorder: AgentStudioPerformanceTraceRecorder?
@@ -266,6 +267,7 @@ class PaneTabViewController: NSViewController, NSPopoverDelegate, WorkspaceComma
         editorChooser: EditorChooserState,
         sessionsPaneViewedMailbox: SessionsPaneViewedMailbox? = nil,
         paneContextReaders: PaneContextUIReaders? = nil,
+        agentApprovalToolbarActions: AgentApprovalToolbarActions? = nil,
         paneInboxPresentation: PaneInboxPresentation? = nil,
         pinnedPanePreferences: RepoExplorerSidebarPrefsAtom? = nil,
         installedEditorTargetsProvider: @escaping @MainActor () -> [ExternalEditorTarget] = {
@@ -324,6 +326,7 @@ class PaneTabViewController: NSViewController, NSPopoverDelegate, WorkspaceComma
         self.editorChooser = editorChooser
         self.sessionsPaneViewedMailbox = sessionsPaneViewedMailbox
         self.paneContextReaders = paneContextReaders
+        self.agentApprovalToolbarActions = agentApprovalToolbarActions
         self.paneInboxPresentation = paneInboxPresentation
         self.installedEditorTargetsProvider = installedEditorTargetsProvider
         self.openEditorHandler = openEditorHandler
@@ -535,6 +538,14 @@ class PaneTabViewController: NSViewController, NSPopoverDelegate, WorkspaceComma
         let commandDispatcher = self.commandDispatcher
         let content: AnyView =
             switch control {
+            case .agentApprovals:
+                if let agentApprovalToolbarActions {
+                    AnyView(
+                        AgentApprovalToolbarControl(
+                            presentation: atom(\.agentApprovalPresentation), actions: agentApprovalToolbarActions))
+                } else {
+                    AnyView(EmptyView())
+                }
             case .watchFolder:
                 AnyView(WatchFolderTabBarMenu(commandDispatcher: commandDispatcher))
             case .managementLayer:

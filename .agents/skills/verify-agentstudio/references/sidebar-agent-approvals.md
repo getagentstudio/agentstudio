@@ -1,6 +1,6 @@
 # J15 — sidebar-agent-approvals
 
-Oracle: `docs/specs/2026-11-28-agent-control-and-recovery/specification.html`,
+Oracle: the owner's PR #682 toolbar revision and `docs/specs/2026-11-28-agent-control-and-recovery/specification.html`,
 R5–R8, R14–R15 and C4–C5, and `verification.html`, O1/O2 and U9–U10. Use J14's
 real pending requests, J3's recovery fixtures and J5/J8's existing pane
 surfaces. This journey is draft until WS4 and a separately granted native
@@ -9,10 +9,12 @@ drive are available.
 ## Observe the native surfaces
 
 Require J1 health, a declared unlocked native route and the sole operator's
-readiness. Check `visual-quality.md` and record actual content widths. After an
-owner fact settles a state, render its sidebar or card content once with
-`sidebar-agent-approvals.sh render`. For transient popovers, inventory the owned
-PID and capture the numeric native window visibly containing the popover:
+readiness. Check `visual-quality.md` and record actual content widths. Render
+settled sidebar and ⌘R states with `sidebar-agent-approvals.sh render`. Open the
+bell in the window toolbar with accessibility identifier
+`agentApprovalsToolbarControl`, between the sidebar divider and Watch Folder.
+For the popover, inventory the owned PID and capture the numeric native window
+visibly containing `agent-approvals.popover`:
 
 ```bash
 /bin/bash .agents/skills/verify-agentstudio/scripts/sidebar-agent-approvals.sh inventory "$RUN" pending-windows
@@ -26,12 +28,12 @@ result. The script only collects evidence.
 
 | State or action | Decide from the original pixels and independent effect |
 | --- | --- |
-| Pane-less pending | Attention row in the relevant workspace/app section, requester and action summary, `Needs you`; clicking opens the real Approval card. |
-| Approval card | Correct requester, destinations and scope, clear live-daemon-stop disclosure for incompatible restore, `Approve once`, `Allow for 5 minutes` and `Deny`. Check the workspace/whole-app selection where used. |
-| Approve once and Deny | One requested effect for Approve once, no grant chip. No effect for Deny, and the pending row clears when the correlated request ends. |
-| Active 5-minute grant | Session label, scope, countdown and Revoke. Reconcile the chosen scope with J14's fresh-process results. |
-| Revoke and expiry | Use separate cases and prove both terminal outcomes. Each removes the chip and the next guarded call again requires approval. A clock suite can establish exact duration independently. Use the owner's expiry fact for the live capture, without polling or inferring from elapsed time. Original frames must show the countdown never switches to counting up. |
-| Batch completion | Open the actual completion Notice and compare its per-step outcomes and target details against J14's receipt and effects. |
+| Idle and pane-less pending | Idle bell opens `agent-approvals.empty` with “No notifications yet.” Pending requests add the numeric badge to the bell. Compare sidebar frames and check that `Repos \| Panes` and `Filter...` stay in place. |
+| Needs you | Inspect `agent-approvals.needs-you`, `agent-approvals.requester`, `agent-approvals.action-summary.0` and `agent-approvals.action-destination.0`. Switch requests via `agent-approvals.request.1`, `.2`, etc. Verify the claimed requester and PID, full escaped terminal input, full launch argv and cwd, named destinations with UUID suffixes, and the live-daemon-stop warning where applicable. Scroll long text and check that `agent-approvals.deny` stays available. |
+| Approve once and Deny | Use `agent-approvals.approve-once` and `agent-approvals.deny`. Approve once applies one requested effect without issuing a grant. Deny applies zero effects and clears the correlated request. |
+| Active 5-minute grant | Choose `agent-approvals.workspace` or `agent-approvals.all-workspaces` when offered and press `agent-approvals.allow-for-window`. Check `agent-approvals.active-access`, requester, scope, `agent-approvals.countdown.<grant-UUID>` and the Revoke button. Reconcile scope with J14's fresh-process results. |
+| Revoke and expiry | Prove both terminal outcomes in separate cases using `agent-approvals.revoke.<grant-UUID>` and the owner's expiry fact. Each removes the grant row and the next guarded call asks again. Check that the countdown disappears on expiry. |
+| Recent and dismissal | Inspect `agent-approvals.recent` in the same popover. Compare ordered, readable batch outcomes against J14's receipt and effects, and check for absence of raw UUID text. Press `agent-approvals.dismiss-all-notices` and confirm Recent disappears. With no pending requests or grants, the empty state appears in the same popover. |
 | CLI start and recover | Inspect both the sidebar Panes row and ⌘R card. CLI agent identity appears before hooks, then reconciles with a verified hook. Distinguish incompatible, restoring, failed and healthy with correlated owner facts. Retain an explicit gap if a transitional frame's timing makes it unavailable. |
 
 Preserve request correlation, owner facts, process and window identity, widths,

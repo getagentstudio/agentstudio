@@ -56,7 +56,14 @@ enum AgentStudioIPCApprovalProjection {
             renderedEntries = []
         }
         return .init(
-            id: receipt.requestId, correlationId: receipt.correlationId, title: title, entries: renderedEntries)
+            id: receipt.requestId, correlationId: receipt.correlationId,
+            title: shorteningIdentifiers(in: title), entries: renderedEntries.map(shorteningIdentifiers(in:)))
+    }
+
+    private static func shorteningIdentifiers(in text: String) -> String {
+        text.replacingOccurrences(
+            of: #"(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{4}([0-9a-f]{8})"#,
+            with: "…$1", options: .regularExpression)
     }
 
     private static func startTitle(_ start: IPCPaneStartResult) -> String {

@@ -618,8 +618,8 @@ extension AppDelegate {
                 })))
     }
 
-    func makeSidebarApprovalActions() -> SidebarApprovalActions {
-        SidebarApprovalActions(
+    func makeAgentApprovalToolbarActions() -> AgentApprovalToolbarActions {
+        AgentApprovalToolbarActions(
             submitDecision: { [weak self] requestId, decision in
                 guard let port = self?.appIPCHumanApprovalPort else { return }
                 Task { await port.submitDecision(requestId: requestId, decision: decision) }
@@ -627,6 +627,10 @@ extension AppDelegate {
             revokeGrant: { [weak self] grantId in
                 guard let port = self?.appIPCHumanApprovalPort else { return }
                 Task { await port.revokeGrant(grantId: grantId) }
+            },
+            dismissAllNotices: { [weak self] in
+                guard let port = self?.appIPCHumanApprovalPort else { return }
+                Task { await port.dismissAllNotices() }
             })
     }
 

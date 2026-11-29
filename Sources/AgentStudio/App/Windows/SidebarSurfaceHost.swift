@@ -48,7 +48,6 @@ struct SidebarSurfaceHost: View {
     let store: WorkspaceStore
     let octiconLoader: OcticonLoader
     let paneContextReaders: PaneContextUIReaders?
-    let sidebarApprovalAttention: SidebarApprovalAttention?
     let paneActivityStatusAtom: PaneActivityStatusAtom
     let applicationLifecycleMonitor: ApplicationLifecycleMonitor
     let sidebarTimeInvalidationConsumerID: UUID
@@ -74,7 +73,6 @@ struct SidebarSurfaceHost: View {
         octiconLoader: OcticonLoader,
         paneActivityStatusAtom: PaneActivityStatusAtom,
         paneContextReaders: PaneContextUIReaders? = nil,
-        sidebarApprovalAttention: SidebarApprovalAttention? = nil,
         applicationLifecycleMonitor: ApplicationLifecycleMonitor,
         sidebarTimeInvalidationConsumerID: UUID,
         sidebarState: WorkspaceSidebarState,
@@ -98,7 +96,6 @@ struct SidebarSurfaceHost: View {
         self.resolveCommandCapabilities = resolveCommandCapabilities
         self.executionOwnerIdentities = executionOwnerIdentities
         self.paneContextReaders = paneContextReaders
-        self.sidebarApprovalAttention = sidebarApprovalAttention
         self.store = store
         self.octiconLoader = octiconLoader
         self.paneActivityStatusAtom = paneActivityStatusAtom
@@ -125,10 +122,7 @@ struct SidebarSurfaceHost: View {
 
     var body: some View {
         SidebarSurfaceChrome {
-            VStack(spacing: 0) {
-                sidebarApprovalAttention
-                repoExplorer
-            }
+            repoExplorer
         }
     }
 

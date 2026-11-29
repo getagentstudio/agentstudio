@@ -46,6 +46,11 @@ final class AgentStudioIPCHumanApprovalPort: AppIPCPermissionApprovalPort, AppIP
         await server?.revokeTimedActionGrant(grantId: grantId)
     }
 
+    @concurrent
+    nonisolated func dismissAllNotices() async {
+        updates.clearNotices()
+    }
+
     nonisolated func pendingApprovalsDidChange(_ approvals: [IPCApprovalPromptModel]) {
         updates.replacePending(approvals.map(AgentStudioIPCApprovalProjection.pendingApproval))
     }
@@ -61,7 +66,7 @@ final class AgentStudioIPCHumanApprovalPort: AppIPCPermissionApprovalPort, AppIP
 
 /// The broker and ledger publish full values from independent actor lanes.
 /// Keep their latest values and bounded settled notices together before waking the UI.
-private final class ApprovalPresentationUpdates: Sendable {
+final class ApprovalPresentationUpdates: Sendable {
     private struct State {
         var pending: [SidebarPendingApprovalPresentation] = []
         var grants: [SidebarActiveGrantPresentation] = []
@@ -90,6 +95,11 @@ private final class ApprovalPresentationUpdates: Sendable {
             $0.notices.insert(notice, at: 0)
             if $0.notices.count > AppPolicies.PaneContext.maximumUnreadNotices { $0.notices.removeLast() }
         }
+        pendingPublication.continuation.yield(())
+    }
+
+    func clearNotices() {
+        state.withLock { $0.notices.removeAll() }
         pendingPublication.continuation.yield(())
     }
 
