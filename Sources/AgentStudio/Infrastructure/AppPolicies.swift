@@ -5,6 +5,7 @@ package enum AppPolicies {
     package enum PaneContext {
         package static let backgroundRefreshMinimumSpacing: Duration = .seconds(10)
         package static let collapsedMessageBodyLines = 6
+        package static let approvalInlineCodeCharacterLimit = 480
         /// Conservative printable-glyph budgets for the supported system fonts. The spare line
         /// covers a partially painted final line; exact wrapping remains the worker's preview.
         private static let pendingProportionalGlyphsPerEm: CGFloat = 5

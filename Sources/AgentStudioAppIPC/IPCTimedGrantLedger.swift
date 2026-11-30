@@ -121,8 +121,11 @@ package actor IPCTimedGrantLedger {
         }
     }
 
-    package func revoke(grantId: UUID) {
-        if removeRecord(grantId: grantId) { publishActiveGrants() }
+    @discardableResult
+    package func revoke(grantId: UUID) -> Bool {
+        guard removeRecord(grantId: grantId) else { return false }
+        publishActiveGrants()
+        return true
     }
 
     /// Join the scheduled wake without taking ownership of the task or its cancellation.

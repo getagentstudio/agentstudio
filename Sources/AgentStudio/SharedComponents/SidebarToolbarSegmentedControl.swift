@@ -7,6 +7,7 @@ package struct SidebarToolbarSegmentedControl<Value: Hashable, Icon: View>: View
     @ViewBuilder let icon: (Value) -> Icon
     let shortcutDisplay: (Value) -> ShortcutDisplayText?
     let onSelect: (Value) -> Void
+    private var usesNativePressBridge = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     package init(
@@ -23,13 +24,18 @@ package struct SidebarToolbarSegmentedControl<Value: Hashable, Icon: View>: View
         self.onSelect = onSelect
     }
 
+    package func nativePressBridge() -> Self {
+        var control = self
+        control.usesNativePressBridge = true
+        return control
+    }
+
     package var body: some View {
         HStack(spacing: AppStyles.Shell.Sidebar.ToolbarControl.segmentedControlSpacing) {
             ForEach(model.segments) { segment in
                 let isSelected = model.isSelected(segment.value)
                 Button {
-                    guard let requestedValue = model.selectionRequest(for: segment.value) else { return }
-                    onSelect(requestedValue)
+                    select(segment.value)
                 } label: {
                     HStack(spacing: 0) {
                         if model.showsIcons {
@@ -87,6 +93,15 @@ package struct SidebarToolbarSegmentedControl<Value: Hashable, Icon: View>: View
                 .accessibilityLabel(segment.label)
                 .accessibilityIdentifier(segment.accessibilityIdentifier)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityHidden(usesNativePressBridge)
+                .background {
+                    if usesNativePressBridge {
+                        AccessibilityPressBridge(
+                            identifier: segment.accessibilityIdentifier, label: segment.label,
+                            isEnabled: segment.isEnabled, isSelected: isSelected, help: segment.tooltipValue.text,
+                            action: { select(segment.value) })
+                    }
+                }
                 .controlHelp(segment.tooltipValue)
             }
         }
@@ -102,6 +117,11 @@ package struct SidebarToolbarSegmentedControl<Value: Hashable, Icon: View>: View
                     .delay(AppStyles.Shell.Sidebar.ToolbarControl.selectionResizeDelay),
             value: model.selection
         )
+    }
+
+    private func select(_ value: Value) {
+        guard let requestedValue = model.selectionRequest(for: value) else { return }
+        onSelect(requestedValue)
     }
 
     private func labelAnimation(isShowing: Bool) -> Animation {

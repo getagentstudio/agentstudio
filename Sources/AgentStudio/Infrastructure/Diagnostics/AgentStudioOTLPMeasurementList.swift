@@ -477,9 +477,9 @@ enum AgentStudioOTLPMeasurementList {
         "agentstudio.performance.ipc.pane_context_read.detail_elapsed_ms",
         // Sources/AgentStudio/App/IPCComposition/AgentStudioIPCPaneContextAdapter.swift:195; size
         "agentstudio.performance.ipc.pane_context_read.reply_bytes",
-        // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:3347; count
-        "agentstudio.performance.management_layer.pane.count",
         // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:3348; count
+        "agentstudio.performance.management_layer.pane.count",
+        // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:3349; count
         "agentstudio.performance.management_layer.tab.count",
         // Sources/AgentStudio/Infrastructure/Diagnostics/AgentStudioPerformanceTraceRecorder.swift:597; count
         "agentstudio.performance.pane.association_boot.backfilled.count",
@@ -503,11 +503,11 @@ enum AgentStudioOTLPMeasurementList {
         "agentstudio.performance.pane_context.popover.projection_elapsed_ms",
         // Sources/AgentStudio/App/PaneContext/PaneContextPopoverPerformance.swift:48; count
         "agentstudio.performance.pane_context.popover.text_layout.count",
-        // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:649; count
-        "agentstudio.performance.pane_tab_layout.pane.count",
-        // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:651; count
-        "agentstudio.performance.pane_tab_layout.subview.count",
         // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:650; count
+        "agentstudio.performance.pane_tab_layout.pane.count",
+        // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:652; count
+        "agentstudio.performance.pane_tab_layout.subview.count",
+        // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:651; count
         "agentstudio.performance.pane_tab_layout.tab.count",
         // Sources/AgentStudio/App/Coordination/WorkspaceSurfaceCoordinator+ActiveTabRestore.swift:77; count
         "agentstudio.performance.pane_view_restore.pane.count",
@@ -865,7 +865,7 @@ enum AgentStudioOTLPMeasurementList {
         "agentstudio.performance.terminal.equal_suppressed.count",
         // Sources/AgentStudio/Infrastructure/Diagnostics/AgentStudioPerformanceTraceRecorder.swift:675; count
         "agentstudio.performance.terminal.equal_write_suppressed.count",
-        // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:1804; count
+        // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:1805; count
         "agentstudio.performance.terminal.geometry.visible_terminal.count",
         // Sources/AgentStudio/Infrastructure/Diagnostics/AgentStudioPerformanceTraceRecorder.swift:637; count
         "agentstudio.performance.terminal.output_advancement.count",

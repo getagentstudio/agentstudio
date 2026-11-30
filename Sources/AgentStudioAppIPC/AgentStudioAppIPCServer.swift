@@ -179,7 +179,8 @@ public final class AgentStudioAppIPCServer: @unchecked Sendable {
         }
     }
 
-    package func revokeTimedActionGrant(grantId: UUID) async {
+    @discardableResult
+    package func revokeTimedActionGrant(grantId: UUID) async -> Bool {
         await timedGrantLedger.revoke(grantId: grantId)
     }
 

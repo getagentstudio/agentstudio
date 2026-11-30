@@ -1,0 +1,226 @@
+import AgentStudioInfrastructure
+import Foundation
+
+package struct ApprovalsPopoverModel: Sendable, Equatable {
+    package struct Action: Sendable, Equatable, Identifiable {
+        package let id: Int
+        package let title: String
+        package let target: String
+        package let targetPaneId: UUID?
+        package let method: String
+        package let explanation: String?
+        package let code: AttributedString?
+        package let inlineCode: AttributedString?
+        package let fullPreviewLabel: String?
+        package let stopsLiveDaemon: Bool
+    }
+
+    package struct Request: Sendable, Equatable, Identifiable {
+        package let id: UUID
+        package let caller: String
+        package let scope: SidebarApprovalScope
+        package let offersWholeAppScope: Bool
+        package let actions: [Action]
+        package let waitLabel: String
+    }
+
+    package struct Grant: Sendable, Equatable, Identifiable {
+        package let id: UUID
+        package let title: String
+        package let caller: String
+    }
+
+    package struct Timing: Sendable, Hashable {
+        package let deadlines: [UUID: Date]
+        package let ages: [UUID: Date]
+
+        @concurrent
+        package nonisolated func publish(
+            clock: (any Clock<Duration>)?, wallNow: @Sendable () -> Date = Date.init,
+            apply: @MainActor @Sendable (ApprovalsTimeLabels) -> Void
+        ) async {
+            let baseDate = wallNow()
+            let schedule = ApprovalDisplayClock(clock)
+            var previous: ApprovalsTimeLabels?
+            while !Task.isCancelled {
+                let elapsed = schedule.offset().components
+                let now = baseDate.addingTimeInterval(
+                    Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18)
+                let labels = ApprovalsTimeLabels(
+                    remaining: deadlines.mapValues { Self.duration($0.timeIntervalSince(now)) },
+                    ages: ages.mapValues { Self.duration(now.timeIntervalSince($0)) + " ago" })
+                if previous != labels {
+                    previous = labels
+                    await apply(labels)
+                }
+                guard
+                    let next = deadlines.values.filter({ $0 > now }).map({ expiry in
+                        let remaining = expiry.timeIntervalSince(now)
+                        return remaining - max(0, ceil(remaining) - 1)
+                    }).min()
+                else { return }
+                let deadline = Duration.seconds(now.timeIntervalSince(baseDate) + next)
+                guard (try? await schedule.sleep(until: deadline)) != nil else { return }
+            }
+        }
+
+        private nonisolated static func duration(_ seconds: TimeInterval) -> String {
+            let remaining = max(0, Int(ceil(seconds)))
+            if remaining < 60 { return "\(remaining)s" }
+            return "\(remaining / 60)m \(remaining % 60)s"
+        }
+    }
+
+    package let requests: [Request]
+    package let requestByID: [UUID: Request]
+    package let firstTargetPaneId: UUID?
+    package let grants: [Grant]
+    package let resolved: [SidebarActionNotice]
+    package let badge: String?
+    package let count: Int
+    package let timing: Timing
+
+    package static let empty = Self(
+        requests: [], requestByID: [:], firstTargetPaneId: nil, grants: [], resolved: [], badge: nil, count: 0,
+        timing: .init(deadlines: [:], ages: [:]))
+
+    @concurrent
+    package nonisolated static func prepare(_ snapshot: SidebarApprovalAttentionSnapshot) async -> Self {
+        var deadlines: [UUID: Date] = [:]
+        var ages: [UUID: Date] = [:]
+        let requests: [Request] = snapshot.pendingApprovals.map { request in
+            deadlines[request.requestId] = request.expiresAt
+            ages[request.requestId] = request.createdAt
+            return Request(
+                id: request.requestId, caller: request.requesterLabel, scope: request.defaultScope,
+                offersWholeAppScope: request.offersWholeAppScope,
+                actions: request.actions.enumerated().map { prepareAction($0.element, index: $0.offset) },
+                waitLabel: "\(Int(request.expiresAt.timeIntervalSince(request.createdAt).rounded()))s")
+        }
+        let grants: [Grant] = snapshot.activeGrants.map { grant in
+            deadlines[grant.grantId] = grant.expiresAt
+            return Grant(
+                id: grant.grantId, title: "5-min grant · \(scopeLabel(grant))", caller: grant.requesterLabel)
+        }
+        for notice in snapshot.recentNotices { ages[notice.id] = notice.createdAt }
+        let count = requests.count + grants.count
+        let badge = requests.isEmpty ? (grants.isEmpty ? nil : "5m") : String(requests.count)
+        return .init(
+            requests: requests, requestByID: Dictionary(uniqueKeysWithValues: requests.map { ($0.id, $0) }),
+            firstTargetPaneId: requests.first?.actions.first?.targetPaneId, grants: grants,
+            resolved: snapshot.recentNotices, badge: badge,
+            count: count, timing: .init(deadlines: deadlines, ages: ages))
+    }
+
+    private static func scopeLabel(_ grant: SidebarActiveGrantPresentation) -> String {
+        switch grant.scope {
+        case .app: "All workspaces"
+        case .workspace(let id): "Workspace: \(grant.workspaceName ?? String(id.uuidString.suffix(8)))"
+        }
+    }
+
+    package static func resolvedTitle(_ preview: SidebarApprovalActionPreview) -> String {
+        let title: String
+        switch preview.method {
+        case "terminal.send": title = "Send terminal input"
+        case "pane.start": title = "Start new pane"
+        case "pane.restore": title = "Restore pane"
+        default: title = preview.method
+        }
+        return "\(title) · \(preview.destination)"
+    }
+
+    private static func prepareAction(_ preview: SidebarApprovalActionPreview, index: Int) -> Action {
+        var title = preview.summary
+        var code: AttributedString?
+        var explanation: String?
+        var method = preview.method
+        switch preview.method {
+        case "terminal.send":
+            title = "Send terminal input"
+            let prefix = "Send terminal input \""
+            let suffix = preview.summary.hasSuffix(" · Ends with Enter") ? "\" · Ends with Enter" : "\""
+            if preview.summary.hasPrefix(prefix), preview.summary.hasSuffix(suffix) {
+                let input = preview.summary.dropFirst(prefix.count).dropLast(suffix.count)
+                code = ApprovalShellHighlight.highlight(ApprovalShellHighlight.unescapePreview(input))
+            } else {
+                code = ApprovalShellHighlight.highlight(preview.summary)
+            }
+            if suffix.count > 1 { method += " · Ends with Enter" }
+        case "pane.start":
+            title = preview.workspaceName.map { "Start new pane in workspace \"\($0)\"" } ?? "Start new pane"
+            let lines = preview.summary.split(separator: "\n", maxSplits: 2)
+            if lines.count == 3 {
+                code = ApprovalShellHighlight.highlight(String(lines[1]))
+                explanation = String(lines[2])
+            } else {
+                explanation = preview.summary
+            }
+        case "pane.restore":
+            title = "Restore pane"
+            explanation = preview.summary
+        default:
+            break
+        }
+        return Action(
+            id: index, title: title, target: preview.destination, targetPaneId: preview.targetPaneId,
+            method: method, explanation: explanation, code: code, inlineCode: code.map(inlinePreview),
+            fullPreviewLabel: code.map { String($0.characters) }, stopsLiveDaemon: preview.stopsLiveDaemon)
+    }
+
+    private static func inlinePreview(_ code: AttributedString) -> AttributedString {
+        let limit = AppPolicies.PaneContext.approvalInlineCodeCharacterLimit
+        let prefix = code.characters.prefix(limit)
+        guard prefix.endIndex < code.endIndex else { return code }
+        var result = AttributedString(code[..<prefix.endIndex])
+        result.append(AttributedString("…"))
+        return result
+    }
+}
+
+package struct ApprovalsTimeLabels: Sendable, Equatable {
+    package let remaining: [UUID: String]
+    package let ages: [UUID: String]
+    package static let empty = Self(remaining: [:], ages: [:])
+}
+
+/// Projects an injected clock's concrete instant into a relative offset. The
+/// production sleep path uses the app's cancellation-safe delay.
+private struct ApprovalDisplayClock: Sendable {
+    let offset: @Sendable () -> Duration
+    private let sleepUntilOffset: @Sendable (Duration) async throws -> Void
+
+    init(_ clock: (any Clock<Duration>)?) {
+        if let clock {
+            self.init(source: clock)
+        } else {
+            let clock = ContinuousClock()
+            let origin = clock.now
+            self.init(
+                offset: { origin.duration(to: clock.now) },
+                sleepUntilOffset: { deadline in
+                    try await AsyncDelay.taskSleep.wait(max(.zero, deadline - origin.duration(to: clock.now)))
+                })
+        }
+    }
+
+    private init(
+        offset: @escaping @Sendable () -> Duration,
+        sleepUntilOffset: @escaping @Sendable (Duration) async throws -> Void
+    ) {
+        self.offset = offset
+        self.sleepUntilOffset = sleepUntilOffset
+    }
+
+    private init<Source: Clock>(source: Source) where Source.Duration == Duration {
+        let origin = source.now
+        self.offset = { origin.duration(to: source.now) }
+        self.sleepUntilOffset = { deadline in
+            try await source.sleep(until: origin.advanced(by: deadline), tolerance: nil)
+        }
+    }
+
+    func sleep(until deadline: Duration) async throws {
+        try await sleepUntilOffset(deadline)
+    }
+}

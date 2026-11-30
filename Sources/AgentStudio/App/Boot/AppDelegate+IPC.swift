@@ -631,7 +631,11 @@ extension AppDelegate {
             dismissAllNotices: { [weak self] in
                 guard let port = self?.appIPCHumanApprovalPort else { return }
                 Task { await port.dismissAllNotices() }
-            })
+            },
+            goToPane: { [weak self] target in
+                self?.commandDispatcherForBoot().dispatch(.focusPane, target: target, targetType: .pane)
+            },
+            paneExists: { [weak self] target in self?.store?.paneAtom.pane(target) != nil })
     }
 
     private func makeAppIPCMethodRegistry(

@@ -106,12 +106,18 @@ package struct PaneContextMessageText: View {
     private var accessibleText: String { messageBody + (explanation.map { "\n" + $0 } ?? "") + " " + age.text }
 }
 
-struct PaneContextRowGlyph: View {
+package struct PaneContextRowGlyph: View {
     let icon: PaneContextControlModel.Icon
     let style: SidebarChip.Style
     let octiconLoader: OcticonLoader
 
-    var body: some View {
+    package init(icon: PaneContextControlModel.Icon, style: SidebarChip.Style, octiconLoader: OcticonLoader) {
+        self.icon = icon
+        self.style = style
+        self.octiconLoader = octiconLoader
+    }
+
+    package var body: some View {
         Group {
             switch icon {
             case .system(let symbol):

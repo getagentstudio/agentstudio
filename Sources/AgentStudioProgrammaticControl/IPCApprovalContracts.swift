@@ -48,12 +48,39 @@ public struct IPCApprovalActionPreview: Equatable, Codable, Sendable {
     public let destination: String
     public let summary: String
     public let stopsLiveDaemon: Bool
+    package let targetPaneId: UUID?
+    package let workspaceName: String?
 
     public init(method: String, destination: String, summary: String, stopsLiveDaemon: Bool = false) {
+        self.init(
+            method: method, destination: destination, summary: summary, stopsLiveDaemon: stopsLiveDaemon,
+            targetPaneId: nil, workspaceName: nil)
+    }
+
+    package init(
+        method: String, destination: String, summary: String, stopsLiveDaemon: Bool = false,
+        targetPaneId: UUID?, workspaceName: String?
+    ) {
         self.method = method
         self.destination = destination
         self.summary = summary
         self.stopsLiveDaemon = stopsLiveDaemon
+        self.targetPaneId = targetPaneId
+        self.workspaceName = workspaceName
+    }
+
+    // The presentation-only navigation fields stay in process.
+    private enum CodingKeys: String, CodingKey {
+        case method, destination, summary, stopsLiveDaemon
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            method: try fields.decode(String.self, forKey: .method),
+            destination: try fields.decode(String.self, forKey: .destination),
+            summary: try fields.decode(String.self, forKey: .summary),
+            stopsLiveDaemon: try fields.decode(Bool.self, forKey: .stopsLiveDaemon))
     }
 }
 

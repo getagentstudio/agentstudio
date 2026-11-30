@@ -12,8 +12,8 @@ enum AgentStudioIPCApprovalProjection {
             actions: prompt.actions.map {
                 .init(
                     method: $0.method, destination: $0.destination, summary: $0.summary,
-                    stopsLiveDaemon: $0.stopsLiveDaemon)
-            })
+                    stopsLiveDaemon: $0.stopsLiveDaemon, targetPaneId: $0.targetPaneId, workspaceName: $0.workspaceName)
+            }, createdAt: prompt.createdAt, expiresAt: prompt.expiresAt)
     }
 
     static func activeGrant(_ grant: IPCTimedSessionGrant) -> SidebarActiveGrantPresentation {

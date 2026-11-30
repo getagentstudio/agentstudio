@@ -136,7 +136,8 @@ struct AgentStudioIPCRecoveryAdapter {
             }
         }
         let frozen = reviewed
-        let names = surfaceCoordinator.store.programmaticControlTargetNames(paneIds: paneIds, workspaceIds: [])
+        let names = surfaceCoordinator.store.programmaticControlTargetNames(
+            paneIds: paneIds, workspaceIds: [workspaceId])
         let previews = frozen.compactMap { pane -> IPCReviewedActionTarget? in
             guard case .present(let target, let state, let legacy) = pane else { return nil }
             return IPCReviewedActionTarget(
@@ -146,7 +147,8 @@ struct AgentStudioIPCRecoveryAdapter {
                     destination: IPCApprovalPreviewText.destination(
                         "Pane", title: names.panes[target.paneId], id: target.paneId),
                     summary: state == .incompatibleDaemon ? "Restart incompatible terminal" : "Restore terminal",
-                    stopsLiveDaemon: legacy != nil))
+                    stopsLiveDaemon: legacy != nil, targetPaneId: target.paneId,
+                    workspaceName: names.workspaces[workspaceId]))
         }
         return IPCPreparedAction(targets: previews) {
             await applyReviewedPanes(frozen, allowLiveDaemonStop: parameters.allowLiveDaemonStop)

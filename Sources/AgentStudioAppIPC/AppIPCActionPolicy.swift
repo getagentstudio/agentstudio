@@ -131,25 +131,31 @@ package struct AppIPCActionPolicy: Sendable {
             }
         let labels = await (queryPort as? any AppIPCApprovalTargetLabeling)?.approvalTargetLabels(
             paneIds: request.resolvedPaneIds, workspaceIds: workspaceIds)
-        let destinations: [String]
+        let destinations: [(label: String, paneId: UUID?)]
         if !request.resolvedPaneIds.isEmpty {
             destinations = request.resolvedPaneIds.map {
-                IPCApprovalPreviewText.destination("Pane", title: labels?.panes[$0], id: $0)
+                (IPCApprovalPreviewText.destination("Pane", title: labels?.panes[$0], id: $0), $0)
             }
         } else if case .workspace(let workspaceId) = scope {
             destinations = [
-                IPCApprovalPreviewText.destination("Workspace", title: labels?.workspaces[workspaceId], id: workspaceId)
+                (
+                    IPCApprovalPreviewText.destination(
+                        "Workspace", title: labels?.workspaces[workspaceId], id: workspaceId), nil
+                )
             ]
         } else {
-            destinations = ["All workspaces"]
+            destinations = [("All workspaces", nil)]
         }
         let summary =
             input.terminalSendInput.map(IPCApprovalPreviewText.terminalInput)
             ?? request.commandId ?? request.methodName
+        let workspaceName = workspaceIds.count == 1 ? workspaceIds.first.flatMap { labels?.workspaces[$0] } : nil
         return .init(
             defaultScope: scope, offersWholeAppScope: workspaceIds.count != 1,
             actions: destinations.map {
-                IPCApprovalActionPreview(method: request.methodName, destination: $0, summary: summary)
+                IPCApprovalActionPreview(
+                    method: request.methodName, destination: $0.label, summary: summary,
+                    targetPaneId: $0.paneId, workspaceName: workspaceName)
             })
     }
 }

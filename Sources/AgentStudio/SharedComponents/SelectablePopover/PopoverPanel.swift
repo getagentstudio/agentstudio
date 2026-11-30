@@ -10,6 +10,7 @@ package struct PopoverPanel<Content: View, Header: View, Footer: View>: View {
     private let height: PopoverPanelHeight
     private let contentSpacing: CGFloat
     private let centersContent: Bool
+    private let tracksContentHeight: Bool
     private struct RegionGeometry: Equatable {
         let height: CGFloat
         let opening: UInt64
@@ -36,7 +37,7 @@ package struct PopoverPanel<Content: View, Header: View, Footer: View>: View {
         content: Content, header: Header?, footer: Footer?, width: CGFloat?, height: PopoverPanelHeight,
         contentSpacing: CGFloat, separatesFooter: Bool, identifier: String?,
         onHeightWrite: (@MainActor (PaneContextPopoverHeightWrite) -> Void)?,
-        openingContentIsReady: Bool = true, centersContent: Bool = false
+        openingContentIsReady: Bool = true, centersContent: Bool = false, tracksContentHeight: Bool = false
     ) {
         self.content = content
         self.header = header
@@ -45,6 +46,7 @@ package struct PopoverPanel<Content: View, Header: View, Footer: View>: View {
         self.height = height
         self.contentSpacing = contentSpacing
         self.centersContent = centersContent
+        self.tracksContentHeight = tracksContentHeight
         self.openingContentIsReady = openingContentIsReady
         self.separatesFooter = separatesFooter
         self.identifier = identifier
@@ -56,14 +58,15 @@ package struct PopoverPanel<Content: View, Header: View, Footer: View>: View {
         contentSpacing: CGFloat = AppStyles.Components.PopoverPanel.sectionSpacing,
         separatesFooter: Bool = true, identifier: String? = nil,
         onHeightWrite: (@MainActor (PaneContextPopoverHeightWrite) -> Void)? = nil,
-        openingContentIsReady: Bool = true, centersContent: Bool = false,
+        openingContentIsReady: Bool = true, centersContent: Bool = false, tracksContentHeight: Bool = false,
         @ViewBuilder header: () -> Header, @ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer
     ) {
         self.init(
             content: content(), header: header(), footer: footer(), width: width, height: height,
             contentSpacing: contentSpacing, separatesFooter: separatesFooter, identifier: identifier,
             onHeightWrite: onHeightWrite,
-            openingContentIsReady: openingContentIsReady, centersContent: centersContent)
+            openingContentIsReady: openingContentIsReady, centersContent: centersContent,
+            tracksContentHeight: tracksContentHeight)
     }
 
     package var body: some View {
@@ -178,7 +181,7 @@ package struct PopoverPanel<Content: View, Header: View, Footer: View>: View {
     }
 
     private func captureOpeningHeight(maximumHeight: CGFloat) {
-        guard isMounted, openingHeight == nil, let rowsGeometry,
+        guard !tracksContentHeight, isMounted, openingHeight == nil, let rowsGeometry,
             rowsGeometry.opening == openingSequence, rowsGeometry.openingContentIsReady, rowsHeight > 0,
             header.map({ _ in headerGeometry?.opening == openingSequence && headerHeight > 0 }) ?? true,
             footer.map({ _ in footerGeometry?.opening == openingSequence && footerHeight > 0 }) ?? true

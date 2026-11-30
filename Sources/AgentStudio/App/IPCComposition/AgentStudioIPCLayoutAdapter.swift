@@ -59,12 +59,17 @@ struct AgentStudioIPCLayoutAdapter: AppIPCLayoutPort, @unchecked Sendable {
         guard let placement = coordinator.reviewedTerminalLaunchPlacement(parameters.placement) else {
             return IPCPreparedPaneStart(targets: []) { .refused(reason: .targetNotFound) }
         }
-        let destination = reviewedLaunchDestination(placement)
+        let workspaceName = workspaceStore.programmaticControlTargetNames(
+            paneIds: [], workspaceIds: [placement.workspaceId]
+        ).workspaces[placement.workspaceId]
+        let destination = reviewedLaunchDestination(placement, workspaceName: workspaceName)
         let summary = await IPCApprovalPreviewText.paneLaunch(
             parameters.launch, argv: launch.argv, workingDirectory: launch.cwd.path)
         let target = IPCReviewedActionTarget(
             workspaceId: placement.workspaceId, targetId: placement.destinationId,
-            preview: .init(method: "pane.start", destination: destination, summary: summary))
+            preview: .init(
+                method: "pane.start", destination: destination, summary: summary,
+                targetPaneId: nil, workspaceName: workspaceName))
         return IPCPreparedPaneStart(targets: [target]) {
             let unavailable = IPCPaneStartResult.failed(reason: .executionFailed)
             return await executor.executeExplicitTerminalAction(unavailable: unavailable) { coordinator in
@@ -75,10 +80,9 @@ struct AgentStudioIPCLayoutAdapter: AppIPCLayoutPort, @unchecked Sendable {
         }
     }
 
-    private func reviewedLaunchDestination(_ placement: ExplicitTerminalPlacement) -> String {
-        let names = workspaceStore.programmaticControlTargetNames(paneIds: [], workspaceIds: [placement.workspaceId])
+    private func reviewedLaunchDestination(_ placement: ExplicitTerminalPlacement, workspaceName: String?) -> String {
         let workspace = IPCApprovalPreviewText.destination(
-            "Workspace", title: names.workspaces[placement.workspaceId], id: placement.workspaceId)
+            "Workspace", title: workspaceName, id: placement.workspaceId)
         switch placement {
         case .newTab:
             return "New tab in \(workspace)"

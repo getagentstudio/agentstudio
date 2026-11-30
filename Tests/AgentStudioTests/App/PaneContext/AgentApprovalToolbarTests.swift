@@ -1,366 +1,238 @@
 import AgentStudioCore
-import AgentStudioIPCTransport
 import AgentStudioInfrastructure
 import AgentStudioProgrammaticControl
 import AgentStudioSharedComponents
+import AgentStudioTestSupport
 import AppKit
 import SwiftUI
 import Testing
 
 @testable import AgentStudio
-@testable import AgentStudioAppIPC
 
 @MainActor
 @Suite("Native agent approvals toolbar", .serialized)
 struct AgentApprovalToolbarTests {
-    enum Review: CaseIterable, Sendable {
-        case approveOnce
-        case deny
-        case workspaceGrant
-        case appGrant
-    }
+    private let toolbarId = "agentApprovalsToolbarControl"
 
-    @Test("The toolbar popover sends the clicked decision for a pane-less request", arguments: Review.allCases)
-    func popoverSubmitsScopedDecision(review: Review) throws {
-        let workspaceId = UUIDv7.generate()
-        let prompt = makePrompt(scope: .workspace(workspaceId), offersWholeAppScope: true)
-        var submitted: (UUID, IPCApprovalDecision)?
-        let card = popover(prompt) { requestId, decision in submitted = (requestId, decision) }
-
-        try withMounted(card) { host in
-            let control: AgentApprovalControl
-            let expected: IPCApprovalDecision
-            switch review {
-            case .approveOnce:
-                control = .approveOnce
-                expected = .approveOnce
-            case .deny:
-                control = .deny
-                expected = .deny(reason: nil)
-            case .workspaceGrant:
-                control = .allowForWindow
-                expected = .allowForWindow(durationSeconds: 300, scope: .workspace(workspaceId))
-            case .appGrant:
-                try press(.allWorkspaces, in: host)
-                control = .allowForWindow
-                expected = .allowForWindow(durationSeconds: 300, scope: .app)
-            }
-
-            try press(control, in: host)
-
-            let (requestId, decision) = try #require(submitted)
-            #expect(requestId == prompt.requestId)
-            #expect(decision == expected)
-        }
-    }
-
-    @Test("A single-workspace request keeps the timed grant in that workspace")
-    func singleWorkspaceDoesNotOfferAppScope() throws {
-        let workspaceId = UUIDv7.generate()
-        let prompt = makePrompt(scope: .workspace(workspaceId), offersWholeAppScope: false)
-        var decision: IPCApprovalDecision?
-
-        try withMounted(popover(prompt) { _, submitted in decision = submitted }) { host in
-            #expect(button(.allWorkspaces, in: host) == nil)
-            try press(.allowForWindow, in: host)
-            #expect(decision == .allowForWindow(durationSeconds: 300, scope: .workspace(workspaceId)))
-        }
-    }
-
-    @Test("The toolbar popover keeps the typed input and full launch visible in its scrollable layout")
-    func popoverWrapsActionDetails() async throws {
-        let paneId = UUIDv7.generate()
-        let workspaceId = UUIDv7.generate()
-        let terminalTail = "; printf 'approval-tail'"
-        let terminal = IPCApprovalPreviewText.terminalInput(
-            String(repeating: "long terminal input ", count: 160) + terminalTail + "\n")
-        let argument = String(repeating: "long launch argument ", count: 8) + "last"
-        let launch = await IPCApprovalPreviewText.paneLaunch(
-            .command(executable: "/bin/sh", args: ["-c", argument]),
-            argv: ["/bin/sh", "-c", argument], workingDirectory: "/tmp/Reviewed Project")
-        let paneLabel = "Pane Build Logs · \(paneId.uuidString.suffix(8))"
-        let workspaceLabel = "New tab in Workspace Reviewed Project · \(workspaceId.uuidString.suffix(8))"
-        let prompt = SidebarPendingApprovalPresentation(
-            requestId: UUIDv7.generate(), requesterLabel: "Claimed codex · pid 123",
-            defaultScope: .workspace(workspaceId),
-            offersWholeAppScope: false,
-            actions: [
-                .init(method: "terminal.send", destination: paneLabel, summary: terminal, stopsLiveDaemon: false),
-                .init(method: "pane.start", destination: workspaceLabel, summary: launch, stopsLiveDaemon: false),
-            ])
-
-        var decision: IPCApprovalDecision?
-        let card = popover(prompt) { _, submitted in decision = submitted }
-        try withMounted(card) { host in
-
-            let needsYou = try #require(label("agent-approvals.needs-you", in: host))
-            #expect(needsYou.accessibilityLabel() == "Needs you, 1")
-            let requester = try #require(label("agent-approvals.requester", in: host))
-            #expect(requester.accessibilityLabel() == "Claimed codex · pid 123")
-            let input = try #require(label("agent-approvals.action-summary.0", in: host))
-            let pane = try #require(label("agent-approvals.action-destination.0", in: host))
-            let command = try #require(label("agent-approvals.action-summary.1", in: host))
-            let workspace = try #require(label("agent-approvals.action-destination.1", in: host))
-            let scrollView = try #require(input.enclosingScrollView)
-            let document = try #require(scrollView.documentView)
-            #expect(input.accessibilityLabel() == "1. \(terminal)")
-            #expect(input.accessibilityLabel()?.contains(terminalTail) == true)
-            #expect(pane.accessibilityLabel() == paneLabel)
-            #expect(command.accessibilityLabel() == "2. \(launch)")
-            #expect(workspace.accessibilityLabel() == workspaceLabel)
-            #expect(document.bounds.height > scrollView.contentView.bounds.height)
-            #expect(scrollView.contentView.bounds.height <= AppStyles.Components.PaneContext.popoverMaximumHeight)
-            #expect(input.bounds.width > 0)
-            #expect(input.bounds.width <= AppStyles.Components.PaneContext.messagesPopoverIdealWidth)
-            #expect(command.bounds.width > 0)
-            #expect(command.bounds.width <= AppStyles.Components.PaneContext.messagesPopoverIdealWidth)
-            let deny = try #require(button(.deny, in: host))
-            #expect(deny.enclosingScrollView == nil)
-            try press(.deny, in: host)
-            #expect(decision == .deny(reason: nil))
-        }
-    }
-
-    @Test("The toolbar bell reports its pending badge and highlights for active access")
-    func toolbarShowsPendingCountAndActiveAccess() throws {
+    @Test("Spot 1 preserves its width and disables pressing the idle flag")
+    func idleFlagCannotOpenAndKeepsItsSlot() async throws {
         let presentation = AgentApprovalPresentationAtom()
-        let toolbar = AgentApprovalToolbarControl(presentation: presentation, actions: actions())
-        let approval = makePrompt(scope: .app, offersWholeAppScope: true)
+        let request = makeRequest()
+        let prepared = await model(requests: [request])
+        try await withToolbar(presentation) { native in
+            let flag = try #require(native.find(toolbarId) as? AccessibilityPressBridgeView)
+            let idleWidth = flag.frame.width
+            #expect(idleWidth > 0)
+            #expect(flag.accessibilityValue() == nil)
+            #expect(!flag.isAccessibilityEnabled())
+            #expect(!flag.accessibilityPerformPress())
+            native.layout()
+            #expect(native.find("agent-approvals.popover") == nil)
 
-        try withMounted(toolbar) { host in
-            let bell = try #require(find(identifier: "agentApprovalsToolbarControl", in: host))
-            #expect(bell.accessibilityLabel() == "Agent approvals")
-            #expect(bell.accessibilityValue() == nil)
-            #expect(!bell.isAccessibilitySelected())
-        }
-        presentation.apply(
-            .init(
-                pendingApprovals: [approval, makePrompt(scope: .app, offersWholeAppScope: true)],
-                activeGrants: [], recentNotices: []))
-        try withMounted(toolbar) { host in
-            let bell = try #require(find(identifier: "agentApprovalsToolbarControl", in: host))
-            #expect(bell.accessibilityValue() as? String == "2 pending")
-            #expect(!bell.isAccessibilitySelected())
-        }
-        presentation.apply(.init(pendingApprovals: [], activeGrants: [makeGrant()], recentNotices: []))
-        try withMounted(toolbar) { host in
-            let bell = try #require(find(identifier: "agentApprovalsToolbarControl", in: host))
-            #expect(bell.accessibilityValue() == nil)
-            #expect(bell.isAccessibilitySelected())
+            presentation.apply(prepared)
+            native.layout()
+            let activeFlag = try #require(native.find(toolbarId) as? AccessibilityPressBridgeView)
+            #expect(activeFlag.frame.width == idleWidth)
+            #expect(activeFlag.accessibilityValue() as? String == "1")
+            #expect(activeFlag.isAccessibilityEnabled())
+            try native.press(toolbarId)
+            native.layout()
+            #expect(native.find("agent-approvals.popover") != nil)
         }
     }
 
-    @Test("The toolbar bell opens the native empty popover")
-    func bellOpensPopover() async throws {
-        let surface = PaneContextNativePopoverWindow(
-            preparedRoot: AnyView(
-                AgentApprovalToolbarControl(presentation: AgentApprovalPresentationAtom(), actions: actions())))
-        do {
-            try surface.press("agentApprovalsToolbarControl")
-            surface.layout()
-            let empty = try #require(surface.find("agent-approvals.empty") as? any NSAccessibilityProtocol)
-            #expect(empty.accessibilityLabel() == "No notifications yet")
-            #expect(surface.popoverWindow != nil)
-            try await surface.close()
-        } catch {
-            try? await surface.close()
-            throw error
-        }
-    }
-
-    @Test("The same popover switches pending requests and keeps Revoke available")
-    func requestSwitchAndRevoke() async throws {
-        let first = makePrompt(scope: .app, offersWholeAppScope: true)
-        let second = makePrompt(scope: .app, offersWholeAppScope: true)
-        let grant = makeGrant()
+    @Test("The inline timed approval offers direct approve, deny and workspace grant")
+    func inlineDecisionButtonsSubmitReviewedScope() async throws {
+        let request = makeRequest()
         let presentation = AgentApprovalPresentationAtom()
-        presentation.apply(.init(pendingApprovals: [first, second], activeGrants: [grant], recentNotices: []))
-        var approved: UUID?
-        var revoked: UUID?
-        let popup = AgentApprovalsPopover(
-            presentation: presentation,
-            actions: actions(submitDecision: { id, _ in approved = id }, revokeGrant: { id in revoked = id }))
-        let surface = PaneContextNativePopoverWindow(preparedRoot: AnyView(popup), viewportWidth: 480, isCard: true)
-        do {
-            try surface.press("agent-approvals.request.2")
-            surface.layout()
-            try surface.press("agent-approvals.approve-once")
-            #expect(approved == second.requestId)
-
-            let grantId = grant.grantId.uuidString
-            let active = try #require(surface.find("agent-approvals.active-access") as? NSView)
-            #expect(active.accessibilityLabel() == "Active access, 1")
-            let countdown = try #require(surface.find("agent-approvals.countdown.\(grantId)") as? NSView)
-            #expect(countdown.accessibilityLabel()?.hasPrefix("Expires at ") == true)
-            #expect(countdown.bounds.width > 0)
-            let scope = surface.find("agent-approvals.grant-scope.\(grantId)") as? any NSAccessibilityProtocol
-            #expect(scope?.accessibilityLabel() == "All workspaces")
-            try surface.press("agent-approvals.revoke.\(grantId)")
-            #expect(revoked == grant.grantId)
-            try await surface.close()
-        } catch {
-            try? await surface.close()
-            throw error
-        }
-    }
-
-    @Test("Recent notices show readable batch outcomes and clear to the popover empty state")
-    func noticesAreReadableAndDismissToEmpty() async throws {
-        let requestId = UUIDv7.generate()
-        let correlationId = UUIDv7.generate()
-        let paneId = UUIDv7.generate()
-        let entries: [IPCActionEntryOutcome] = [
-            .applied(summary: "Sent input to Build Logs", createdPaneId: nil),
-            .restored(paneId: paneId, scrollbackReplayed: true, resumedTool: "codex"),
-            .skippedStale(targetId: paneId.uuidString, reason: .targetStale),
-            .dependencySkipped(dependsOnStep: 3),
-        ]
-        let payload = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(entries))
-        let notice = AgentStudioIPCApprovalProjection.notice(
-            .receipt(
-                .init(
-                    requestId: requestId, correlationId: correlationId, result: payload,
-                    grantExpiresAt: nil, sessionGrantToken: nil)))
-        let presentation = AgentApprovalPresentationAtom()
-        presentation.apply(.init(pendingApprovals: [], activeGrants: [], recentNotices: [notice]))
-        let surface = PaneContextNativePopoverWindow(
-            preparedRoot: AnyView(
-                AgentApprovalsPopover(
-                    presentation: presentation, actions: actions(dismissAllNotices: { presentation.apply(.empty) }))),
-            viewportWidth: 480, isCard: true)
-        do {
-            let noticeLabels = surface.labels()
-            #expect(noticeLabels.contains("Recent, 1"))
-            #expect(noticeLabels.contains("4 action results"))
-            #expect(noticeLabels.contains("Step 1 · Applied · Sent input to Build Logs"))
+        presentation.apply(await model(requests: [request]))
+        var submissions: [IPCApprovalDecision] = []
+        try await withToolbar(
+            presentation, actions: makeActions(submit: { _, decision in submissions.append(decision) })
+        ) { native in
+            try native.press(toolbarId)
+            native.layout()
+            try native.press(control(.approveOnce, request))
+            try native.press(control(.allowForWindow, request))
+            try native.press(control(.deny, request))
+            guard case .workspace(let workspaceId) = request.defaultScope else { return }
             #expect(
-                noticeLabels.contains(
-                    "Step 2 · Restored · …\(paneId.uuidString.suffix(8)) · Scrollback replayed · Resumed codex"))
-            #expect(noticeLabels.contains("Step 3 · Skipped stale · Target changed · …\(paneId.uuidString.suffix(8))"))
-            #expect(noticeLabels.contains("Step 4 · Dependency skipped · Depends on step 3"))
-            for identifier in [requestId, correlationId, paneId] {
-                #expect(!noticeLabels.contains { $0.contains(identifier.uuidString) })
-            }
-            try surface.press("agent-approvals.dismiss-all-notices")
-            surface.layout()
-            let empty = try #require(surface.find("agent-approvals.empty") as? any NSAccessibilityProtocol)
-            #expect(empty.accessibilityLabel() == "No notifications yet")
-            #expect(surface.find("agent-approvals.dismiss-all-notices") == nil)
-            try await surface.close()
-        } catch {
-            try? await surface.close()
-            throw error
+                submissions == [
+                    .approveOnce, .allowForWindow(durationSeconds: 300, scope: .workspace(workspaceId)),
+                    .deny(reason: nil),
+                ])
         }
     }
 
-    @Test("The mounted approvals popover grows when Recent increases from one to three notices")
-    func mountedPopoverGrowsWithRecentNotices() throws {
-        let notices = ["Started Build Logs", "Started Spot 1 Node fixture", "Approval cancelled"].map { title in
-            SidebarActionNotice(id: UUIDv7.generate(), correlationId: UUIDv7.generate(), title: title)
-        }
+    @Test("New resolved rows resize the open panel without erasing its reason, scope or detail state")
+    func livePublicationPreservesDraft() async throws {
+        let request = makeRequest()
         let presentation = AgentApprovalPresentationAtom()
-        let grant = makeGrant()
-        presentation.apply(.init(pendingApprovals: [], activeGrants: [grant], recentNotices: [notices[0]]))
+        presentation.apply(await model(requests: [request]))
+        let notice = SidebarActionNotice(
+            id: UUIDv7.generate(), correlationId: UUIDv7.generate(), title: "Approval denied",
+            createdAt: .now)
+        let updated = await model(requests: [request], notices: [notice])
+        var submissions: [IPCApprovalDecision] = []
+        try await withToolbar(
+            presentation, actions: makeActions(submit: { _, decision in submissions.append(decision) })
+        ) { native in
+            try native.press(toolbarId)
+            native.layout()
+            try native.typeText(placeholder: "", value: "Wait for review")
+            try native.press(control(.allWorkspaces, request))
+            try native.press(control(.showDetails, request))
+            native.layout()
+            let panel = try #require(native.find("agent-approvals.popover") as? NSView)
+            let openingHeight = panel.bounds.height
 
-        try withMounted(AgentApprovalsPopover(presentation: presentation, actions: actions())) { host in
-            let panel = try #require(label("agent-approvals.popover", in: host))
-            let initialHeight = panel.bounds.height
-            try #require(initialHeight > 0)
-            try #require(initialHeight < AppStyles.Components.PaneContext.popoverMaximumHeight)
+            presentation.apply(updated)
+            native.layout()
 
-            presentation.apply(.init(pendingApprovals: [], activeGrants: [grant], recentNotices: notices))
-            host.layoutSubtreeIfNeeded()
-            host.displayIfNeeded()
-
-            let recent = try #require(label("agent-approvals.recent", in: host))
-            try #require(recent.accessibilityLabel() == "Recent, 3")
-            let updatedPanel = try #require(label("agent-approvals.popover", in: host))
-            #expect(updatedPanel.bounds.height > initialHeight)
-            #expect(updatedPanel.bounds.height <= AppStyles.Components.PaneContext.popoverMaximumHeight)
+            #expect(native.find("agent-approvals.detail") != nil)
+            #expect(
+                panel.bounds.height > openingHeight
+                    || panel.bounds.height == AppStyles.Components.PaneContext.popoverMaximumHeight)
+            try native.press(control(.deny, request))
+            try native.press(control(.allowForWindow, request))
+            #expect(
+                submissions == [
+                    .deny(reason: "Wait for review"), .allowForWindow(durationSeconds: 300, scope: .app),
+                ])
         }
     }
 
-    private func popover(
-        _ prompt: SidebarPendingApprovalPresentation,
-        onDecision: @escaping @MainActor (UUID, IPCApprovalDecision) -> Void
-    ) -> AgentApprovalsPopover {
-        let atom = AgentApprovalPresentationAtom()
-        atom.apply(.init(pendingApprovals: [prompt], activeGrants: [], recentNotices: []))
-        return AgentApprovalsPopover(presentation: atom, actions: actions(submitDecision: onDecision))
+    @Test("Show and Hide details use the shared reading pane with the full safe shell preview")
+    func detailsRevealUnclippedEscapedPayload() async throws {
+        let input = String(repeating: "printf \"hello\" | cat -n; ", count: 12) + "printf 'the tail'\n"
+        let request = makeRequest(input: input)
+        let presentation = AgentApprovalPresentationAtom()
+        presentation.apply(await model(requests: [request]))
+        try await withToolbar(presentation) { native in
+            try native.press(toolbarId)
+            native.layout()
+            #expect(native.find("agent-approvals.full-preview.0") == nil)
+            try native.press(control(.showDetails, request))
+            native.layout()
+            let preview = try #require(native.find("agent-approvals.full-preview.0") as? NSView)
+            #expect(preview.accessibilityLabel() == String(input.dropLast()) + "\\n")
+            #expect(preview.enclosingScrollView != nil)
+            try native.press(control(.hideDetails, request))
+            native.layout()
+            #expect(native.find("agent-approvals.full-preview.0") == nil)
+        }
     }
 
-    private func actions(
-        submitDecision: @escaping @MainActor (UUID, IPCApprovalDecision) -> Void = { _, _ in },
-        revokeGrant: @escaping @MainActor (UUID) -> Void = { _ in },
-        dismissAllNotices: @escaping @MainActor () -> Void = {}
-    ) -> AgentApprovalToolbarActions {
-        .init(submitDecision: submitDecision, revokeGrant: revokeGrant, dismissAllNotices: dismissAllNotices)
+    @Test("A grant alone enables Spot 1 and Revoke reaches the matching grant")
+    func activeGrantUsesFlagAndNativeRevoke() async throws {
+        let presentation = AgentApprovalPresentationAtom()
+        let grant = SidebarActiveGrantPresentation(
+            grantId: UUIDv7.generate(), requesterLabel: "Claimed codex · pid 123", scope: .workspace(UUIDv7.generate()),
+            grantedAt: .now, expiresAt: Date().addingTimeInterval(300), workspaceName: "Build Logs")
+        let notice = SidebarActionNotice(
+            id: UUIDv7.generate(), correlationId: UUIDv7.generate(), title: "Restored Build Logs",
+            entries: ["Approved once"], createdAt: .now)
+        let prepared = await model(grants: [grant], notices: [notice])
+        #expect(prepared.grants.first?.title == "5-min grant · Workspace: Build Logs")
+        presentation.apply(prepared)
+        var revoked: UUID?
+        var cleared = false
+        try await withToolbar(
+            presentation, actions: makeActions(revoke: { revoked = $0 }, clear: { cleared = true })
+        ) { native in
+            let flag = try #require(native.find(toolbarId) as? AccessibilityPressBridgeView)
+            #expect(flag.accessibilityValue() as? String == "5m")
+            try native.press(toolbarId)
+            native.layout()
+            try native.press(AgentApprovalControl.revoke.presentation.identifier(in: grant.grantId.uuidString))
+            try native.press(AgentApprovalControl.dismissAllNotices.presentation.identifier)
+            #expect(revoked == grant.grantId)
+            #expect(cleared)
+        }
     }
 
-    private func makeGrant() -> SidebarActiveGrantPresentation {
+    @Test("The shell display recognizes tokens without dropping their original characters")
+    func highlightsShellWithoutRewritingIt() {
+        let shell = #"printf -v "x | y" | cat -n >> 'out file'"#
+        let tokens = ApprovalShellHighlight.tokens(shell)
+        #expect(tokens.map(\.text).joined() == shell)
+        #expect(tokens.filter { $0.kind == .command }.map(\.text) == ["printf", "cat"])
+        #expect(tokens.filter { $0.kind == .quoted }.map(\.text) == [#""x | y""#, "'out file'"])
+        #expect(tokens.filter { $0.kind == .flag }.map(\.text) == ["-v", "-n"])
+        #expect(tokens.filter { $0.kind == .shellOperator }.map(\.text) == ["|", ">>"])
+    }
+
+    @Test("A finished or idle presentation does not schedule countdown wakes")
+    func deadlineClockStopsWhenNoTimeoutRemains() async {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let grant = SidebarActiveGrantPresentation(
+            grantId: UUIDv7.generate(), requesterLabel: "Claimed codex · pid 123", scope: .app,
+            grantedAt: now, expiresAt: now.addingTimeInterval(2))
+        let prepared = await model(grants: [grant])
+        let clock = TestPushClock()
+        var labels: [String] = []
+        await prepared.timing.publish(
+            clock: clock, wallNow: { now },
+            apply: { update in
+                if let remaining = update.remaining[grant.grantId] {
+                    labels.append(remaining)
+                    clock.advance(by: .seconds(1))
+                }
+            })
+        #expect(labels == ["2s", "1s", "0s"])
+
+        var idleUpdates: [ApprovalsTimeLabels] = []
+        await ApprovalsPopoverModel.empty.timing.publish(
+            clock: clock, wallNow: { now }, apply: { idleUpdates.append($0) })
+        #expect(idleUpdates == [.empty])
+    }
+
+    private func makeRequest(input: String = "printf 'ok'\n") -> SidebarPendingApprovalPresentation {
         let now = Date()
         return .init(
-            grantId: UUIDv7.generate(), requesterLabel: "Claimed codex · pid 123", scope: .app,
-            grantedAt: now, expiresAt: now.addingTimeInterval(300))
-    }
-
-    private func makePrompt(
-        scope: SidebarApprovalScope, offersWholeAppScope: Bool
-    ) -> SidebarPendingApprovalPresentation {
-        SidebarPendingApprovalPresentation(
-            requestId: UUIDv7.generate(), requesterLabel: "Claimed codex · pid 123", defaultScope: scope,
-            offersWholeAppScope: offersWholeAppScope,
+            requestId: UUIDv7.generate(), requesterLabel: "Claimed codex · pid 123",
+            defaultScope: .workspace(UUIDv7.generate()), offersWholeAppScope: true,
             actions: [
-                .init(method: "pane.restore", destination: "Pane A", summary: "Restore pane", stopsLiveDaemon: true)
-            ])
+                .init(
+                    method: "terminal.send", destination: "Build Logs (1234ABCD)",
+                    summary: IPCApprovalPreviewText.terminalInput(input), targetPaneId: UUIDv7.generate())
+            ], createdAt: now, expiresAt: now.addingTimeInterval(120))
     }
 
-    private func withMounted<Content: View>(_ content: Content, assertions: (NSView) throws -> Void) throws {
-        let host = NSHostingView(rootView: content)
-        host.frame = CGRect(x: 0, y: 0, width: 480, height: 500)
-        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        window.makeKeyAndOrderFront(nil)
-        defer {
-            window.contentView = nil
-            window.close()
-        }
-        host.layoutSubtreeIfNeeded()
-        host.displayIfNeeded()
-        try assertions(host)
+    private func model(
+        requests: [SidebarPendingApprovalPresentation] = [],
+        grants: [SidebarActiveGrantPresentation] = [],
+        notices: [SidebarActionNotice] = []
+    ) async -> ApprovalsPopoverModel {
+        await ApprovalsPopoverModel.prepare(
+            .init(pendingApprovals: requests, activeGrants: grants, recentNotices: notices))
     }
 
-    private func press(_ control: AgentApprovalControl, in root: NSView, scope: String? = nil) throws {
-        let button = try #require(button(control, in: root, scope: scope), "Missing control: \(control.rawValue)")
-        #expect(button.accessibilityLabel() == control.presentation.label)
-        try #require(button.accessibilityPerformPress())
+    private func control(_ action: AgentApprovalControl, _ request: SidebarPendingApprovalPresentation) -> String {
+        action.presentation.identifier(in: request.requestId.uuidString)
     }
 
-    private func button(
-        _ control: AgentApprovalControl, in root: NSView, scope: String? = nil
-    ) -> AccessibilityPressBridgeView? {
-        let identifier = control.presentation.identifier(in: scope)
-        return find(identifier: identifier, in: root)
+    private func makeActions(
+        submit: @escaping @MainActor (UUID, IPCApprovalDecision) -> Void = { _, _ in },
+        revoke: @escaping @MainActor (UUID) -> Void = { _ in },
+        clear: @escaping @MainActor () -> Void = {}
+    ) -> AgentApprovalToolbarActions {
+        .init(submitDecision: submit, revokeGrant: revoke, dismissAllNotices: clear)
     }
 
-    private func find(identifier: String, in view: NSView) -> AccessibilityPressBridgeView? {
-        if let button = view as? AccessibilityPressBridgeView, button.accessibilityIdentifier() == identifier {
-            return button
+    private func withToolbar(
+        _ presentation: AgentApprovalPresentationAtom, actions: AgentApprovalToolbarActions? = nil,
+        _ check: (PaneContextNativePopoverWindow) throws -> Void
+    ) async throws {
+        let root = AgentApprovalToolbarControl(
+            presentation: presentation, actions: actions ?? makeActions(), octiconLoader: makeTestOcticonLoader())
+        let native = PaneContextNativePopoverWindow(preparedRoot: AnyView(root), viewportWidth: 840)
+        do {
+            try check(native)
+        } catch {
+            try? await native.close()
+            throw error
         }
-        for child in view.subviews {
-            if let button = find(identifier: identifier, in: child) { return button }
-        }
-        return nil
-    }
-
-    private func label(_ identifier: String, in view: NSView) -> AccessibilityLabelBridgeView? {
-        if let label = view as? AccessibilityLabelBridgeView, label.accessibilityIdentifier() == identifier {
-            return label
-        }
-        for child in view.subviews {
-            if let label = label(identifier, in: child) { return label }
-        }
-        return nil
+        try await native.close()
     }
 }

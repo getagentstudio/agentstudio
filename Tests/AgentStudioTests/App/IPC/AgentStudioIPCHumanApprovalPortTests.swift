@@ -25,16 +25,16 @@ struct AgentStudioIPCHumanApprovalPortTests {
 
         updates.replacePending([prompt])
         updates.replaceGrants([grant])
-        updates.append(dismissed)
+        updates.settle(dismissed)
         updates.clearNotices()
-        updates.append(subsequent)
+        updates.settle(subsequent)
         updates.finish()
 
         let presentation = AgentApprovalPresentationAtom()
         await updates.publishSnapshots { presentation.apply($0) }
 
-        #expect(presentation.snapshot.pendingApprovals == [prompt])
-        #expect(presentation.snapshot.activeGrants == [grant])
-        #expect(presentation.snapshot.recentNotices == [subsequent])
+        #expect(presentation.snapshot.requests.map(\.id) == [prompt.requestId])
+        #expect(presentation.snapshot.grants.map(\.id) == [grant.grantId])
+        #expect(presentation.snapshot.resolved.map(\.id) == [subsequent.id])
     }
 }

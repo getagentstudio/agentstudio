@@ -542,7 +542,8 @@ class PaneTabViewController: NSViewController, NSPopoverDelegate, WorkspaceComma
                 if let agentApprovalToolbarActions {
                     AnyView(
                         AgentApprovalToolbarControl(
-                            presentation: atom(\.agentApprovalPresentation), actions: agentApprovalToolbarActions))
+                            presentation: atom(\.agentApprovalPresentation), actions: agentApprovalToolbarActions,
+                            octiconLoader: octiconLoader))
                 } else {
                     AnyView(EmptyView())
                 }

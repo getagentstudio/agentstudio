@@ -14,6 +14,25 @@ package struct AskChoiceModel: Sendable, Equatable {
 }
 
 package enum AskFormModel: Sendable, Equatable {
+    package enum TimedApprovalSelection: Sendable { case approveOnce, allowForWindow, deny }
+
+    package struct TimedApprovalReview: Sendable, Equatable {
+        package let approveOnce: PaneContextControlModel
+        package let allowForWindow: PaneContextControlModel
+        package let deny: PaneContextControlModel
+        package let reason: PaneContextControlModel
+
+        package init(
+            approveOnce: PaneContextControlModel, allowForWindow: PaneContextControlModel,
+            deny: PaneContextControlModel, reason: PaneContextControlModel
+        ) {
+            self.approveOnce = approveOnce
+            self.allowForWindow = allowForWindow
+            self.deny = deny
+            self.reason = reason
+        }
+    }
+
     case approval(approve: PaneContextControlModel, deny: PaneContextControlModel, reason: PaneContextControlModel)
     case choice(options: [AskChoiceModel], presentation: AskChoicePresentation)
     case freeText(placeholder: String?)
