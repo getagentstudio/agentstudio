@@ -68,7 +68,9 @@ struct ProcessChainReadingTests {
 
     @Test(
         "one macOS sh trampoline wrapper preserves provider election",
-        arguments: ["sh", "bash", "dash"], [ChainCase.directCodex, .directClaude, .directCursor, .cursorAgentAlias])
+        arguments: ["sh", "bash", "dash"],
+        [ChainCase.directCodex, .directClaude, .directCursor, .cursorAgentAlias, .directAgy, .antigravityAlias]
+    )
     func hookScriptTrampolineShells(shellName: String, chainCase: ChainCase) throws {
         // Arrange: the wrapper name is a kernel fact, independent of argv0.
         let fixture = ChainTableFixture(chainCase: chainCase)
@@ -87,7 +89,7 @@ struct ProcessChainReadingTests {
 
     @Test(
         "non-trampoline wrappers remain unrecognized",
-        arguments: ["python3", "zsh"], [ChainCase.directCodex, .directClaude])
+        arguments: ["python3", "zsh"], [ChainCase.directCodex, .directClaude, .directAgy])
     func rejectsNonTrampolineWrapper(wrapperName: String, chainCase: ChainCase) throws {
         let fixture = ChainTableFixture(chainCase: chainCase)
         var table = try hookScriptTable(fixture)
@@ -102,7 +104,7 @@ struct ProcessChainReadingTests {
 
     @Test(
         "a second trampoline shell is not skipped",
-        arguments: ["sh", "bash", "dash"], [ChainCase.directCodex, .directClaude])
+        arguments: ["sh", "bash", "dash"], [ChainCase.directCodex, .directClaude, .directAgy])
     func rejectsSecondTrampolineShell(shellName: String, chainCase: ChainCase) throws {
         let fixture = ChainTableFixture(chainCase: chainCase)
         var table = try hookScriptTable(fixture)
@@ -203,8 +205,8 @@ extension ProcessChainReadingTests {
     }
 
     enum ChainCase: CaseIterable, Sendable {
-        case directClaude, directCodex, directCursor, cursorAgentAlias
-        case claudeTmux, codexTmux, cursorTmux, claudeHerdr, codexHerdr, cursorHerdr
+        case directClaude, directCodex, directCursor, cursorAgentAlias, directAgy, antigravityAlias
+        case claudeTmux, codexTmux, cursorTmux, agyTmux, claudeHerdr, codexHerdr, cursorHerdr, agyHerdr
         case nestedCodex, claudeBackground, unknownWrapper, twoCursorWrappers, unknownProvider
     }
 
@@ -304,14 +306,17 @@ private struct ChainTableFixture {
             table[50] = chainFact(50, parent: 45, name: "agentstudio-cli")
             table[45] = chainFact(45, parent: 40, name: "zsh")
             table[40] = chainFact(40, parent: 30, name: chainCase == .cursorAgentAlias ? "cursor-agent" : "agent")
+        case .directAgy, .antigravityAlias, .agyTmux, .agyHerdr:
+            provider = "agy"
+            table[40] = chainFact(40, parent: 30, name: chainCase == .antigravityAlias ? "antigravity" : "agy")
         default: break
         }
         switch chainCase {
-        case .claudeTmux, .codexTmux, .cursorTmux:
+        case .claudeTmux, .codexTmux, .cursorTmux, .agyTmux:
             table[20] = chainFact(20, parent: 1, name: "tmux")
             parent = .multiplexerServer(.tmux)
             leader = chainIncarnation(10)
-        case .claudeHerdr, .codexHerdr, .cursorHerdr:
+        case .claudeHerdr, .codexHerdr, .cursorHerdr, .agyHerdr:
             table[20] = chainFact(20, parent: 1, name: "herdr")
             parent = .multiplexerServer(.herdr)
             leader = chainIncarnation(10)

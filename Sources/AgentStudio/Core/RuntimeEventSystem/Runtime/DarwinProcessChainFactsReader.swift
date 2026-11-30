@@ -71,7 +71,12 @@ package struct DarwinProcessChainFactsReader: ProcessChainFactsReading {
         if basename == "codex" || (basename.hasPrefix("codex-") && basename.hasSuffix("-apple-darwin")) {
             return "codex"
         }
-        if basename == "agy" || basename == "antigravity" { return String(basename) }
+        if basename == "agy" || basename == "antigravity"
+            || (basename.hasPrefix("agy.") && basename.hasSuffix(".old"))
+            || (basename.hasPrefix("antigravity.") && basename.hasSuffix(".old"))
+        {
+            return "agy"
+        }
         if components.count >= 3, components.suffix(3).dropLast().elementsEqual(["claude", "versions"]) {
             return "claude"
         }
