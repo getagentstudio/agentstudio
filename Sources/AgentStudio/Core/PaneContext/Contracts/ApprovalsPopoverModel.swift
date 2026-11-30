@@ -2,6 +2,12 @@ import AgentStudioInfrastructure
 import Foundation
 
 package struct ApprovalsPopoverModel: Sendable, Equatable {
+    package enum Selection: Hashable, Sendable {
+        case request(UUID)
+        case grant(UUID)
+        case resolved(UUID)
+    }
+
     package struct Action: Sendable, Equatable, Identifiable {
         package let id: Int
         package let title: String
@@ -27,7 +33,22 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
     package struct Grant: Sendable, Equatable, Identifiable {
         package let id: UUID
         package let title: String
+        package let scopeLabel: String
         package let caller: String
+    }
+
+    package struct ResolvedItem: Sendable, Equatable, Identifiable {
+        package let id: UUID
+        package let title: String
+        package let outcome: SidebarActionNotice.Outcome
+        package let caller: String?
+        package let target: String?
+        package let method: String?
+        package let targetPaneId: UUID?
+        package let entries: [String]
+        package let code: AttributedString?
+        package let inlineCode: AttributedString?
+        package let fullPreviewLabel: String?
     }
 
     package struct Timing: Sendable, Hashable {
@@ -75,14 +96,17 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
     package let requestByID: [UUID: Request]
     package let firstTargetPaneId: UUID?
     package let grants: [Grant]
-    package let resolved: [SidebarActionNotice]
+    package let grantByID: [UUID: Grant]
+    package let resolved: [ResolvedItem]
+    package let resolvedByID: [UUID: ResolvedItem]
+    package let orderedSelections: [Selection]
     package let badge: String?
     package let count: Int
     package let timing: Timing
 
     package static let empty = Self(
-        requests: [], requestByID: [:], firstTargetPaneId: nil, grants: [], resolved: [], badge: nil, count: 0,
-        timing: .init(deadlines: [:], ages: [:]))
+        requests: [], requestByID: [:], firstTargetPaneId: nil, grants: [], grantByID: [:], resolved: [],
+        resolvedByID: [:], orderedSelections: [], badge: nil, count: 0, timing: .init(deadlines: [:], ages: [:]))
 
     @concurrent
     package nonisolated static func prepare(_ snapshot: SidebarApprovalAttentionSnapshot) async -> Self {
@@ -99,17 +123,25 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
         }
         let grants: [Grant] = snapshot.activeGrants.map { grant in
             deadlines[grant.grantId] = grant.expiresAt
+            let scope = scopeLabel(grant)
             return Grant(
-                id: grant.grantId, title: "5-min grant · \(scopeLabel(grant))", caller: grant.requesterLabel)
+                id: grant.grantId, title: "5-min grant · \(scope)", scopeLabel: scope, caller: grant.requesterLabel)
         }
-        for notice in snapshot.recentNotices { ages[notice.id] = notice.createdAt }
+        let resolved: [ResolvedItem] = snapshot.recentNotices.map { notice in
+            ages[notice.id] = notice.createdAt
+            return prepareResolved(notice)
+        }
+        let selections: [Selection] =
+            requests.map { .request($0.id) } + grants.map { .grant($0.id) } + resolved.map { .resolved($0.id) }
         let count = requests.count + grants.count
         let badge = requests.isEmpty ? (grants.isEmpty ? nil : "5m") : String(requests.count)
+        let firstPane = requests.first?.actions.first?.targetPaneId ?? resolved.first?.targetPaneId
         return .init(
             requests: requests, requestByID: Dictionary(uniqueKeysWithValues: requests.map { ($0.id, $0) }),
-            firstTargetPaneId: requests.first?.actions.first?.targetPaneId, grants: grants,
-            resolved: snapshot.recentNotices, badge: badge,
-            count: count, timing: .init(deadlines: deadlines, ages: ages))
+            firstTargetPaneId: firstPane, grants: grants,
+            grantByID: Dictionary(uniqueKeysWithValues: grants.map { ($0.id, $0) }), resolved: resolved,
+            resolvedByID: Dictionary(uniqueKeysWithValues: resolved.map { ($0.id, $0) }),
+            orderedSelections: selections, badge: badge, count: count, timing: .init(deadlines: deadlines, ages: ages))
     }
 
     private static func scopeLabel(_ grant: SidebarActiveGrantPresentation) -> String {
@@ -119,43 +151,67 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
         }
     }
 
-    package static func resolvedTitle(_ preview: SidebarApprovalActionPreview) -> String {
-        let title: String
+    package static func resolvedActionTitle(_ preview: SidebarApprovalActionPreview) -> String {
         switch preview.method {
-        case "terminal.send": title = "Send terminal input"
-        case "pane.start": title = "Start new pane"
-        case "pane.restore": title = "Restore pane"
-        default: title = preview.method
+        case "terminal.send": "Send terminal input"
+        case "pane.start":
+            preview.workspaceName.map { "Start new pane in \"\($0)\"" } ?? "Start new pane"
+        case "pane.restore": "Restore pane"
+        default: preview.method
         }
-        return "\(title) · \(preview.destination)"
+    }
+
+    package static func resolvedTitle(_ preview: SidebarApprovalActionPreview) -> String {
+        "\(resolvedActionTitle(preview)) · \(preview.destination)"
+    }
+
+    private static func prepareResolved(_ notice: SidebarActionNotice) -> ResolvedItem {
+        let extracted = extractCode(method: notice.method, summary: notice.commandSummary)
+        return ResolvedItem(
+            id: notice.id, title: notice.title, outcome: notice.outcome, caller: notice.caller, target: notice.target,
+            method: extracted.method ?? notice.method, targetPaneId: notice.targetPaneId, entries: notice.entries,
+            code: extracted.code, inlineCode: extracted.code.map(inlinePreview),
+            fullPreviewLabel: extracted.code.map { String($0.characters) })
+    }
+
+    private static func extractCode(method: String?, summary: String?) -> (code: AttributedString?, method: String?) {
+        guard let method, let summary else { return (nil, method) }
+        switch method {
+        case "terminal.send":
+            let prefix = "Send terminal input \""
+            let suffix = summary.hasSuffix(" · Ends with Enter") ? "\" · Ends with Enter" : "\""
+            let highlighted: AttributedString
+            if summary.hasPrefix(prefix), summary.hasSuffix(suffix) {
+                let input = summary.dropFirst(prefix.count).dropLast(suffix.count)
+                highlighted = ApprovalShellHighlight.highlight(ApprovalShellHighlight.unescapePreview(input))
+            } else {
+                highlighted = ApprovalShellHighlight.highlight(summary)
+            }
+            return (highlighted, suffix.count > 1 ? "\(method) · Ends with Enter" : method)
+        case "pane.start":
+            let lines = summary.split(separator: "\n", maxSplits: 2)
+            if lines.count == 3 {
+                return (ApprovalShellHighlight.highlight(String(lines[1])), method)
+            }
+            return (nil, method)
+        default:
+            return (nil, method)
+        }
     }
 
     private static func prepareAction(_ preview: SidebarApprovalActionPreview, index: Int) -> Action {
         var title = preview.summary
-        var code: AttributedString?
         var explanation: String?
-        var method = preview.method
+        let extracted = extractCode(method: preview.method, summary: preview.summary)
+        let code = extracted.code
+        let method = extracted.method ?? preview.method
         switch preview.method {
         case "terminal.send":
             title = "Send terminal input"
-            let prefix = "Send terminal input \""
-            let suffix = preview.summary.hasSuffix(" · Ends with Enter") ? "\" · Ends with Enter" : "\""
-            if preview.summary.hasPrefix(prefix), preview.summary.hasSuffix(suffix) {
-                let input = preview.summary.dropFirst(prefix.count).dropLast(suffix.count)
-                code = ApprovalShellHighlight.highlight(ApprovalShellHighlight.unescapePreview(input))
-            } else {
-                code = ApprovalShellHighlight.highlight(preview.summary)
-            }
-            if suffix.count > 1 { method += " · Ends with Enter" }
         case "pane.start":
             title = preview.workspaceName.map { "Start new pane in workspace \"\($0)\"" } ?? "Start new pane"
             let lines = preview.summary.split(separator: "\n", maxSplits: 2)
-            if lines.count == 3 {
-                code = ApprovalShellHighlight.highlight(String(lines[1]))
-                explanation = String(lines[2])
-            } else {
-                explanation = preview.summary
-            }
+            explanation = lines.count == 3 ? String(lines[2]) : preview.summary
         case "pane.restore":
             title = "Restore pane"
             explanation = preview.summary

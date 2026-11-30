@@ -54,7 +54,7 @@ package struct AskAnswerForm: View {
 
     package static func approvalReview<ScopeContent: View>(
         _ form: AskFormModel.TimedApprovalReview,
-        scope: String, denialReason: Binding<String>, details: DetailsAction,
+        scope: String, denialReason: Binding<String>, details: DetailsAction? = nil,
         onDecision: @escaping @MainActor (AskFormModel.TimedApprovalSelection) -> Void,
         @ViewBuilder grantScope: () -> ScopeContent
     ) -> some View {
@@ -70,10 +70,12 @@ package struct AskAnswerForm: View {
                         onDecision(.allowForWindow)
                     }
                     PaneContextActionButton(form.deny, role: .alternative, scope: scope) { onDecision(.deny) }
-                    Spacer(minLength: 0)
-                    PaneContextActionButton(
-                        details.control, role: .details(details.octiconLoader), scope: details.scope,
-                        isSelected: details.isSelected, action: details.perform)
+                    if let details {
+                        Spacer(minLength: 0)
+                        PaneContextActionButton(
+                            details.control, role: .details(details.octiconLoader), scope: details.scope,
+                            isSelected: details.isSelected, action: details.perform)
+                    }
                 }
             })
     }

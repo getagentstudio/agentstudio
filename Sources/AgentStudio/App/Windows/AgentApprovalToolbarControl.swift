@@ -24,7 +24,8 @@ struct AgentApprovalToolbarControl: View {
     let octiconLoader: OcticonLoader
     var clock: (any Clock<Duration>)?
     @State private var isPopoverPresented = false
-    @State private var selectedRequest: UUID?
+    @State private var selectedItem: ApprovalsPopoverModel.Selection?
+    @State private var isDetailDismissed = false
     @State private var drafts: [UUID: Draft] = [:]
     @State private var labels = ApprovalsTimeLabels.empty
 
@@ -37,21 +38,63 @@ struct AgentApprovalToolbarControl: View {
     }()
     private var model: ApprovalsPopoverModel { presentation.snapshot }
 
+    private var effectiveSelection: ApprovalsPopoverModel.Selection? {
+        if let selectedItem, model.orderedSelections.contains(selectedItem) {
+            return selectedItem
+        }
+        return model.orderedSelections.first
+    }
+
+    private var keyboardItems: [SelectablePopoverKeyboardItem<ApprovalsPopoverModel.Selection>] {
+        model.orderedSelections.map { SelectablePopoverKeyboardItem(id: $0) }
+    }
+
     var body: some View {
         trigger
             .popover(isPresented: $isPopoverPresented, arrowEdge: .bottom) {
                 approvalPanel
+                    .background(
+                        SelectablePopoverKeyboardBridge(
+                            items: keyboardItems,
+                            selectedItemId: effectiveSelection,
+                            auxiliaryAction: nil,
+                            onSelect: { item in
+                                selectedItem = item
+                                isDetailDismissed = false
+                            },
+                            onHighlight: { item in
+                                selectedItem = item
+                                isDetailDismissed = false
+                            },
+                            onDismiss: { isPopoverPresented = false },
+                            matchesAdditionalDismissShortcut: { _ in false },
+                            capturesFirstResponder: false
+                        )
+                        .frame(width: 0, height: 0)
+                    )
+                    .onAppear { syncSelection() }
+                    .onChange(of: model.orderedSelections) { _, _ in syncSelection() }
                     .task(id: model.timing) { [timing = model.timing, clock] in
                         await timing.publish(clock: clock) { updated in labels = updated }
                     }
             }
             .onChange(of: isPopoverPresented) { _, isPresented in
-                if !isPresented {
-                    selectedRequest = nil
+                if isPresented {
+                    isDetailDismissed = false
+                    syncSelection()
+                } else {
+                    selectedItem = nil
+                    isDetailDismissed = false
                     drafts.removeAll()
                     labels = .empty
                 }
             }
+    }
+
+    private func syncSelection() {
+        if let selectedItem, model.orderedSelections.contains(selectedItem) { return }
+        selectedItem = model.orderedSelections.first
+        if selectedItem != nil { isDetailDismissed = false }
     }
 
     private var trigger: some View {
@@ -81,7 +124,9 @@ struct AgentApprovalToolbarControl: View {
     private var flagChip: some View {
         SidebarChip(
             icon: Self.flagIcon, octiconLoader: octiconLoader, text: model.badge,
-            style: model.badge == nil ? .neutral : .warning)
+            style: model.badge == nil ? .neutral : .warning, isSelected: isPopoverPresented
+        )
+        .opacity(model.badge == nil ? AppStyles.Components.PaneContext.excludedFilterOpacity : 1)
     }
 
     private func togglePopover() {
@@ -89,11 +134,35 @@ struct AgentApprovalToolbarControl: View {
         isPopoverPresented.toggle()
     }
 
+    private var detailTitle: String {
+        switch effectiveSelection {
+        case .request(let id):
+            model.requestByID[id]?.actions.first?.title ?? "Approval details"
+        case .grant(let id):
+            model.grantByID[id]?.title ?? "Active grant"
+        case .resolved(let id):
+            model.resolvedByID[id]?.title ?? "Resolved action"
+        case nil:
+            "Details"
+        }
+    }
+
+    private var selectedTargetPaneId: UUID? {
+        switch effectiveSelection {
+        case .request(let id):
+            model.requestByID[id]?.actions.first?.targetPaneId ?? model.firstTargetPaneId
+        case .resolved(let id):
+            model.resolvedByID[id]?.targetPaneId ?? model.firstTargetPaneId
+        case .grant, nil:
+            model.firstTargetPaneId
+        }
+    }
+
     private var approvalPanel: some View {
-        let request = selectedRequest.flatMap { model.requestByID[$0] }
-        let action = request?.actions.first
+        let activeSelection = effectiveSelection
+        let showsDetail = activeSelection != nil && !isDetailDismissed
         return PopoverDetailSplit(
-            isPresented: action != nil, title: action?.title ?? "",
+            isPresented: showsDetail, title: detailTitle,
             width: AppStyles.Components.PaneContext.messageDetailsWidth,
             maximumHeight: AppStyles.Components.PaneContext.popoverMaximumHeight,
             identifier: "agent-approvals.detail", onExit: exitDetails
@@ -101,7 +170,8 @@ struct AgentApprovalToolbarControl: View {
             PopoverPanel(
                 width: AppStyles.Components.PaneContext.messagesPopoverIdealWidth,
                 height: .contentSized(maximumHeight: AppStyles.Components.PaneContext.popoverMaximumHeight),
-                separatesFooter: !model.resolved.isEmpty || model.firstTargetPaneId != nil,
+                contentSpacing: AppStyles.Components.PaneContext.messageSectionSpacing,
+                separatesFooter: !model.resolved.isEmpty || selectedTargetPaneId != nil,
                 identifier: "agent-approvals.popover", tracksContentHeight: true
             ) {
                 HStack(spacing: AppStyles.General.Spacing.standard) {
@@ -111,68 +181,110 @@ struct AgentApprovalToolbarControl: View {
                 .font(.system(size: AppStyles.General.Typography.textBase))
             } content: {
                 if !model.requests.isEmpty {
-                    PopoverPanelSectionHeader("Needs you", variant: .content(count: model.requests.count))
-                        .accessibilityIdentifier("agent-approvals.needs-you")
-                    ForEach(model.requests) { requestRow($0) }
+                    section("Needs you", count: model.requests.count, identifier: "agent-approvals.needs-you") {
+                        ForEach(model.requests) { requestRow($0, isSelected: activeSelection == .request($0.id)) }
+                    }
                 }
                 if !model.grants.isEmpty {
-                    PopoverPanelSectionHeader("Active grants", variant: .content(count: model.grants.count))
-                        .accessibilityIdentifier("agent-approvals.active-grants")
-                    ForEach(model.grants) { grantRow($0) }
+                    section("Active grants", count: model.grants.count, identifier: "agent-approvals.active-grants") {
+                        ForEach(model.grants) { grantRow($0, isSelected: activeSelection == .grant($0.id)) }
+                    }
                 }
                 if !model.resolved.isEmpty {
-                    PopoverPanelSectionHeader("Resolved", variant: .content(count: nil))
-                        .accessibilityIdentifier("agent-approvals.resolved")
-                    ForEach(model.resolved) { resolvedRow($0) }
+                    section("Resolved", count: nil, identifier: "agent-approvals.resolved") {
+                        ForEach(model.resolved) { resolvedRow($0, isSelected: activeSelection == .resolved($0.id)) }
+                    }
                 }
             } footer: {
-                footer(target: action?.targetPaneId ?? model.firstTargetPaneId)
+                footer(target: selectedTargetPaneId)
             }
         } detail: {
-            if let request { ForEach(request.actions) { approvalDetails($0, request: request) } }
+            detailContent(for: activeSelection)
         } close: {
             PaneContextActionButton(AgentApprovalControl.closeDetails.presentation, role: .rowDismiss(octiconLoader)) {
-                selectedRequest = nil
+                isDetailDismissed = true
+            }
+        }
+    }
+
+    private func section<Rows: View>(
+        _ title: String, count: Int?, identifier: String, @ViewBuilder rows: () -> Rows
+    ) -> some View {
+        VStack(alignment: .leading, spacing: AppStyles.General.Spacing.loose) {
+            PopoverPanelSectionHeader(title, variant: .content(count: count))
+                .accessibilityIdentifier(identifier)
+            VStack(alignment: .leading, spacing: AppStyles.Components.PaneContext.messageRowSpacing) {
+                rows()
             }
         }
     }
 
     private func exitDetails() {
-        if selectedRequest == nil {
-            isPopoverPresented = false
-        } else {
-            selectedRequest = nil
-        }
+        isPopoverPresented = false
     }
 
-    private func requestRow(_ request: ApprovalsPopoverModel.Request) -> some View {
-        VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
-            HStack(alignment: .top, spacing: AppStyles.General.Spacing.standard) {
+    private func select(_ item: ApprovalsPopoverModel.Selection) {
+        selectedItem = item
+        isDetailDismissed = false
+    }
+
+    private func rowSurface<Content: View>(
+        isSelected: Bool, selection: ApprovalsPopoverModel.Selection, @ViewBuilder content: () -> Content
+    ) -> some View {
+        content()
+            .padding(.horizontal, AppStyles.General.Spacing.standard)
+            .padding(.vertical, AppStyles.General.Spacing.standard)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                if isSelected {
+                    let shape = RoundedRectangle(cornerRadius: AppStyles.General.CornerRadius.panel)
+                    shape.fill(Color.white.opacity(0.06))
+                        .overlay { shape.strokeBorder(Color.white.opacity(0.12)) }
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { select(selection) }
+    }
+
+    private func requestRow(_ request: ApprovalsPopoverModel.Request, isSelected: Bool) -> some View {
+        rowSurface(isSelected: isSelected, selection: .request(request.id)) {
+            HStack(alignment: .top, spacing: AppStyles.General.Spacing.loose) {
                 PaneContextRowGlyph(
                     icon: AgentApprovalControl.pendingGlyph.presentation.icon, style: .warning,
                     octiconLoader: octiconLoader)
-                VStack(alignment: .leading, spacing: AppStyles.General.Spacing.tight) {
+                VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
                     ForEach(request.actions) { action in
-                        Text(action.title).fontWeight(.semibold)
-                        Text("Target: \(action.target) · \(request.caller) · \(age(request.id))")
-                            .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: AppStyles.General.Spacing.tight) {
+                            HStack(alignment: .top, spacing: AppStyles.General.Spacing.standard) {
+                                Text(action.title).fontWeight(.semibold)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                if action.id == request.actions.first?.id {
+                                    PaneContextActionButton(
+                                        AgentApprovalControl.dismissRequest.presentation,
+                                        role: .rowDismiss(octiconLoader),
+                                        scope: request.id.uuidString
+                                    ) { submit(.cancelled, for: request.id) }
+                                    .offset(y: -AppStyles.General.Spacing.tight)
+                                }
+                            }
+                            Text("Target: \(action.target) · \(request.caller) · \(age(request.id))")
+                                .foregroundStyle(.secondary)
+                        }
                         if let code = action.inlineCode {
                             PaneContextCodeBlock(
-                                code: code, lineLimit: AppPolicies.PaneContext.collapsedMessageBodyLines)
+                                code: code, lineLimit: AppPolicies.PaneContext.approvalInlineCodeLines)
                         }
                         if let explanation = action.explanation { Text(explanation).foregroundStyle(.secondary) }
                         if action.stopsLiveDaemon { liveDaemonWarning }
                     }
+                    if isSelected || model.requests.count == 1 {
+                        reviewForm(request)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                PaneContextActionButton(
-                    AgentApprovalControl.dismissRequest.presentation, role: .rowDismiss(octiconLoader),
-                    scope: request.id.uuidString
-                ) { submit(.cancelled, for: request.id) }
             }
-            reviewForm(request)
+            .font(.system(size: AppStyles.General.Typography.textSm))
         }
-        .font(.system(size: AppStyles.General.Typography.textSm))
     }
 
     private var liveDaemonWarning: some View {
@@ -180,17 +292,13 @@ struct AgentApprovalToolbarControl: View {
     }
 
     private func reviewForm(_ request: ApprovalsPopoverModel.Request) -> some View {
-        let detailIsOpen = selectedRequest == request.id
         let scope = request.id.uuidString
         return AskAnswerForm.approvalReview(
             AgentApprovalControl.review, scope: scope,
             denialReason: Binding(
                 get: { drafts[request.id]?.reason ?? "" },
                 set: { drafts[request.id, default: Draft()].reason = $0 }),
-            details: .init(
-                control: (detailIsOpen ? AgentApprovalControl.hideDetails : .showDetails).presentation, scope: scope,
-                octiconLoader: octiconLoader, isSelected: detailIsOpen,
-                perform: { selectedRequest = detailIsOpen ? nil : request.id }),
+            details: nil,
             onDecision: { submitSelection($0, request: request) },
             grantScope: { scopeControl(request) })
     }
@@ -257,33 +365,76 @@ struct AgentApprovalToolbarControl: View {
         actions.submitDecision(requestId, decision)
     }
 
-    private func grantRow(_ grant: ApprovalsPopoverModel.Grant) -> some View {
-        HStack(alignment: .center, spacing: AppStyles.General.Spacing.standard) {
-            PaneContextRowGlyph(
-                icon: AgentApprovalControl.grantGlyph.presentation.icon, style: .neutral, octiconLoader: octiconLoader)
-            VStack(alignment: .leading, spacing: AppStyles.General.Spacing.tight) {
-                Text(grant.title).fontWeight(.semibold)
-                Text("\(grant.caller) · \(labels.remaining[grant.id] ?? "—") left").foregroundStyle(.secondary)
+    private func grantRow(_ grant: ApprovalsPopoverModel.Grant, isSelected: Bool) -> some View {
+        rowSurface(isSelected: isSelected, selection: .grant(grant.id)) {
+            HStack(alignment: .top, spacing: AppStyles.General.Spacing.loose) {
+                PaneContextRowGlyph(
+                    icon: AgentApprovalControl.grantGlyph.presentation.icon, style: .success,
+                    octiconLoader: octiconLoader)
+                VStack(alignment: .leading, spacing: AppStyles.General.Spacing.tight) {
+                    HStack(alignment: .center, spacing: AppStyles.General.Spacing.standard) {
+                        Text(grant.title).fontWeight(.semibold)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        PaneContextActionButton(
+                            AgentApprovalControl.revoke.presentation, role: .alternative, scope: grant.id.uuidString
+                        ) { actions.revokeGrant(grant.id) }
+                    }
+                    HStack(spacing: AppStyles.General.Spacing.standard) {
+                        Text(grant.caller).foregroundStyle(.secondary)
+                        Text("·").foregroundStyle(.secondary)
+                        Text("\(labels.remaining[grant.id] ?? "—") left")
+                            .monospacedDigit()
+                            .foregroundStyle(SidebarChip.Style.success.foreground)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Spacer(minLength: 0)
-            PaneContextActionButton(
-                AgentApprovalControl.revoke.presentation, role: .alternative, scope: grant.id.uuidString
-            ) { actions.revokeGrant(grant.id) }
+            .font(.system(size: AppStyles.General.Typography.textSm))
         }
-        .font(.system(size: AppStyles.General.Typography.textSm))
     }
 
-    private func resolvedRow(_ notice: SidebarActionNotice) -> some View {
-        VStack(alignment: .leading, spacing: AppStyles.General.Spacing.tight) {
-            HStack {
-                Text(notice.title).fontWeight(.medium)
-                Spacer(minLength: 0)
-                Text(age(notice.id))
-            }
-            ForEach(notice.entries.indices, id: \.self) { Text(notice.entries[$0]) }
+    private func resolvedGlyph(for outcome: SidebarActionNotice.Outcome)
+        -> (control: AgentApprovalControl, style: SidebarChip.Style)
+    {
+        switch outcome {
+        case .approved: (.resolvedApprovedGlyph, .success)
+        case .denied, .failed: (.resolvedDeniedGlyph, .danger)
+        case .cancelled, .revoked, .other: (.resolvedNeutralGlyph, .neutral)
         }
-        .foregroundStyle(.secondary)
-        .font(.system(size: AppStyles.General.Typography.textSm))
+    }
+
+    private func resolvedRow(_ item: ApprovalsPopoverModel.ResolvedItem, isSelected: Bool) -> some View {
+        let glyph = resolvedGlyph(for: item.outcome)
+        return rowSurface(isSelected: isSelected, selection: .resolved(item.id)) {
+            HStack(alignment: .top, spacing: AppStyles.General.Spacing.loose) {
+                PaneContextRowGlyph(
+                    icon: glyph.control.presentation.icon, style: glyph.style, octiconLoader: octiconLoader)
+                VStack(alignment: .leading, spacing: AppStyles.General.Spacing.tight) {
+                    HStack(alignment: .top, spacing: AppStyles.General.Spacing.standard) {
+                        Text(item.title).fontWeight(.semibold).foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text(age(item.id)).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    if let target = item.target {
+                        let callerSuffix = item.caller.map { " · \($0)" } ?? ""
+                        Text("Target: \(target)\(callerSuffix)").foregroundStyle(.secondary)
+                    } else if let caller = item.caller {
+                        Text(caller).foregroundStyle(.secondary)
+                    }
+                    if let code = item.inlineCode {
+                        PaneContextCodeBlock(
+                            code: code, lineLimit: AppPolicies.PaneContext.approvalInlineCodeLines)
+                    }
+                    if !item.entries.isEmpty {
+                        Text(item.entries.joined(separator: " · "))
+                            .foregroundStyle(
+                                item.outcome == .other ? .secondary : glyph.style.foreground)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .font(.system(size: AppStyles.General.Typography.textSm))
+        }
     }
 
     @ViewBuilder private func footer(target: UUID?) -> some View {
@@ -308,6 +459,25 @@ struct AgentApprovalToolbarControl: View {
         }
     }
 
+    @ViewBuilder private func detailContent(for selection: ApprovalsPopoverModel.Selection?) -> some View {
+        switch selection {
+        case .request(let id):
+            if let request = model.requestByID[id] {
+                ForEach(request.actions) { approvalDetails($0, request: request) }
+            }
+        case .grant(let id):
+            if let grant = model.grantByID[id] {
+                grantDetails(grant)
+            }
+        case .resolved(let id):
+            if let item = model.resolvedByID[id] {
+                resolvedDetails(item)
+            }
+        case nil:
+            EmptyView()
+        }
+    }
+
     private func approvalDetails(_ action: ApprovalsPopoverModel.Action, request: ApprovalsPopoverModel.Request)
         -> some View
     {
@@ -329,6 +499,38 @@ struct AgentApprovalToolbarControl: View {
                 metadata(
                     "Wait timeout",
                     value: "\(request.waitLabel) (expires in \(labels.remaining[request.id] ?? "—"))")
+            }
+        }
+        .font(.system(size: AppStyles.General.Typography.textSm))
+    }
+
+    private func grantDetails(_ grant: ApprovalsPopoverModel.Grant) -> some View {
+        VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
+            Grid(alignment: .leading, horizontalSpacing: AppStyles.General.Spacing.loose) {
+                metadata("Scope", value: grant.scopeLabel)
+                metadata("Caller", value: grant.caller)
+                metadata("Remaining", value: "\(labels.remaining[grant.id] ?? "—") left")
+            }
+        }
+        .font(.system(size: AppStyles.General.Typography.textSm))
+    }
+
+    private func resolvedDetails(_ item: ApprovalsPopoverModel.ResolvedItem) -> some View {
+        VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
+            if let code = item.code {
+                PaneContextCodeBlock(code: code)
+                    .background {
+                        AccessibilityLabelBridge(
+                            identifier: "agent-approvals.resolved-preview.\(item.id.uuidString)",
+                            label: item.fullPreviewLabel ?? "", role: .staticText)
+                    }
+            }
+            Grid(alignment: .leading, horizontalSpacing: AppStyles.General.Spacing.loose) {
+                if let method = item.method { metadata("Action", value: method) }
+                if let caller = item.caller { metadata("Caller", value: caller) }
+                if let target = item.target { metadata("Target pane", value: target) }
+                if !item.entries.isEmpty { metadata("Outcome", value: item.entries.joined(separator: " · ")) }
+                metadata("Resolved", value: age(item.id))
             }
         }
         .font(.system(size: AppStyles.General.Typography.textSm))

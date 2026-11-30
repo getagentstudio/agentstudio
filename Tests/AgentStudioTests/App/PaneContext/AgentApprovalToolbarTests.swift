@@ -81,7 +81,6 @@ struct AgentApprovalToolbarTests {
             native.layout()
             try native.typeText(placeholder: "", value: "Wait for review")
             try native.press(control(.allWorkspaces, request))
-            try native.press(control(.showDetails, request))
             native.layout()
             let panel = try #require(native.find("agent-approvals.popover") as? NSView)
             let openingHeight = panel.bounds.height
@@ -102,8 +101,10 @@ struct AgentApprovalToolbarTests {
         }
     }
 
-    @Test("Show and Hide details use the shared reading pane with the full safe shell preview")
-    func detailsRevealUnclippedEscapedPayload() async throws {
+    @Test(
+        "Opening Approvals shows the reading pane automatically with the full safe shell preview and closes on close button"
+    )
+    func detailsOpenAutomaticallyWithFullPreview() async throws {
         let input = String(repeating: "printf \"hello\" | cat -n; ", count: 12) + "printf 'the tail'\n"
         let request = makeRequest(input: input)
         let presentation = AgentApprovalPresentationAtom()
@@ -111,16 +112,29 @@ struct AgentApprovalToolbarTests {
         try await withToolbar(presentation) { native in
             try native.press(toolbarId)
             native.layout()
-            #expect(native.find("agent-approvals.full-preview.0") == nil)
-            try native.press(control(.showDetails, request))
             native.layout()
             let preview = try #require(native.find("agent-approvals.full-preview.0") as? NSView)
             #expect(preview.accessibilityLabel() == String(input.dropLast()) + "\\n")
             #expect(preview.enclosingScrollView != nil)
-            try native.press(control(.hideDetails, request))
+            try native.press(AgentApprovalControl.closeDetails.presentation.identifier)
             native.layout()
             #expect(native.find("agent-approvals.full-preview.0") == nil)
         }
+    }
+
+    @Test(
+        "Prepared resolved notices preserve outcome, structured metadata, and highlighted shell preview off MainActor")
+    func resolvedNoticePreparesCodeAndOutcome() async {
+        let notice = SidebarActionNotice(
+            id: UUIDv7.generate(), correlationId: UUIDv7.generate(), title: "Send terminal input",
+            entries: ["Allowed for 5 minutes (workspace)", "Action completed"], createdAt: .now,
+            outcome: .approved, caller: "Claimed codex · pid 123", target: "Build Logs (1234ABCD)",
+            method: "terminal.send", commandSummary: IPCApprovalPreviewText.terminalInput("printf 'ok'\n"))
+        let prepared = await model(notices: [notice])
+        #expect(prepared.orderedSelections == [.resolved(notice.id)])
+        #expect(prepared.resolved.first?.outcome == .approved)
+        #expect(prepared.resolved.first?.code != nil)
+        #expect(prepared.resolved.first?.fullPreviewLabel == "printf 'ok'\\n")
     }
 
     @Test("A grant alone enables Spot 1 and Revoke reaches the matching grant")

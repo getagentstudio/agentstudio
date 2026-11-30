@@ -72,20 +72,43 @@ package struct SidebarActiveGrantPresentation: Equatable, Sendable {
 }
 
 package struct SidebarActionNotice: Equatable, Identifiable, Sendable {
+    package enum Outcome: String, Equatable, Sendable {
+        case approved
+        case denied
+        case cancelled
+        case failed
+        case revoked
+        case other
+    }
+
     package let id: UUID
     package let correlationId: UUID
     package let title: String
     package let entries: [String]
     package let createdAt: Date
+    package let outcome: Outcome
+    package let caller: String?
+    package let target: String?
+    package let method: String?
+    package let commandSummary: String?
+    package let targetPaneId: UUID?
 
     package init(
-        id: UUID, correlationId: UUID, title: String, entries: [String] = [], createdAt: Date = .distantPast
+        id: UUID, correlationId: UUID, title: String, entries: [String] = [], createdAt: Date = .distantPast,
+        outcome: Outcome = .other, caller: String? = nil, target: String? = nil, method: String? = nil,
+        commandSummary: String? = nil, targetPaneId: UUID? = nil
     ) {
         self.id = id
         self.correlationId = correlationId
         self.title = title
         self.entries = entries
         self.createdAt = createdAt
+        self.outcome = outcome
+        self.caller = caller
+        self.target = target
+        self.method = method
+        self.commandSummary = commandSummary
+        self.targetPaneId = targetPaneId
     }
 }
 

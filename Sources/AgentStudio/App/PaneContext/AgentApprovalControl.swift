@@ -10,6 +10,9 @@ enum AgentApprovalControl: String {
     case toPane = "to-pane"
     case pendingGlyph = "pending-glyph"
     case grantGlyph = "grant-glyph"
+    case resolvedApprovedGlyph = "resolved-approved-glyph"
+    case resolvedDeniedGlyph = "resolved-denied-glyph"
+    case resolvedNeutralGlyph = "resolved-neutral-glyph"
     case approveOnce = "approve-once"
     case allowForWindow = "allow-for-window"
     case deny
@@ -62,9 +65,15 @@ enum AgentApprovalControl: String {
         case .toPane:
             LocalActionSpec.goToMessagePane.actionSpec
         case .pendingGlyph:
-            ActionSpec(label: "Pending approval", helpText: "Approval needed", icon: .system(.questionmark))
+            ActionSpec(label: "Pending approval", helpText: "Approval needed", icon: .system(.flag))
         case .grantGlyph:
-            ActionSpec(label: "Active grant", helpText: "Temporary access", icon: .system(.infoCircle))
+            ActionSpec(label: "Active grant", helpText: "Temporary access", icon: .system(.clock))
+        case .resolvedApprovedGlyph:
+            ActionSpec(label: "Approved", helpText: "Approved and completed", icon: .system(.checkmarkCircle))
+        case .resolvedDeniedGlyph:
+            ActionSpec(label: "Denied", helpText: "Denied or failed", icon: .system(.xmarkCircleFill))
+        case .resolvedNeutralGlyph:
+            ActionSpec(label: "Resolved", helpText: "Cancelled or revoked", icon: .system(.minusCircle))
         case .approveOnce:
             ActionSpec(
                 label: "Approve once", helpText: "Allow only the actions on this card", icon: .system(.checkmark))

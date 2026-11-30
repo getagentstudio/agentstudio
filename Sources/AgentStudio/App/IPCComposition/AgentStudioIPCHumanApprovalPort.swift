@@ -86,7 +86,8 @@ final class AgentStudioIPCHumanApprovalPort: AppIPCPermissionApprovalPort, AppIP
         switch settlement {
         case .receipt: outcome = .receipt
         case .failed(_, _, .approvalDenied): outcome = .denied
-        case .cancelled, .failed: outcome = .other
+        case .cancelled: outcome = .cancelled
+        case .failed: outcome = .failed
         }
         updates.settle(AgentStudioIPCApprovalProjection.notice(settlement), outcome: outcome)
     }
@@ -95,7 +96,7 @@ final class AgentStudioIPCHumanApprovalPort: AppIPCPermissionApprovalPort, AppIP
 /// The broker and ledger publish full values from independent actor lanes.
 /// Keep their latest values and bounded settled notices together before waking the UI.
 final class ApprovalPresentationUpdates: Sendable {
-    enum SettlementOutcome { case receipt, denied, other }
+    enum SettlementOutcome { case receipt, denied, cancelled, failed, other }
 
     private struct State {
         var pending: [SidebarPendingApprovalPresentation] = []
@@ -164,10 +165,16 @@ final class ApprovalPresentationUpdates: Sendable {
         state.withLock { state in
             state.revoking.remove(grant.grantId)
             guard revoked else { return }
+            let scopeLabel: String =
+                switch grant.scope {
+                case .app: "All workspaces"
+                case .workspace(let id): "Workspace: \(grant.workspaceName ?? String(id.uuidString.suffix(8)))"
+                }
             state.append(
                 .init(
-                    id: grant.grantId, correlationId: grant.grantId, title: "5-min grant · \(grant.requesterLabel)",
-                    entries: ["Revoked"], createdAt: now))
+                    id: grant.grantId, correlationId: grant.grantId, title: "5-min grant · \(scopeLabel)",
+                    entries: ["Revoked"], createdAt: now, outcome: .revoked, caller: grant.requesterLabel,
+                    target: scopeLabel))
         }
         pendingPublication.continuation.yield(())
     }
@@ -176,15 +183,26 @@ final class ApprovalPresentationUpdates: Sendable {
         let now = Date()
         state.withLock { state in
             let review = state.decisions.removeValue(forKey: notice.id)
-            let preview = review?.0.actions.first ?? state.pending.first { $0.requestId == notice.id }?.actions.first
-            let title = preview.map { ApprovalsPopoverModel.resolvedTitle($0) } ?? notice.title
+            let request = review?.0 ?? state.pending.first { $0.requestId == notice.id }
+            let preview = request?.actions.first
+            let title = preview.map { ApprovalsPopoverModel.resolvedActionTitle($0) } ?? notice.title
             let resolution = review.flatMap { Self.resolution($0.1, outcome: outcome) } ?? notice.title
             var entries = notice.entries
             if resolution != notice.title, notice.entries.isEmpty { entries.insert(notice.title, at: 0) }
             if title != resolution { entries.insert(resolution, at: 0) }
+            let noticeOutcome: SidebarActionNotice.Outcome =
+                switch outcome {
+                case .receipt: .approved
+                case .denied: .denied
+                case .cancelled: .cancelled
+                case .failed: .failed
+                case .other: .other
+                }
             state.append(
                 .init(
-                    id: notice.id, correlationId: notice.correlationId, title: title, entries: entries, createdAt: now))
+                    id: notice.id, correlationId: notice.correlationId, title: title, entries: entries, createdAt: now,
+                    outcome: noticeOutcome, caller: request?.requesterLabel, target: preview?.destination,
+                    method: preview?.method, commandSummary: preview?.summary, targetPaneId: preview?.targetPaneId))
         }
         pendingPublication.continuation.yield(())
     }
