@@ -6,6 +6,8 @@ package struct CodexHookReviewState: Equatable, Sendable {
 
     package func problems(currentHash: String, event: String, key: String) -> [ProviderIntegrationProblem] {
         var result: [ProviderIntegrationProblem] = []
+        // Codex rust-v0.170.0 enables ordinary hooks unless enabled is
+        // explicitly false. Trust is checked separately against the current hash.
         if enabled == false { result.append(.codexDisabled(event: event, key: key)) }
         if let trustedHash {
             if trustedHash != currentHash { result.append(.codexModified(event: event, key: key)) }

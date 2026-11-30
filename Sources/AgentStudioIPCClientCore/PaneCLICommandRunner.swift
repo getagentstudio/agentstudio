@@ -11,6 +11,9 @@ struct PaneCLICommandRunner: Sendable {
     let global: IPCClientGlobalArguments
     let deadline: CallDeadline
     let totalDeadline: CallDeadline
+    var explicitPaneId: UUID?
+
+    private var writeHandle: String { explicitPaneId?.uuidString ?? "self" }
 
     func run(_ intent: PaneCLIIntent) throws {
         do {
@@ -67,12 +70,12 @@ struct PaneCLICommandRunner: Sendable {
                 intent, writer: writer, descriptors: descriptors, client: client, correlationID: correlationID)
         case .notify(let draft):
             let parameters = IPCPaneMessageSendParams(
-                handle: "self", messageId: props.identifierGenerator(), writer: writer,
+                handle: writeHandle, messageId: props.identifierGenerator(), writer: writer,
                 sourceOccurredAt: draft.createdAt, importance: draft.importance,
                 body: draft.body, actions: draft.actions, shape: .notice, correlationId: correlationID)
             let request = try invocation("pane.message.send", parameters: parameters, descriptors: descriptors)
             do { try write(try result(client.call(request))) } catch let failure as IPCDescriptorClientFailure
-                where failure.permitsOfflineQueue
+                where failure.permitsOfflineQueue && explicitPaneId == nil && writer?.provider != "codex"
             {
                 let handler = PaneNotificationOfflineHandler(
                     environment: props.environment, now: { draft.createdAt },
@@ -88,7 +91,7 @@ struct PaneCLICommandRunner: Sendable {
         case .ask(let draft):
             if let timeout = draft.timeout {
                 let parameters = IPCPaneMessageAskParams(
-                    handle: "self", messageId: props.identifierGenerator(), writer: writer,
+                    handle: writeHandle, messageId: props.identifierGenerator(), writer: writer,
                     sourceOccurredAt: draft.message.createdAt,
                     importance: draft.message.importance,
                     body: draft.message.body, actions: draft.message.actions,
@@ -108,7 +111,7 @@ struct PaneCLICommandRunner: Sendable {
                 }
             } else {
                 let parameters = IPCPaneMessageSendParams(
-                    handle: "self", messageId: props.identifierGenerator(), writer: writer,
+                    handle: writeHandle, messageId: props.identifierGenerator(), writer: writer,
                     sourceOccurredAt: draft.message.createdAt,
                     importance: draft.message.importance,
                     body: draft.message.body, actions: draft.message.actions,
@@ -243,7 +246,8 @@ struct PaneCLICommandRunner: Sendable {
                 // reserved before login, so this older intent cannot be renumbered.
             }
         }
-        guard let claim = ProviderHookStatusReporting.paneClaim(environment: props.environment),
+        guard explicitPaneId == nil,
+            let claim = ProviderHookStatusReporting.paneClaim(environment: props.environment),
             let reservation = reservations.last
         else { throw PaneCLICommandFailure.orderingStoreUnavailable }
         let paneClient = AgentStudioIPCClient(
@@ -272,7 +276,7 @@ struct PaneCLICommandRunner: Sendable {
             first = try invocation(
                 "pane.writer.claimEpoch",
                 parameters: IPCPaneWriterClaimEpochParams(
-                    handle: "self", writer: attribution.writer, paneClaim: attribution.paneClaim,
+                    handle: writeHandle, writer: attribution.writer, paneClaim: attribution.paneClaim,
                     stream: request.stream, claimId: claimID,
                     correlationId: props.identifierGenerator()),
                 descriptors: descriptors)
@@ -339,14 +343,14 @@ struct PaneCLICommandRunner: Sendable {
             return try invocation(
                 "pane.title.set",
                 parameters: IPCPaneTitleSetParams(
-                    handle: "self", writer: writer, paneClaim: paneClaim, tokenOutcome: tokenOutcome, text: text,
+                    handle: writeHandle, writer: writer, paneClaim: paneClaim, tokenOutcome: tokenOutcome, text: text,
                     writeNumber: wireNumber, correlationId: correlationID),
                 descriptors: descriptors)
         case .line(let line):
             return try invocation(
                 "pane.line.set",
                 parameters: IPCPaneLineSetParams(
-                    handle: "self", writer: writer, paneClaim: paneClaim, tokenOutcome: tokenOutcome, line: line,
+                    handle: writeHandle, writer: writer, paneClaim: paneClaim, tokenOutcome: tokenOutcome, line: line,
                     writeNumber: wireNumber, correlationId: correlationID),
                 descriptors: descriptors)
         default: throw PaneCLIIntent.invalid()
@@ -360,6 +364,9 @@ struct PaneCLICommandRunner: Sendable {
         if let id = props.environment["CODEX_THREAD_ID"], !id.isEmpty {
             return .init(provider: "codex", conversationId: id)
         }
+        if let id = props.environment["AGY_CONVERSATION_ID"], !id.isEmpty {
+            return .init(provider: "agy", conversationId: id)
+        }
         if let id = props.environment["CURSOR_CONVERSATION_ID"], !id.isEmpty {
             return .init(provider: "cursor", conversationId: id)
         }
@@ -368,7 +375,8 @@ struct PaneCLICommandRunner: Sendable {
 
     private func stateKey(_ kind: CLIStateKind, writer: IPCPaneWriterClaim?) throws -> CLIStateKey {
         CLIStateKey(
-            kind: kind, paneID: try paneID(), sessionRef: writer.map { "\($0.provider):\($0.conversationId)" } ?? "pane"
+            kind: kind, paneID: try explicitPaneId ?? paneID(),
+            sessionRef: writer.map { "\($0.provider):\($0.conversationId)" } ?? "pane"
         )
     }
 

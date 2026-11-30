@@ -473,9 +473,9 @@ enum AgentStudioOTLPMeasurementList {
         "agentstudio.performance.git.suppressed_ignored_path.count",
         // Sources/AgentStudio/Core/RuntimeEventSystem/Git/GitWorkingDirectoryProjector+LogicalDebt.swift:67; occupancy
         "agentstudio.performance.git.unclassified_pending.count",
-        // Sources/AgentStudio/App/IPCComposition/AgentStudioIPCPaneContextAdapter.swift:193; duration
+        // Sources/AgentStudio/App/IPCComposition/AgentStudioIPCPaneContextAdapter.swift:208; duration
         "agentstudio.performance.ipc.pane_context_read.detail_elapsed_ms",
-        // Sources/AgentStudio/App/IPCComposition/AgentStudioIPCPaneContextAdapter.swift:195; size
+        // Sources/AgentStudio/App/IPCComposition/AgentStudioIPCPaneContextAdapter.swift:210; size
         "agentstudio.performance.ipc.pane_context_read.reply_bytes",
         // Sources/AgentStudio/App/Panes/PaneTabViewController.swift:3348; count
         "agentstudio.performance.management_layer.pane.count",

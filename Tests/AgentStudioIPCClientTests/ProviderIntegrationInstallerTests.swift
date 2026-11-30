@@ -24,7 +24,7 @@ struct ProviderIntegrationInstallerTests {
         )
     }
 
-    @Test("install copies a versioned script into the provider home", arguments: ["claude", "codex", "cursor"])
+    @Test("install copies a versioned script into the provider home", arguments: ["claude", "codex", "cursor", "agy"])
     func installsCopiedVersionedScript(provider: String) throws {
         let fixture = try CodexHomeFixture()
         defer { fixture.tearDown() }
@@ -33,17 +33,37 @@ struct ProviderIntegrationInstallerTests {
         let attributes = try FileManager.default.attributesOfItem(atPath: script.path)
         #expect(attributes[.type] as? FileAttributeType == .typeRegular)
         let body = try String(contentsOf: script, encoding: .utf8)
-        #expect(body.contains("exec >/dev/null 2>&1"))
-        #expect(body.contains("hook \(provider) \"$1\""))
+        if provider == "codex" || provider == "claude" {
+            #expect(body.contains("exec >/dev/null 2>&1"))
+        }
+        #expect(body.contains("hook \(provider) "))
         #expect(!body.contains("--provider-version"))
         #expect(
             try String(
                 contentsOf: script.deletingLastPathComponent().appending(path: "integration-version"), encoding: .utf8)
-                == (provider == "cursor" ? "2\n" : "1\n"))
+                == (provider == "cursor" ? "3\n" : "1\n"))
         let hookFile = fixture.codexHome.appending(path: provider == "claude" ? "settings.json" : "hooks.json")
         let text = try String(contentsOf: hookFile, encoding: .utf8)
         #expect(text.contains(script.path))
         #expect(!text.contains("/AgentPackage/providers/"))
+    }
+
+    @Test("Reinstall upgrades Cursor v2 with the v3 response and leaves hook entries intact")
+    func upgradesCursorHookResponse() throws {
+        let fixture = try CodexHomeFixture()
+        defer { fixture.tearDown() }
+        let layout = ProviderIntegrationLayout(provider: .cursor, home: fixture.codexHome)
+        try install(provider: "cursor", fixture: fixture)
+        let originalHooks = try Data(contentsOf: layout.hookFileURL)
+        try Data(ProviderHookScript.body(provider: .cursor, version: 2).utf8).write(to: layout.scriptURL)
+        try Data("2\n".utf8).write(to: layout.versionURL)
+        let old = ProviderIntegrationInspector.inspect(.init(layout: layout, environment: [:]))
+        #expect(!old.problems.isEmpty)
+        try install(provider: "cursor", fixture: fixture)
+        let updated = ProviderIntegrationInspector.inspect(.init(layout: layout, environment: [:]))
+        #expect(updated.problems.isEmpty)
+        #expect(try Data(contentsOf: layout.versionURL) == Data("3\n".utf8))
+        #expect(try Data(contentsOf: layout.hookFileURL) == originalHooks)
     }
 
     @Test("reinstall retains foreign positions and handlers sharing our group")
@@ -173,7 +193,10 @@ struct ProviderIntegrationInstallerTests {
         defer { fixture.tearDown() }
         try install(provider: provider.rawValue, fixture: fixture)
         let layout = ProviderIntegrationLayout(provider: provider, home: fixture.codexHome)
-        try Data(#"{"hooks":{"stop":"broken"}}"#.utf8).write(to: layout.hookFileURL)
+        let broken =
+            provider == .agy
+            ? #"{"agentstudio":{"Stop":"broken"}}"# : #"{"hooks":{"stop":"broken"}}"#
+        try Data(broken.utf8).write(to: layout.hookFileURL)
         let before = try manifest(fixture.root)
         #expect(throws: AgentPackageInstallationError.configurationUnreadable(layout.hookFileURL.path)) {
             try install(provider: provider.rawValue, fixture: fixture)
@@ -228,6 +251,9 @@ struct ProviderIntegrationInstallerTests {
             _ = try CodexPackageInstaller.install(
                 .init(codexHome: fixture.codexHome, locator: locator, ipcDirectory: fixture.root.appending(path: "ipc"))
             )
+        case "agy":
+            _ = try ProviderIntegrationInstaller.install(
+                .init(layout: .init(provider: .agy, home: fixture.codexHome), locator: locator))
         default:
             _ = try CursorPackageInstaller.install(.init(cursorHome: fixture.codexHome, locator: locator))
         }

@@ -1,7 +1,9 @@
 import CryptoKit
 import Foundation
 
-/// Codex 0.154–0.163 ordinary command-hook identity, pinned to 83086188a.
+/// Ordinary command-hook identity. Codex rust-v0.170.0 retains the
+/// declaration hash for non-plugin hooks (hooks/src/engine/discovery.rs
+/// and config/src/fingerprint.rs).
 package enum CodexHookTrustHash {
     enum HashFailure: Error { case unsupportedDeclaration }
 
@@ -10,7 +12,7 @@ package enum CodexHookTrustHash {
         guard components.count == 3, components[0] == "0", let minor = Int(components[1]),
             Int(components[2]) != nil
         else { return false }
-        return (154...163).contains(minor)
+        return (154...170).contains(minor)
     }
 
     package static func eventKey(_ event: String) -> String {

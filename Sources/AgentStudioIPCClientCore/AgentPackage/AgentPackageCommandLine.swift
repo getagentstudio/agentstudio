@@ -24,6 +24,7 @@ package enum AgentPackageSubcommand: Equatable, Sendable {
             case .claude: return nil
             case .codex(let path): return .install(provider: "codex", providerHomePath: path)
             case .cursor(let path): return .install(provider: "cursor", providerHomePath: path)
+            case .agy(let path): return .install(provider: "agy", providerHomePath: path)
             }
         default:
             return nil
@@ -77,6 +78,13 @@ package struct AgentPackageCommandRunner: Sendable {
     /// standard error and a zero exit, exactly like an unreadable payload.
     private static func runHook(provider: String, eventName: String, props: Props) -> Int32 {
         switch provider {
+        case AgyHookProjection.providerIdentifier:
+            return ProviderHookInvocation.runAgyHook(
+                .init(
+                    eventName: eventName, environment: props.environment, standardInput: props.standardInput,
+                    correlationIdProvider: props.correlationIdProvider,
+                    delivery: .liveIPC(exampleIdentifierProvider: props.exampleIdentifierProvider),
+                    standardErrorSink: props.standardErrorSink, deadline: props.deadline))
         case CursorPackageInstaller.providerIdentifier:
             return ProviderHookInvocation.runCursorHook(
                 .init(
@@ -108,7 +116,7 @@ package struct AgentPackageCommandRunner: Sendable {
         providerHomePath: String?,
         props: Props
     ) -> Int32 {
-        guard [CodexPackageInstaller.providerIdentifier, CursorPackageInstaller.providerIdentifier].contains(provider)
+        guard let packageProvider = AgentPackageProvider(rawValue: provider), packageProvider != .claude
         else {
             props.standardErrorSink("agentstudio package: unknown provider \(provider)")
             return 1
@@ -116,7 +124,14 @@ package struct AgentPackageCommandRunner: Sendable {
         do {
             let locator = try AgentPackageResourceLocator.resolve(
                 executableURL: props.executableURL, environment: props.environment)
-            if provider == CursorPackageInstaller.providerIdentifier {
+            if packageProvider == .agy {
+                let layout = try ProviderIntegrationLayout.resolve(
+                    target: .init(provider: .agy, homePath: providerHomePath), environment: props.environment)
+                try ProviderIntegrationInstaller.install(.init(layout: layout, locator: locator))
+                    .forEach(props.standardOutputSink)
+                return 0
+            }
+            if packageProvider == .cursor {
                 let installerProps = CursorPackageInstaller.Props(
                     cursorHome: CursorPackageInstaller.cursorHome(explicitPath: providerHomePath), locator: locator)
                 let lines = try CursorPackageInstaller.install(installerProps)

@@ -3,6 +3,7 @@
   "providers": [
     "codex",
     "claude",
-    "cursor"
+    "cursor",
+    "agy"
   ]
 }

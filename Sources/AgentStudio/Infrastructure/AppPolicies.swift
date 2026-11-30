@@ -89,6 +89,7 @@ package enum AppPolicies {
         /// Cursor through the hook-script sh needs seventeen reads; twenty leaves a three-read margin.
         /// Includes every hop validation reread and both peer-token lookups.
         package static let mainEligibilityReadLimit = 20
+        package static let remoteProcessReadLimit = 64
         package static let maximumPromptSummaryBytes = 1024
         package static let maximumListedOpenPrompts = 16
         package static let maximumFailureSummaryBytes = 2048

@@ -25,14 +25,15 @@ extension IPCModelCallVariant {
 
     var usage: String {
         switch self {
-        case .notify: "notify TEXT [--kind info|attention|done|failure] [--open file:line]"
-        case .ask: "ask QUESTION [--reason approval|question|blocked] [--choice a,b] [--wait --timeout SECONDS]"
+        case .notify: "notify TEXT [--kind info|attention|done|failure] [--open file:line] [--pane UUID]"
+        case .ask:
+            "ask QUESTION [--reason approval|question|blocked] [--choice a,b] [--wait --timeout SECONDS] [--pane UUID]"
         case .approval: "approval REQUEST [--timeout SECONDS]"
         case .withdraw: "withdraw ID"
         case .answers: "answers"
         case .line:
-            "line \"<message>\" | line --clear"
-        case .title: "title TEXT | title --reset"
+            "line \"<message>\" | line --clear [--pane UUID]"
+        case .title: "title TEXT | title --reset [--pane UUID]"
         case .pane: "pane"
         }
     }
@@ -67,6 +68,10 @@ enum PaneCLIIntent: Sendable {
     }
 
     static func parse(_ arguments: [String], now: Date) throws -> Self {
+        try parseTargeted(arguments, now: now).intent
+    }
+
+    static func parseTargeted(_ arguments: [String], now: Date) throws -> (intent: Self, paneId: UUID?) {
         guard let name = arguments.first, let verb = PaneCLIVerb(rawValue: name) else { throw invalid() }
         if verb == .line {
             let retiredOptions: Set<String> = [
@@ -78,6 +83,17 @@ enum PaneCLIIntent: Sendable {
             }
         }
         let options = try PaneCLIOptions(arguments: Array(arguments.dropFirst()), verb: verb)
+        let paneId: UUID?
+        if let pane = options.values["--pane"] {
+            guard let requestedId = UUID(uuidString: pane) else { throw invalid() }
+            paneId = requestedId
+        } else {
+            paneId = nil
+        }
+        return (try parse(verb: verb, options: options, now: now), paneId)
+    }
+
+    private static func parse(verb: PaneCLIVerb, options: PaneCLIOptions, now: Date) throws -> Self {
         switch verb {
         case .notify: return .notify(try options.message(now: now))
         case .approval:
@@ -145,19 +161,19 @@ private struct PaneCLIOptions {
         switch verb {
         case .notify:
             flagNames = []
-            valueNames = ["--kind", "--open"]
+            valueNames = ["--kind", "--open", "--pane"]
         case .ask:
             flagNames = ["--wait"]
-            valueNames = ["--reason", "--choice", "--timeout", "--kind", "--open"]
+            valueNames = ["--reason", "--choice", "--timeout", "--kind", "--open", "--pane"]
         case .approval:
             flagNames = []
             valueNames = ["--timeout"]
         case .title:
             flagNames = ["--reset"]
-            valueNames = []
+            valueNames = ["--pane"]
         case .line:
             flagNames = ["--clear"]
-            valueNames = []
+            valueNames = ["--pane"]
         case .withdraw, .answers, .pane:
             flagNames = []
             valueNames = []

@@ -52,6 +52,10 @@ package struct AgentPackageResourceLocator: Sendable {
             .appending(path: "agentstudio", directoryHint: .isDirectory)
     }
 
+    package func hookScriptURL(provider: AgentPackageProvider) -> URL {
+        hookScriptURL(provider: provider.rawValue, scriptName: "agentstudio-\(provider.rawValue)-hook.sh")
+    }
+
     package func hookScriptURL(provider: String, scriptName: String) -> URL {
         packageRoot
             .appending(path: "providers", directoryHint: .isDirectory)

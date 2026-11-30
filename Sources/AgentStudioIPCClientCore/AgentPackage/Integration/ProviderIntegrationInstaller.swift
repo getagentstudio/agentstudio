@@ -12,8 +12,7 @@ package enum ProviderIntegrationInstaller {
         let layout = props.layout
         try requireWritableHome(layout.home)
         let version = try props.locator.version()
-        let source = props.locator.hookScriptURL(
-            provider: layout.provider.rawValue, scriptName: layout.scriptURL.lastPathComponent)
+        let source = props.locator.hookScriptURL(provider: layout.provider)
         guard FileManager.default.isReadableFile(atPath: source.path),
             FileManager.default.isReadableFile(
                 atPath: props.locator.skillSourceDirectory.appending(path: "SKILL.md").path)

@@ -23,7 +23,7 @@ Agent Line accepts a message only. Use: agentstudio line "<message>" or agentstu
 
 Make the next intended call through the helper: `"$AS_CLI" line "Current message"` or `"$AS_CLI" line --clear`. Legacy help advertising `--done`, `--working`, `--step`, `--detail` or `--expires` is not the target contract; report a version mismatch instead of reviving those forms. Shorten text after a byte-limit refusal.
 
-Claude Code, Codex and Cursor lifecycle hooks own status. Keep their supplied `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID` or `CURSOR_CONVERSATION_ID`; do not synthesize hook events or bind a session manually. `notify --kind done` is a notice, not a status transition. Use an ask for a decision or "Needs you".
+Claude Code, Codex, Cursor, and Antigravity lifecycle hooks own status. Keep their supplied `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `CURSOR_CONVERSATION_ID`, or `AGY_CONVERSATION_ID`; do not synthesize hook events or bind a session manually. `notify --kind done` is a notice, not a status transition. Use an ask for a decision or "Needs you".
 
 ## Notices and asks
 
@@ -67,3 +67,5 @@ Line/title can automatically use the existing pane identity when the token is ab
 Notices, asks, withdrawal, answers and pane context need a recognized token. An ask additionally needs a known provider session. A credentialed shell without a provider-session claim can send a notice; do not add a tracking prerequisite or strip an existing claim. A protected-call refusal can leave `credentialNotRecognized` while line/title and hooks continue working. That warning does not establish message delivery.
 
 Keep background and identity guards from the main path for every next call. If required reporting is unavailable, retain the exact outcome and use chat; recover through the main path's recovery branch rather than installing hooks or editing settings under this skill.
+
+For a shared Codex app-server, `notify`, `ask`, `line`, and `title` use the live remote pane identified by `CODEX_THREAD_ID`. If the app cannot identify one pane, pass `--pane <pane-id>` explicitly.

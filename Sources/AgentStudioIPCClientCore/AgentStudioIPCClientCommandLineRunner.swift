@@ -77,6 +77,8 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
                 let codexEvent = CodexHookEventName(rawValue: eventName)
             {
                 ingressLimit = ProviderHookDelivery.codexCallLimit(for: codexEvent)
+            } else if props.arguments.dropFirst().first == AgyHookProjection.providerIdentifier {
+                ingressLimit = CLIPolicy.asyncLifecycleHookLimit
             } else {
                 ingressLimit = CLIPolicy.hookCallLimit
             }
@@ -119,16 +121,16 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
                 standardInputProvider: readInput
             )
             endpointCameFromDebugEscrow = global.endpointCameFromDebugEscrow
-            let intent = try global.methodArguments.first.flatMap { name -> PaneCLIIntent? in
+            let paneCall = try global.methodArguments.first.flatMap { name -> (intent: PaneCLIIntent, paneId: UUID?)? in
                 guard PaneCLIVerb(rawValue: name) != nil else { return nil }
-                return try PaneCLIIntent.parse(global.methodArguments, now: wallStartedAt)
+                return try PaneCLIIntent.parseTargeted(global.methodArguments, now: wallStartedAt)
             }
-            let limit = intent?.callLimit ?? CLIPolicy.ordinaryCallLimit
+            let limit = paneCall?.intent.callLimit ?? CLIPolicy.ordinaryCallLimit
             let deadline = makeDeadline(limit: limit, startedAt: startedAt)
             if DrawerBrowseCLI.isInvocation(global.methodArguments) {
                 return try DrawerBrowseCLIRunner(props: props, global: global, deadline: deadline).run()
             }
-            if let intent {
+            if let (intent, paneId) = paneCall {
                 let networkDeadline: CallDeadline
                 if case .notify = intent {
                     networkDeadline = makeDeadline(limit: limit - CLIPolicy.noticeQueueReserve, startedAt: startedAt)
@@ -136,7 +138,8 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
                     networkDeadline = deadline
                 }
                 try PaneCLICommandRunner(
-                    props: props, global: global, deadline: networkDeadline, totalDeadline: deadline
+                    props: props, global: global, deadline: networkDeadline, totalDeadline: deadline,
+                    explicitPaneId: paneId
                 ).run(intent)
                 return 0
             }
@@ -429,6 +432,9 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
         case .cursor(let path):
             return AgentPackageCommandRunner.run(
                 .install(provider: "cursor", providerHomePath: path), props: agentPackageProps(readInput: readInput))
+        case .agy(let path):
+            return AgentPackageCommandRunner.run(
+                .install(provider: "agy", providerHomePath: path), props: agentPackageProps(readInput: readInput))
         }
     }
 
@@ -444,9 +450,12 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
         } else {
             packageDiagnostics = props.standardErrorSink
         }
+        let boundedAgyInput = isHook && props.arguments.dropFirst().first == AgyHookProjection.providerIdentifier
         let packageInput: @Sendable () throws -> Data = {
             if let hookDeadline {
-                return try hookDeadline.readInputToEnd(fileDescriptor: props.standardInputFileDescriptor)
+                return try hookDeadline.readInputToEnd(
+                    fileDescriptor: props.standardInputFileDescriptor,
+                    maximumBytes: boundedAgyInput ? IPCFramePolicy.maximumRequestFrameBytes : .max)
             }
             return readInput()
         }

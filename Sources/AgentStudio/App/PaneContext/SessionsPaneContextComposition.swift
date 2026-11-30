@@ -48,6 +48,8 @@ struct SessionsPaneContextComposition: Sendable {
                 measurement: inputs.presentationApplyMeasurement, traceRecorder: inputs.performanceTraceRecorder,
                 applyProbe: inputs.presentationApplyProbe)
         let bridge = PaneContextSessionsBridge()
+        let terminalLeaders = inputs.terminalLeaderReader ?? AppPaneTerminalLeaderReader(datastore: inputs.datastore)
+        let processes = inputs.processChainReader ?? DarwinProcessChainReader()
         let ingestion = SessionsIngestion(
             repository: SessionsRepository(
                 sqliteAccess: WorkspaceSessionsSQLiteAccess(datastore: inputs.datastore),
@@ -60,8 +62,7 @@ struct SessionsPaneContextComposition: Sendable {
             openAskSource: bridge,
             sessionEnded: { generation in await bridge.sessionEnded(bindingGenerationId: generation) },
             statusApplyMeasurement: inputs.statusApplyMeasurement, statusApplyProbe: inputs.statusApplyProbe,
-            terminalLeaderReader: inputs.terminalLeaderReader
-                ?? AppPaneTerminalLeaderReader(datastore: inputs.datastore))
+            terminalLeaderReader: terminalLeaders)
         let service = PaneContextService(
             sqliteAccess: WorkspacePaneContextSQLiteAccess(datastore: inputs.datastore), clock: inputs.clock,
             wallNow: inputs.wallNow, membership: inputs.directory,
@@ -71,6 +72,9 @@ struct SessionsPaneContextComposition: Sendable {
             presentationLane: presentationLane, ownsPresentationLane: inputs.statusReconciliation == nil,
             actionRunner: inputs.messageActionRunner)
         let ownerPaneLookup: @Sendable (PaneId) -> PaneId? = { directory.ownerPaneId(for: $0) }
+        let remoteAttribution = CodexRemotePaneAttribution(
+            directory: directory, workspaceId: inputs.workspaceId, terminalLeaders: terminalLeaders,
+            processes: processes, ingestion: ingestion)
         let composition = Self(
             ingestion: ingestion, paneContextService: service,
             liveSessionsAdapter: AgentStudioIPCSessionsAdapter(
@@ -78,9 +82,10 @@ struct SessionsPaneContextComposition: Sendable {
                 activityClock: inputs.activityClock, ownerPaneLookup: ownerPaneLookup,
                 performanceTraceRecorder: inputs.performanceTraceRecorder,
                 resumedSessionStartSink: inputs.resumedSessionStartSink,
-                processChainReader: inputs.processChainReader ?? DarwinProcessChainReader()),
+                processChainReader: processes, codexRemoteAttribution: remoteAttribution),
             paneContextIPCAdapter: AgentStudioIPCPaneContextAdapter(
-                service: service, ingestion: ingestion, performanceTraceRecorder: inputs.performanceTraceRecorder),
+                service: service, ingestion: ingestion, performanceTraceRecorder: inputs.performanceTraceRecorder,
+                codexRemoteAttribution: remoteAttribution),
             presentationLane: presentationLane, bridge: bridge
         )
         composition.connect()

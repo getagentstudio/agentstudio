@@ -1,7 +1,7 @@
 import Foundation
 
 package enum AgentPackageProvider: String, CaseIterable, Sendable {
-    case claude, codex, cursor
+    case claude, codex, cursor, agy
 }
 
 package struct ProviderIntegrationLayout: Equatable, Sendable {
@@ -14,20 +14,46 @@ package struct ProviderIntegrationLayout: Equatable, Sendable {
 }
 
 package enum ProviderIntegrationVersion {
-    package static func current(for provider: AgentPackageProvider) -> Int { provider == .cursor ? 2 : 1 }
+    package static func current(for provider: AgentPackageProvider) -> Int { provider == .cursor ? 3 : 1 }
 }
 
 package enum ProviderHookScript {
     package static func body(provider: AgentPackageProvider, version: Int) -> String {
-        """
-        #!/bin/sh
-        # Agent Studio hook for \(provider.rawValue), integration version \(version). Installed by `agentstudio package install`.
-        exec >/dev/null 2>&1
-        [ -x "${AGENTSTUDIO_CLI:-}" ] || exit 0
-        "$AGENTSTUDIO_CLI" hook \(provider.rawValue) "$1"
-        exit 0
+        if provider == .claude || provider == .codex || (provider == .cursor && version < 3) {
+            return """
+                #!/bin/sh
+                # Agent Studio hook for \(provider.rawValue), integration version \(version). Installed by `agentstudio package install`.
+                exec >/dev/null 2>&1
+                [ -x "${AGENTSTUDIO_CLI:-}" ] || exit 0
+                "$AGENTSTUDIO_CLI" hook \(provider.rawValue) "$1"
+                exit 0
 
-        """
+                """
+        }
+        let response: String
+        switch provider {
+        case .agy:
+            response = #"""
+                case "${1:-}" in
+                    Stop) printf '{"decision":""}\n' ;;
+                    PreToolUse) ;;
+                    *) printf '{}\n' ;;
+                esac
+                """#
+        case .cursor:
+            response = #"printf '{}\n'"#
+        case .claude, .codex:
+            response = "exec >/dev/null 2>&1"
+        }
+        return """
+            #!/bin/sh
+            # Agent Studio hook for \(provider.rawValue), integration version \(version). Installed by `agentstudio package install`.
+            \(response)
+            [ -x "${AGENTSTUDIO_CLI:-}" ] || exit 0
+            { "$AGENTSTUDIO_CLI" hook \(provider.rawValue) "${1:-}" >/dev/null 2>&1; } 2>/dev/null
+            exit 0
+
+            """
     }
 }
 
@@ -43,6 +69,11 @@ extension ProviderIntegrationLayout {
             home = resolved
         case .codex: home = CodexPackageInstaller.codexHome(explicitPath: target.homePath, environment: environment)
         case .cursor: home = CursorPackageInstaller.cursorHome(explicitPath: target.homePath)
+        case .agy:
+            let requested = target.homePath ?? environment["GEMINI_CONFIG_DIR"]
+            home =
+                requested.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+                ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: ".gemini/config")
         }
         return .init(provider: target.provider, home: home)
     }

@@ -61,7 +61,7 @@ struct ProviderIntegrationUninstallerTests {
                 command: "owner-command", timeoutSeconds: nil, isAsync: nil, typeField: current.typeField,
                 preserved: .object([])))
         let opaque = try ProviderHookJSONValue.parse(Data(#"{"type":"mcp_tool","server":"owner","tool":"keep"}"#.utf8))
-        if provider == .cursor {
+        if provider == .cursor || provider == .agy {
             document.setGroups(
                 [foreign, ownedGroup.handlers[0], legacy, .other(opaque)].map {
                     .init(matcher: nil, handlers: [$0], preserved: .object([]))
@@ -80,7 +80,9 @@ struct ProviderIntegrationUninstallerTests {
             provider: provider, data: Data(contentsOf: layout.hookFileURL), path: layout.hookFileURL.path)
         let remaining = (after.groupsByEvent[event] ?? []).flatMap(\.handlers)
         #expect(remaining.map(\.json) == [foreign.json, opaque])
-        if provider != .cursor { #expect(after.groupsByEvent[event]?.first?.matcher == "owner-matcher") }
+        if provider == .codex || provider == .claude {
+            #expect(after.groupsByEvent[event]?.first?.matcher == "owner-matcher")
+        }
     }
 
     @Test("literal Cursor legacy entry migrates once and uninstalls completely")

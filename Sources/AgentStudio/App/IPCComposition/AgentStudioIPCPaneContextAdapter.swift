@@ -14,20 +14,35 @@ struct AgentStudioIPCPaneContextAdapter: AppIPCPaneContextPort {
     private let service: PaneContextService
     private let ingestion: SessionsIngestion
     private let maximumEncodedReplyBytes: Int
+    private let codexRemoteAttribution: CodexRemotePaneAttribution?
 
     /// Test seam; lowers only. Production composition passes no cap.
     init(
         service: PaneContextService, ingestion: SessionsIngestion,
         maximumEncodedReplyBytes: Int = min(
             IPCFramePolicy.maximumResponseFrameBytes, AppPolicies.IPC.maximumQueuedOutputBytes - 1),
-        performanceTraceRecorder: AgentStudioPerformanceTraceRecorder? = nil
+        performanceTraceRecorder: AgentStudioPerformanceTraceRecorder? = nil,
+        codexRemoteAttribution: CodexRemotePaneAttribution? = nil
     ) {
         self.performanceTraceRecorder = performanceTraceRecorder
+        self.codexRemoteAttribution = codexRemoteAttribution
         self.service = service
         self.ingestion = ingestion
         self.maximumEncodedReplyBytes = min(
             maximumEncodedReplyBytes,
             min(IPCFramePolicy.maximumResponseFrameBytes, AppPolicies.IPC.maximumQueuedOutputBytes - 1))
+    }
+
+    func resolveWriteTarget(
+        credentialPaneId: UUID, handle: String, writer: IPCPaneWriterClaim?, peer: AppIPCPeerProcess?
+    ) async throws -> UUID {
+        if let codexRemoteAttribution {
+            return try await codexRemoteAttribution.writeTarget(
+                credentialPaneId: credentialPaneId, handle: handle, writer: writer, peer: peer)
+        }
+        guard handle == "self"
+        else { throw AppIPCPaneContextError(reason: .notOwnPane) }
+        return credentialPaneId
     }
 
     func sendMessage(paneId: UUID, params: IPCPaneMessageSendParams) async throws -> IPCPaneMessageSendResult {
@@ -38,7 +53,7 @@ struct AgentStudioIPCPaneContextAdapter: AppIPCPaneContextPort {
     func sendMessage(
         paneId: UUID, params: IPCPaneMessageSendParams, commitParticipant: (any PaneContextCommitParticipant)?
     ) async throws -> IPCPaneMessageSendResult {
-        let writer = try await resolveWriter(params.writer, paneId: paneId)
+        let writer = try await resolveWriter(params.writer, paneId: paneId, handle: params.handle)
         let shape: PaneMessageSendShape
         switch params.shape {
         case .notice: shape = .notice
@@ -64,7 +79,7 @@ struct AgentStudioIPCPaneContextAdapter: AppIPCPaneContextPort {
         paneId: UUID, params: IPCPaneMessageAskParams,
         connectionEndCause: @escaping @Sendable () -> AppIPCConnectionEndCause
     ) async throws -> IPCPaneAskOutcome {
-        let writer = try await resolveWriter(params.writer, paneId: paneId)
+        let writer = try await resolveWriter(params.writer, paneId: paneId, handle: params.handle)
         let shape: PaneMessageSendShape
         switch params.shape {
         case .ask(let reason, let form, let waiting):
@@ -134,7 +149,7 @@ struct AgentStudioIPCPaneContextAdapter: AppIPCPaneContextPort {
 
     @concurrent
     func setLine(paneId: UUID, params: IPCPaneLineSetParams) async throws -> IPCPaneOrderedWriteResult {
-        let writer = try await resolveWriter(params.writer, paneId: paneId)
+        let writer = try await resolveWriter(params.writer, paneId: paneId, handle: params.handle)
         if writer.isHistorical { return .stale(reason: .writerReplaced) }
         let line = try params.line.map(PaneContextIPCMapping.line)
         return try PaneContextIPCMapping.orderedResult(
@@ -146,7 +161,7 @@ struct AgentStudioIPCPaneContextAdapter: AppIPCPaneContextPort {
 
     @concurrent
     func setTitle(paneId: UUID, params: IPCPaneTitleSetParams) async throws -> IPCPaneOrderedWriteResult {
-        let writer = try await resolveWriter(params.writer, paneId: paneId)
+        let writer = try await resolveWriter(params.writer, paneId: paneId, handle: params.handle)
         if writer.isHistorical { return .stale(reason: .writerReplaced) }
         return try PaneContextIPCMapping.orderedResult(
             await service.setTitle(
@@ -157,7 +172,7 @@ struct AgentStudioIPCPaneContextAdapter: AppIPCPaneContextPort {
 
     @concurrent
     func claimEpoch(paneId: UUID, params: IPCPaneWriterClaimEpochParams) async throws -> IPCPaneEpochClaimResult {
-        let writer = try await resolveWriter(params.writer, paneId: paneId)
+        let writer = try await resolveWriter(params.writer, paneId: paneId, handle: params.handle)
         if writer.isHistorical { throw AppIPCPaneContextError(reason: .stale, staleness: .writerReplaced) }
         let stream: PaneWriteStream
         switch params.stream {
@@ -253,17 +268,38 @@ struct AgentStudioIPCPaneContextAdapter: AppIPCPaneContextPort {
         }
     }
 
-    private func resolveWriter(_ claim: IPCPaneWriterClaim?, paneId: UUID) async throws
+    private func resolveWriter(_ claim: IPCPaneWriterClaim?, paneId: UUID, handle: String = "self") async throws
         -> PaneContextIPCWriterResolution
     {
+        if UUID(uuidString: handle) == paneId, codexRemoteAttribution != nil {
+            // The explicitly admitted remote pane owns the effect. Use its real
+            // live generation for asks, even when the shell has no writer hint.
+            if case .live(let summary) = try? await ingestion.readSessionStatus(paneId: paneId),
+                summary.provider.value == "codex"
+            {
+                return .active(
+                    .session(
+                        provider: summary.provider, sessionRef: summary.sessionRef,
+                        bindingGeneration: summary.bindingGeneration))
+            }
+            return .pane(PaneId(existingUUID: paneId))
+        }
         guard let claim else { return .pane(PaneId(existingUUID: paneId)) }
         let binding: SessionsBindingRecord?
         do {
             binding = try await ingestion.bindingForProviderConversation(
                 paneId: paneId, providerIdentifier: claim.provider, providerConversationId: claim.conversationId)
         } catch { throw AppIPCPaneContextError(reason: .unavailable) }
-        guard let record = binding, record.paneId == paneId
-        else { return .bindingRequired }
+        guard let record = binding, record.paneId == paneId else {
+            if claim.provider == "codex",
+                let codexRemoteAttribution,
+                await codexRemoteAttribution.matchesForegroundConversation(
+                    paneId: paneId, conversationId: claim.conversationId)
+            {
+                return .pane(PaneId(existingUUID: paneId))
+            }
+            return .bindingRequired
+        }
         let sender: AgentMessageSender
         do {
             sender = .session(

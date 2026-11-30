@@ -14,7 +14,7 @@ struct PackageGrammarCase: Sendable {
             .init(arguments: ["install", "other"], expected: .usageError("unknown provider other")),
             .init(arguments: ["install", "--unknown"], expected: .usageError("unknown provider --unknown")),
         ]
-        for provider in ["claude", "codex", "cursor"] {
+        for provider in ["claude", "codex", "cursor", "agy"] {
             cases += providerCases(provider)
         }
         let installs = cases
@@ -48,8 +48,12 @@ struct PackageGrammarCase: Sendable {
 
     private static func providerCases(_ provider: String) -> [Self] {
         let prefix = ["install", provider]
-        let options =
-            provider == "claude" ? ["--config-dir"] : ["--codex-home", "--provider-home"]
+        let options: [String] =
+            switch provider {
+            case "claude": ["--config-dir"]
+            case "agy": ["--provider-home"]
+            default: ["--codex-home", "--provider-home"]
+            }
         var cases: [Self] = [
             .init(arguments: prefix, expected: .install(installation(provider))),
             .init(arguments: prefix + ["extra"], expected: .usageError("unexpected argument extra")),
@@ -82,7 +86,7 @@ struct PackageGrammarCase: Sendable {
                     arguments: prefix + [option, "/x", "--unknown"],
                     expected: .usageError("unknown option --unknown for \(provider)")))
         }
-        if provider != "claude" {
+        if options.count == 2 {
             for aliases in [options, options.reversed().map { $0 }] {
                 cases.append(
                     .init(
@@ -100,6 +104,7 @@ struct PackageGrammarCase: Sendable {
                 .init(
                     configurationDirectoryPath: option == "--config-dir" ? "/x" : nil))
         case "codex": return .codex(providerHomePath: option == nil ? nil : "/x")
+        case "agy": return .agy(providerHomePath: option == nil ? nil : "/x")
         default: return .cursor(providerHomePath: option == nil ? nil : "/x")
         }
     }

@@ -26,9 +26,9 @@ package enum IPCSessionEventName: String, Codable, CaseIterable, Equatable, Send
     case subagentActivity
 }
 
-/// The pane-authenticated hook was recorded. Version is descriptive only.
+/// Reports whether the pane-authenticated hook could be attributed. Version is descriptive only.
 package enum IPCSessionEventDisposition: String, Codable, CaseIterable, Equatable, Sendable, IPCSchemaProviding {
-    case admitted
+    case admitted, ignored
 }
 
 /// Liveness of the pane's current binding and source generation.
@@ -123,6 +123,7 @@ package struct IPCSessionProviderEventFields: Codable, Equatable, Sendable {
     package var elicitationId: String?
     package var message: String?
     package var resumeHint: String?
+    package var cwd: String?
 
     package init() {}
 }

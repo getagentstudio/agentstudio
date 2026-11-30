@@ -48,6 +48,7 @@ package struct CodexHookPayload: Decodable, Equatable, Sendable {
     /// field is decoded so a later Codex that does report one is honoured
     /// without another release of this package.
     package let codexVersion: String?
+    package let cwd: String?
 
     package init(
         sessionId: String,
@@ -56,7 +57,7 @@ package struct CodexHookPayload: Decodable, Equatable, Sendable {
         toolName: String? = nil,
         toolUseId: String? = nil,
         agentId: String? = nil,
-        codexVersion: String? = nil
+        codexVersion: String? = nil, cwd: String? = nil
     ) {
         self.sessionId = sessionId
         self.turnId = turnId
@@ -65,6 +66,7 @@ package struct CodexHookPayload: Decodable, Equatable, Sendable {
         self.toolUseId = toolUseId
         self.agentId = agentId
         self.codexVersion = codexVersion
+        self.cwd = cwd
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -75,6 +77,7 @@ package struct CodexHookPayload: Decodable, Equatable, Sendable {
         case toolUseId = "tool_use_id"
         case agentId = "agent_id"
         case codexVersion = "codex_version"
+        case cwd
     }
 }
 
@@ -114,7 +117,8 @@ package enum CodexHookProjection {
         freshOccurrenceIdentifier: () -> UUID = { UUIDv7.generate() }
     ) -> CodexHookProjectedEvent? {
         guard let name = sessionEventName(for: eventName) else { return nil }
-        let providerFields = IPCSessionProviderEventFields()
+        var providerFields = IPCSessionProviderEventFields()
+        providerFields.cwd = payload.cwd
         return CodexHookProjectedEvent(
             provider: IPCSessionProviderIdentity(
                 identifier: providerIdentifier,
