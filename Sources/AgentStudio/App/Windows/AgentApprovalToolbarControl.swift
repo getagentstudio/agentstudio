@@ -24,18 +24,13 @@ struct AgentApprovalToolbarControl: View {
     let octiconLoader: OcticonLoader
     var clock: (any Clock<Duration>)?
     @State private var isPopoverPresented = false
+    @State private var isHovered = false
     @State private var selectedItem: ApprovalsPopoverModel.Selection?
     @State private var isDetailDismissed = false
     @State private var drafts: [UUID: Draft] = [:]
     @State private var labels = ApprovalsTimeLabels.empty
 
     private static let toolbarControl = AgentApprovalControl.toolbarPresentation()
-    private static let flagIcon: SidebarChip.Icon = {
-        switch toolbarControl.icon {
-        case .system(let name): .system(name)
-        case .octicon(let name): .octicon(name)
-        }
-    }()
     private var model: ApprovalsPopoverModel { presentation.snapshot }
 
     private var effectiveSelection: ApprovalsPopoverModel.Selection? {
@@ -104,6 +99,7 @@ struct AgentApprovalToolbarControl: View {
             if enabled {
                 Button(action: togglePopover) { flagChip }
                     .buttonStyle(.plain)
+                    .onHover { isHovered = $0 }
                     .controlHelp(control.tooltip)
             } else {
                 Button(action: togglePopover) { flagChip }
@@ -111,7 +107,6 @@ struct AgentApprovalToolbarControl: View {
                     .disabled(true)
             }
         }
-        .frame(width: AppStyles.Components.PaneContext.approvalToolbarWidth)
         .accessibilityHidden(true)
         .background {
             AccessibilityPressBridge(
@@ -122,11 +117,28 @@ struct AgentApprovalToolbarControl: View {
     }
 
     private var flagChip: some View {
-        SidebarChip(
-            icon: Self.flagIcon, octiconLoader: octiconLoader, text: model.badge,
-            style: model.badge == nil ? .neutral : .warning, isSelected: isPopoverPresented
+        let active = model.badge != nil
+        let buttonSize = AppStyles.Shell.Chrome.ToolbarButton.size
+        return HStack(spacing: AppStyles.General.Spacing.tight) {
+            Image(systemName: SystemSymbol.flag.rawValue)
+                .font(.system(size: AppStyles.Shell.Chrome.ToolbarButton.iconSize, weight: .medium))
+                .foregroundStyle(active ? SidebarChip.Style.warning.foreground : .secondary)
+            if let badge = model.badge {
+                Text(badge)
+                    .font(.system(size: AppStyles.General.Typography.textBase, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(active ? .primary : .secondary)
+            }
+        }
+        .frame(width: AppStyles.Components.PaneContext.approvalToolbarWidth, height: buttonSize)
+        .background(
+            ChromeToolbarCapsuleBackground(
+                isSelected: isPopoverPresented,
+                isHovered: active && isHovered
+            )
         )
-        .opacity(model.badge == nil ? AppStyles.Components.PaneContext.excludedFilterOpacity : 1)
+        .opacity(active ? 1 : AppStyles.Components.PaneContext.excludedFilterOpacity)
+        .contentShape(Capsule())
     }
 
     private func togglePopover() {
@@ -232,14 +244,19 @@ struct AgentApprovalToolbarControl: View {
         isSelected: Bool, selection: ApprovalsPopoverModel.Selection, @ViewBuilder content: () -> Content
     ) -> some View {
         content()
-            .padding(.horizontal, AppStyles.General.Spacing.standard)
+            .padding(.horizontal, AppStyles.General.Spacing.loose)
             .padding(.vertical, AppStyles.General.Spacing.standard)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 if isSelected {
-                    let shape = RoundedRectangle(cornerRadius: AppStyles.General.CornerRadius.panel)
-                    shape.fill(Color.white.opacity(0.06))
-                        .overlay { shape.strokeBorder(Color.white.opacity(0.12)) }
+                    RoundedRectangle(cornerRadius: AppStyles.General.CornerRadius.panel)
+                        .fill(Color.black.opacity(0.24))
+                        .overlay(alignment: .leading) {
+                            Capsule()
+                                .fill(AppStyles.General.Accent.primaryColor)
+                                .frame(width: 2.5)
+                                .padding(.vertical, AppStyles.General.Spacing.standard)
+                        }
                 }
             }
             .contentShape(Rectangle())
@@ -376,7 +393,7 @@ struct AgentApprovalToolbarControl: View {
                         Text(grant.title).fontWeight(.semibold)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         PaneContextActionButton(
-                            AgentApprovalControl.revoke.presentation, role: .alternative, scope: grant.id.uuidString
+                            AgentApprovalControl.revoke.presentation, role: .destructive, scope: grant.id.uuidString
                         ) { actions.revokeGrant(grant.id) }
                     }
                     HStack(spacing: AppStyles.General.Spacing.standard) {

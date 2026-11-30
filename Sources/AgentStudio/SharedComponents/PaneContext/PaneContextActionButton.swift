@@ -7,6 +7,7 @@ package struct PaneContextActionButton: View {
         case rowDismiss(OcticonLoader)
         case alternative
         case commit
+        case destructive
         case details(OcticonLoader)
     }
 
@@ -42,6 +43,8 @@ package struct PaneContextActionButton: View {
             formButton(style: .alternative) { Text(control.label) }
         case .commit:
             formButton(style: .commit) { Text(control.label) }
+        case .destructive:
+            formButton(style: .destructive) { Text(control.label) }
         case .details(let loader):
             formButton(style: .alternative) {
                 HStack(spacing: AppStyles.General.Spacing.tight) {
