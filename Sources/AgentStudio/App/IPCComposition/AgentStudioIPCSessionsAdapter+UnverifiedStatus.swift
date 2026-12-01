@@ -7,10 +7,18 @@ import AgentStudioSessions
 import Foundation
 
 extension AgentStudioIPCSessionsAdapter {
-    func recordUnverifiedStatus(
+    @concurrent
+    nonisolated func recordUnverifiedStatus(
         paneId: UUID, params: IPCSessionStatusParams, peerProcess: AppIPCPeerProcess? = nil,
         revalidateClaim: @escaping @Sendable () throws -> Void
     ) async throws -> IPCSessionEventResult {
+        if case .hook(_, let provider, _) = params.report,
+            provider.identifier == "codex", let codexRemoteAttribution,
+            codexRemoteAttribution.origin(of: peerProcess) != .ordinary
+        {
+            try revalidateClaim()
+            return .init(paneId: paneId, disposition: .ignored, correlationId: params.correlationId)
+        }
         let began = performanceTraceRecorder?.isEnabled == true ? ContinuousClock.now : nil
         defer {
             if let began {

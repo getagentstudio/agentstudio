@@ -5,6 +5,7 @@ package struct IPCWorkspaceQueryMethodDescriptors: Sendable {
     package let windowCurrent: IPCMethodDescriptor<IPCEmptyParams, IPCCurrentWindowResult>
     package let workspaceList: IPCMethodDescriptor<IPCEmptyParams, IPCWorkspaceListResult>
     package let workspaceCurrent: IPCMethodDescriptor<IPCEmptyParams, IPCCurrentWorkspaceResult>
+    package let tabList: IPCMethodDescriptor<IPCEmptyParams, IPCTabListResult>
     package let paneList: IPCMethodDescriptor<IPCEmptyParams, IPCPaneListResult>
     package let paneCurrent: IPCMethodDescriptor<IPCEmptyParams, IPCPaneSnapshotResult>
     package let paneSnapshot: IPCMethodDescriptor<IPCPaneSelectorParams, IPCPaneSnapshotResult>
@@ -17,6 +18,7 @@ package struct IPCWorkspaceQueryMethodDescriptors: Sendable {
             inputs: IPCBuiltInMethodCatalogInputs(examples: examples))
         workspaceCurrent = try Self.workspaceCurrentEntry.makeDescriptor(
             inputs: IPCBuiltInMethodCatalogInputs(examples: examples))
+        tabList = try Self.tabListEntry.makeDescriptor(inputs: IPCBuiltInMethodCatalogInputs(examples: examples))
         paneList = try Self.paneListEntry.makeDescriptor(inputs: IPCBuiltInMethodCatalogInputs(examples: examples))
         paneCurrent = try Self.paneCurrentEntry.makeDescriptor(
             inputs: IPCBuiltInMethodCatalogInputs(examples: examples))
@@ -29,6 +31,7 @@ package struct IPCWorkspaceQueryMethodDescriptors: Sendable {
         windowCurrent = try Self.windowCurrentEntry.typedDescriptor(in: representations)
         workspaceList = try Self.workspaceListEntry.typedDescriptor(in: representations)
         workspaceCurrent = try Self.workspaceCurrentEntry.typedDescriptor(in: representations)
+        tabList = try Self.tabListEntry.typedDescriptor(in: representations)
         paneList = try Self.paneListEntry.typedDescriptor(in: representations)
         paneCurrent = try Self.paneCurrentEntry.typedDescriptor(in: representations)
         paneSnapshot = try Self.paneSnapshotEntry.typedDescriptor(in: representations)
@@ -140,6 +143,19 @@ package struct IPCWorkspaceQueryMethodDescriptors: Sendable {
             return try Self.query(
                 entryName, entrySummary, IPCCurrentWorkspaceResult(workspace: workspace),
                 .workspaceRead, .unspecified, agentEligibility: entryEligibility)
+        })
+
+    static let tabListEntry = IPCBuiltInMethodEntry<IPCEmptyParams, IPCTabListResult>(
+        name: "tab.list", summary: "List tabs in the current workspace, including empty tabs.",
+        modelCalls: [],
+        correlationPolicy: .notAccepted,
+        agentEligibility: .anyTarget,
+        makeDescriptor: { name, summary, _, eligibility, inputs in
+            let tab = IPCTabSummary(
+                id: inputs.examples.tabId, ordinal: 1, name: "", paneIds: [], activePaneId: nil, isActive: true)
+            return try Self.query(
+                name, summary, IPCTabListResult(tabs: [tab]),
+                .workspaceRead, .unspecified, callIntent: .read, agentEligibility: eligibility)
         })
 
     static let paneListEntry = IPCBuiltInMethodEntry<IPCEmptyParams, IPCPaneListResult>(
@@ -312,6 +328,7 @@ package struct IPCWorkspaceQueryMethodDescriptors: Sendable {
                 IPCMethodDescriptorRepresentations(typedDescriptor: windowCurrent),
                 IPCMethodDescriptorRepresentations(typedDescriptor: workspaceList),
                 IPCMethodDescriptorRepresentations(typedDescriptor: workspaceCurrent),
+                IPCMethodDescriptorRepresentations(typedDescriptor: tabList),
                 IPCMethodDescriptorRepresentations(typedDescriptor: paneList),
                 IPCMethodDescriptorRepresentations(typedDescriptor: paneCurrent),
                 IPCMethodDescriptorRepresentations(typedDescriptor: paneSnapshot),

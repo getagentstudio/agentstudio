@@ -69,10 +69,11 @@ extension AgentStudioIPCSessionsVerticalTests {
             let own: IPCPaneSnapshotResult = try await harness.decoded(
                 method: "pane.snapshot", params: .object(["handle": .string("self")]), authentication: .boundPane)
             #expect(own.pane.activity == expected[harness.boundPaneId])
-            let denied = try await harness.response(
+            let crossPane: IPCPaneSnapshotResult = try await harness.decoded(
                 method: "pane.snapshot", params: .object(["handle": .string(harness.sparePaneId.uuidString)]),
                 authentication: .boundPane)
-            #expect(denied.error != nil)
+            #expect(crossPane.pane.id == harness.sparePaneId)
+            #expect(crossPane.pane.activity == nil)
             let list: IPCPaneListResult = try await harness.decoded(method: "pane.list", params: .object([:]))
             for paneId in [harness.boundPaneId, harness.sparePaneId, freshPane.id, ownDrawer.id] {
                 let pane = try #require(list.panes.first { $0.id == paneId })

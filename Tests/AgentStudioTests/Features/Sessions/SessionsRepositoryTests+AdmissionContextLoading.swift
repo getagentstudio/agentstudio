@@ -7,6 +7,27 @@ import Testing
 @testable import AgentStudioSessions
 
 extension SessionsRepositoryTests {
+    @Test("The fleet hook lookup returns only active panes in one statement")
+    func activePaneLookupExcludesEndedBindings() async throws {
+        let fixture = try SessionsDatabaseFixture()
+        let repository = fixture.makeRepository()
+        let activePane = UUIDv7.generate()
+        let endedPane = UUIDv7.generate()
+        let active = try await repository.applyHook(makeHookAdmission(paneId: activePane), eligibility: .eligible)
+        let ended = try await repository.applyHook(makeHookAdmission(paneId: endedPane), eligibility: .eligible)
+        _ = try #require(committedHookCommit(from: active))
+        let binding = try #require(committedHookCommit(from: ended)).binding
+        _ = try #require(
+            await repository.endLiveBinding(expectedBinding: binding, endedAt: binding.startedAt.addingTimeInterval(1)))
+
+        let recorder = SessionsRepositorySQLStatementRecorder()
+        let access = TracingSessionsSQLiteAccess(base: fixture.sqliteAccess, recorder: recorder)
+        let paneIDs = try await access.read { try SessionsRepositoryStorage.activeBindingPaneIDs(in: $0) }
+
+        #expect(paneIDs == [activePane])
+        #expect(recorder.statements().filter { $0.contains("sessions_pane_binding") }.count == 1)
+    }
+
     @Test("hydrated evidence is read for pane restore but not fetched again for the next hook")
     func bindContextDoesNotReadHydratedEvidenceHistory() async throws {
         let fixture = try SessionsDatabaseFixture()

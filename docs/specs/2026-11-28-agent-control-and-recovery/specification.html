@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Specification — Agent Control, Restore &amp; Sidebar Status</title>
+  <link rel="stylesheet" href="https://demistify.getagentstudio.dev/v1/theme.css">
+  <script type="module" src="https://demistify.getagentstudio.dev/v1/runtime.js"></script>
+</head>
+<body>
+  <ex-nav for="content" src="./navigation.json"></ex-nav>
+  <ex-document id="content">
+    <h1>Specification: Agent Control, Restore &amp; Sidebar Status</h1>
+
+    <p>This specification defines the observable domain entities (<code>E1</code>–<code>E8</code>), normative obligations (<code>R1</code>–<code>R16</code>), external surface contracts (<code>C1</code>–<code>C5</code>), cross-cutting constraints, and proof obligations (<code>V1</code>–<code>V16</code>) that satisfy <a href="requirements.html">Requirements</a>. Agent Studio is treated here as one opaque system; internal owners, stores, and Swift types live in <a href="program-design.html">Program Design</a>.</p>
+
+    <section id="spec-capability-map">
+      <h2>Specification Capability Map</h2>
+      <div class="ex-table-scroll"><table>
+        <thead>
+          <tr><th>Key</th><th>Capability</th><th>Purpose</th><th>Home obligations</th><th>Also serves</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>agent-cli-approvals</code></td>
+            <td><a href="#obligations-cli">Agent CLI &amp; Consistent Approvals</a></td>
+            <td>Session-bound CLI access, action classification, starting agent panes, inline approval, 5-minute grants, and truthful receipts without requiring a caller pane ID.</td>
+            <td><a href="#R1">R1</a>–<a href="#R8">R8</a></td>
+            <td><code>scrollback-resume</code>, <code>sidebar-status</code></td>
+          </tr>
+          <tr>
+            <td><code>scrollback-resume</code></td>
+            <td><a href="#obligations-restore">Consistent Restore, Scrollback &amp; Built-in Resume</a></td>
+            <td>Predictable <code>zmx</code> cold/warm restore, remembered scrollback, low-overhead built-in resume for <code>claude</code>/<code>codex</code>/<code>agy</code>/<code>cursor</code>/<code>ssh</code>, CLI-triggered recovery, and upstream-only vendor baseline.</td>
+            <td><a href="#R9">R9</a>–<a href="#R13">R13</a>, <a href="#R16">R16</a></td>
+            <td><code>agent-cli-approvals</code>, <code>sidebar-status</code></td>
+          </tr>
+          <tr>
+            <td><code>sidebar-status</code></td>
+            <td><a href="#obligations-sidebar">Sidebar Status Integration</a></td>
+            <td>Sidebar Panes list and <code>⌘R</code> card reflect pending pane-less approvals, active 5-minute grants, CLI-started agent panes, and pane recovery lifecycle.</td>
+            <td><a href="#R14">R14</a>–<a href="#R15">R15</a></td>
+            <td><code>agent-cli-approvals</code>, <code>scrollback-resume</code></td>
+          </tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="context">
+      <h2>System Context and Observable Surfaces</h2>
+      <p>Four external actors interact with Agent Studio across three observable surfaces: the local Agent Studio CLI/socket boundary, the macOS terminal/<code>zmx</code> session boundary, and the native Agent Studio UI (sidebar, <code>⌘R</code> card, Approval card, and Notices).</p>
+      <ex-mermaid id="context-diagram" label="Opaque Agent Studio boundary and external actors"><script type="text/plain">
+flowchart LR
+  Owner["Owner<br/>(Desktop UI)"] <-->|Sidebar, ⌘R card,<br/>Approval card, Notices| Studio["Agent Studio<br/>(Opaque System)"]
+  PaneAgent["Pane-Local Agent<br/>(has pane token)"] -->|CLI + pane token| Studio
+  ServerAgent["Shared-Server Agent<br/>(Codex via Router:<br/>per-session token, no pane ID)"] -->|CLI / MCP + session token| Studio
+  LocalAgent["Standalone Local Agent<br/>(agy, claude --bg, shell:<br/>same-UID, no pre-issued token)"] -->|CLI + same-UID peer auth| Studio
+  Studio <-->|Upstream zmx v1.0.0<br/>&amp; Ghostty v1.4.0<br/>(no forks)| Terminals["Local Terminal Sessions<br/>&amp; Saved Scrollback"]
+      </script></ex-mermaid>
+      <p><strong>Negative space (out of boundary):</strong> other macOS users (rejected at peer-UID gate), remote network callers, upstream Ghostty <code>OSC 7501</code>/<code>7577</code> streams, Kitty extensions, and <code>nvim</code>/user-defined resume config files.</p>
+    </section>
+
+    <section id="entities">
+      <h2>Domain Entities</h2>
+      <p>Every obligation below is written over these eight domain entities. Identity rules decide the hardest same-instance case raised by the owner's requirements.</p>
+
+      <ex-mermaid id="entity-map" label="Domain entity relationships and cardinality"><script type="text/plain">
+erDiagram
+  CALLING_SESSION ||--o{ ACTION_REQUEST : submits
+  CALLING_SESSION ||--o{ TIMED_SESSION_GRANT : holds
+  ACTION_REQUEST ||--o| APPROVAL_REQUEST : "may require"
+  ACTION_REQUEST ||--|| ACTION_RECEIPT : produces
+  ACTION_REQUEST }o--|{ DESTINATION_TARGET : addresses
+  APPROVAL_REQUEST ||--o| TIMED_SESSION_GRANT : "may mint"
+  DESTINATION_TARGET ||--o| PANE_RECOVERY_RECORD : "has (when terminal pane)"
+  APPROVAL_REQUEST ||--o| SIDEBAR_STATUS_ENTRY : surfaces
+  TIMED_SESSION_GRANT ||--o| SIDEBAR_STATUS_ENTRY : displays
+  PANE_RECOVERY_RECORD ||--o| SIDEBAR_STATUS_ENTRY : reflects
+      </script></ex-mermaid>
+
+      <div class="ex-table-scroll"><table>
+        <thead>
+          <tr><th>ID</th><th>Canonical term</th><th>Identity rule</th><th>Relationships &amp; cardinality</th><th>Invariants</th><th>Observable states</th><th>Canonicalizes / excludes</th><th>Basis</th></tr>
+        </thead>
+        <tbody>
+          <tr id="E1">
+            <th scope="row">E1</th>
+            <td><strong>Calling Session</strong></td>
+            <td>One verified agent session identity: either a pane-bound session (holding an Agent-Studio-issued pane credential for optional origin-pane context) or a pane-less local session (a Codex thread on a shared <code>app-server</code>, a background Claude worker, or a standalone CLI such as <code>agy</code>) connecting on the same-UID socket. Timed grants (<code>E5</code>) are NEVER keyed by <code>paneId</code> or shared server PID; every 5-minute grant mints an opaque Agent-Studio session grant token bound to a unique <code>grantId</code>, returned in the approval response (reused via <code>AGENTSTUDIO_SESSION_TOKEN</code> / <code>--token-stdin</code>, or automatically via an owner-only <code>0600</code> CLI cache keyed by <code>(socketPath, provider, sessionId)</code> when the caller carries a distinct session ID; anonymous shells with no session ID never write a shared wildcard cache).</td>
+            <td>Submits 0..* <code>E3</code>; holds 0..* <code>E5</code>; optionally associates with 0..1 own pane (never required).</td>
+            <td>Always belongs to the local macOS user (same UID). Own pane ID may be absent without blocking discovery, approval, or explicit-target actions.</td>
+            <td><code>unverified-local</code> (same-UID discovery &amp; approval submission) → <code>session-authenticated</code> (holds Agent-Studio-minted pane or session credential) → <code>revoked</code>.</td>
+            <td>Canonicalizes "agent", "running terminal agent", "thread", "caller"; excludes an ephemeral single-command socket connection or a shared server PID.</td>
+            <td><a href="requirements.html#U1">U1</a>, <a href="requirements.html#D8">D8</a></td>
+          </tr>
+          <tr id="E2">
+            <th scope="row">E2</th>
+            <td><strong>Destination Target</strong></td>
+            <td>One explicitly addressed Agent Studio window, workspace, tab, or pane identified by its stable durable identifier (or resolved from discovery). Two references to the same durable pane or workspace ID are the same <code>E2</code> regardless of focus or which tab is active.</td>
+            <td>Addressed by 0..* <code>E3</code>; a terminal pane <code>E2</code> owns 0..1 <code>E6</code> and 0..1 <code>E8</code>.</td>
+            <td>Independent of where <code>E1</code> runs; switching window focus or tabs never redirects an addressed <code>E2</code>.</td>
+            <td><code>present</code> | <code>missing</code> | <code>incompatible-daemon</code> | <code>restoring</code> | <code>retired</code>.</td>
+            <td>Canonicalizes "target pane", "workspace", "destination"; excludes caller's implicit <code>self</code> when caller has no bound pane.</td>
+            <td><a href="requirements.html#U1">U1</a>, <a href="requirements.html#U2">U2</a>, <a href="requirements.html#U8">U8</a></td>
+          </tr>
+          <tr id="E3">
+            <th scope="row">E3</th>
+            <td><strong>Action Request</strong></td>
+            <td>One CLI call or ordered multi-action batch submitted by <code>E1</code> with a caller correlation/idempotency key, classified action kind, explicit <code>E2</code> destination(s), and arguments. Re-submitting the same idempotency key with the same payload is the same <code>E3</code>.</td>
+            <td>Submitted by 1 <code>E1</code>; addresses 1..* <code>E2</code>; may create 0..1 <code>E4</code>; produces 1 <code>E7</code>.</td>
+            <td>Every action maps to exactly one tier: <code>direct</code>, <code>approval-required</code>, or <code>refused</code>.</td>
+            <td><code>admitted</code> → <code>awaiting-approval</code> → <code>executing</code> → <code>settled</code> (<code>applied</code> | <code>partial</code> | <code>refused</code> | <code>failed</code> | <code>uncertain</code>).</td>
+            <td>Canonicalizes "CLI command", "action group", "batch"; excludes internal UI events.</td>
+            <td><a href="requirements.html#U2">U2</a>, <a href="requirements.html#U3">U3</a>, <a href="requirements.html#U5">U5</a>, <a href="requirements.html#D5">D5</a></td>
+          </tr>
+          <tr id="E4">
+            <th scope="row">E4</th>
+            <td><strong>Approval Request</strong></td>
+            <td>One pending human decision record created when an <code>approval-required</code> <code>E3</code> has no covering active <code>E5</code>. A retry after expiry or denial creates a new <code>E4</code>; repeated clicks on the same <code>E4</code> resolve it at most once.</td>
+            <td>Governs 1 <code>E3</code>; belongs to 1 requesting <code>E1</code>; surfaces as 1 <code>E8</code> while pending; may mint 0..1 <code>E5</code>.</td>
+            <td>Displays verified caller label, exact action preview, explicit <code>E2</code> targets, and destructive effects (e.g., stopping a live daemon). Never requires <code>E1</code> to have an own pane.</td>
+            <td><code>pending</code> → <code>approved-once</code> | <code>approved-window</code> | <code>denied</code> | <code>expired</code> | <code>cancelled</code>.</td>
+            <td>Canonicalizes "Approval card", "permission prompt"; excludes informational <code>pane.message.ask</code> questions that grant no authority.</td>
+            <td><a href="requirements.html#U4">U4</a>, <a href="requirements.html#U9">U9</a>, <a href="requirements.html#D7">D7</a></td>
+          </tr>
+          <tr id="E5">
+            <th scope="row">E5</th>
+            <td><strong>Timed Session Grant</strong></td>
+            <td>One 5-minute authorization window minted when the owner selects <code>Allow for 5 minutes</code> on an <code>E4</code>, uniquely identified by its grant ID and bound to one <code>E1</code> and one scope (<code>workspace(id)</code> by default, or <code>app</code> when chosen on the card).</td>
+            <td>Minted by 1 <code>E4</code>; held by 1 <code>E1</code>; covers subsequent <code>approval-required</code> <code>E3</code> within its scope; surfaces as 1 <code>E8</code> while active.</td>
+            <td>Duration is 5 minutes starting at owner approval click (never at request submission). Survives across separate CLI connections of the same <code>E1</code>. Never authorizes sibling threads or <code>refused</code> actions.</td>
+            <td><code>active</code> → <code>expired</code> | <code>revoked</code>.</td>
+            <td>Canonicalizes "5-minute approval", "session lease"; excludes ephemeral per-connection grants wiped on socket close.</td>
+            <td><a href="requirements.html#U4">U4</a>, <a href="requirements.html#D5">D5</a>, <a href="requirements.html#D6">D6</a></td>
+          </tr>
+          <tr id="E6">
+            <th scope="row">E6</th>
+            <td><strong>Pane Recovery Record</strong></td>
+            <td>The durable recovery state for one terminal pane <code>E2</code>: its stored <code>zmx</code> session ID, last saved working directory, validated scrollback snapshot, and optional trusted resume candidate (priority: Tier 1 reserved <code>OSC 7577</code> seam → Tier 2 built-in detected/provider/CLI-launch resume → Tier 3 shell fallback).</td>
+            <td>Belongs to exactly 1 terminal pane <code>E2</code>; consumed by cold restore and CLI recovery <code>E3</code>.</td>
+            <td>Valid saved scrollback is never overwritten by an empty/failed capture. A detected resume candidate is cleared when the tool exits cleanly back to the shell.</td>
+            <td><code>absent</code> | <code>scrollback-only</code> | <code>scrollback-and-resume</code> | <code>unusable-snapshot</code>.</td>
+            <td>Canonicalizes "saved scrollback", "resume candidate", "recovery state"; excludes transient PTY screen buffers.</td>
+            <td><a href="requirements.html#U6">U6</a>, <a href="requirements.html#U7">U7</a>, <a href="requirements.html#D4">D4</a></td>
+          </tr>
+          <tr id="E7">
+            <th scope="row">E7</th>
+            <td><strong>Action Receipt &amp; Outcome Notice</strong></td>
+            <td>The immutable per-action execution report for one settled <code>E3</code> (one entry per submitted action in execution order), returned to <code>E1</code> and surfaced as a completion Notice to the owner.</td>
+            <td>Belongs to 1 <code>E3</code>; references each addressed <code>E2</code>.</td>
+            <td>Reports actual post-execution outcome (e.g., whether scrollback replayed and whether a tool resumed), never merely request acceptance.</td>
+            <td><code>recorded</code> (terminal; immutable once finalized).</td>
+            <td>Canonicalizes "receipt", "completion notice"; excludes transport-level JSON-RPC acks.</td>
+            <td><a href="requirements.html#U5">U5</a>, <a href="requirements.html#U8">U8</a></td>
+          </tr>
+          <tr id="E8">
+            <th scope="row">E8</th>
+            <td><strong>Sidebar Status Entry</strong></td>
+            <td>The owner-visible operational status rendered in the sidebar Panes list, workspace attention header, and <code>⌘R</code> card for one pane <code>E2</code> or one workspace/app attention scope.</td>
+            <td>Reflects 1 pane <code>E2</code> (agent/launch/restore status) or 0..* pending <code>E4</code> and active <code>E5</code> for a workspace/app scope.</td>
+            <td>Pane-less <code>E4</code> and active <code>E5</code> always remain reachable from the sidebar even when no pane is associated with <code>E1</code>.</td>
+            <td><code>idle</code> | <code>working</code> | <code>needs-you</code> (pending <code>E4</code> or prompt) | <code>restoring</code> | <code>incompatible-daemon</code> | <code>grant-active</code> | <code>error</code>.</td>
+            <td>Canonicalizes "sidebar row", "attention entry", "countdown chip", "<code>⌘R</code> status"; excludes retired Inbox entries.</td>
+            <td><a href="requirements.html#U9">U9</a>, <a href="requirements.html#U10">U10</a></td>
+          </tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="obligations-cli">
+      <h2>Normative Obligations: Agent CLI &amp; Consistent Approvals</h2>
+
+      <article id="R1">
+        <h3>R1 — Pane-independent session identity and sibling isolation</h3>
+        <p><strong>Basis:</strong> <a href="requirements.html#U1">U1</a>, <a href="requirements.html#D8">D8</a> · <strong>Entities:</strong> <a href="#E1">E1</a>, <a href="#E2">E2</a>, <a href="#E5">E5</a>.</p>
+        <p>Agent Studio <strong>MUST</strong> authenticate a Calling Session (<code>E1</code>) independently of whether <code>E1</code> has a bound pane ID: an optional <code>AGENTSTUDIO_PANE_TOKEN</code> attests origin-pane context for own-pane <code>direct</code> actions and Approval card display, while timed 5-minute grants (<code>E5</code>) are keyed strictly by an Agent-Studio-minted opaque session grant token (<code>grantId</code>) issued upon owner approval click — never by <code>paneId</code> or server PID. Cooperative session isolation under the local OS user's UID means that <strong>if</strong> two sessions share a server process or inherit the exact same <code>AGENTSTUDIO_PANE_TOKEN</code> while presenting distinct session IDs (or distinct explicit grant tokens), an approval or <code>E5</code> granted to one <code>E1</code> <strong>MUST NOT</strong> authorize the other. Callers without a session ID receive their minted grant token in the approval response for explicit <code>AGENTSTUDIO_SESSION_TOKEN</code> / <code>--token-stdin</code> reuse and never share a wildcard cache entry.</p>
+        <p><strong>Proof obligation (V1):</strong> Both (a) two pane-less sibling sessions sharing one local host process and (b) two sibling sessions inheriting the exact same <code>AGENTSTUDIO_PANE_TOKEN</code> with distinct session IDs run guarded actions; approving Session 1 mints Session 1's grant token and allows Session 1's follow-up with zero prompt while Session 2's identical guarded action is still blocked/prompted. Authoritative reference: <a href="#C1">C1</a>.</p>
+      </article>
+
+      <article id="R2">
+        <h3>R2 — Direct read-only discovery without a pane token</h3>
+        <p><strong>Basis:</strong> <a href="requirements.html#U1">U1</a>, <a href="requirements.html#U3">U3</a>, <a href="requirements.html#D8">D8</a> · <strong>Entities:</strong> <a href="#E1">E1</a>, <a href="#E2">E2</a>, <a href="#E3">E3</a>.</p>
+        <p>When any same-UID Calling Session (<code>E1</code>) requests discovery (windows, workspaces, tabs, panes with recovery/restore status, available commands, or sanitized pane metadata via <code>pane.snapshot</code>), Agent Studio <strong>MUST</strong> return stable <code>E2</code> handles without requiring an own pane ID or an approval prompt, and without leaking terminal text, raw PTY bytes, or credentials. <strong>If</strong> the caller runs under a different OS UID, Agent Studio <strong>MUST</strong> reject the connection before dispatch.</p>
+        <p><strong>Proof obligation (V2):</strong> A standalone local same-UID caller with no <code>AGENTSTUDIO_PANE_TOKEN</code> lists workspaces and panes (including recovery state) and calls <code>pane.snapshot</code> with exit 0 and no terminal output or secrets in the payload; a wrong-UID or malformed caller is rejected. Reference: <a href="#C1">C1</a>.</p>
+      </article>
+
+      <article id="R3">
+        <h3>R3 — Three-tier action classification applied uniformly</h3>
+        <p><strong>Basis:</strong> <a href="requirements.html#U3">U3</a>, <a href="requirements.html#D5">D5</a> · <strong>Entities:</strong> <a href="#E1">E1</a>, <a href="#E3">E3</a>, <a href="#E5">E5</a>.</p>
+        <p>Agent Studio <strong>MUST</strong> classify every agent-callable CLI action into exactly one tier evaluated before execution: (a) <code>direct</code> — discovery (including <code>pane.snapshot</code> metadata), explicit-target <code>drawer.browse</code>, and own-pane/own-drawer actions solely when <code>E1</code> has a verified bound pane; (b) <code>approval-required</code> — starting panes/agent commands, restoring/restarting panes, cross-pane layout control, cross-pane <code>terminal.send</code>, and cross-pane terminal runtime inspection (<code>terminal.status</code>, <code>terminal.snapshot</code> lifecycle metadata, and <code>terminal.wait</code>; no raw terminal text/scrollback readback IPC verb is introduced); (c) <code>refused</code> — debug-only methods (<code>window.render</code>, <code>window.resize</code>, debug-unsafe) and closing <code>E1</code>'s own bound pane. <strong>If</strong> an action is <code>refused</code>, Agent Studio <strong>MUST</strong> reject it with a structured policy refusal even when <code>E1</code> holds an active <code>E5</code>.</p>
+        <p><strong>Proof obligation (V3):</strong> Representative calls from each tier produce immediate execution (<code>direct</code>), approval gating (<code>approval-required</code> — including cross-pane <code>terminal.send</code> and <code>terminal.snapshot</code> for both pane-bound and pane-less callers), or unconditional refusal even under an active <code>E5</code> (<code>refused</code>). Reference: <a href="#C1">C1</a>.</p>
+      </article>
+
+      <article id="R4">
+        <h3>R4 — Start panes with different agents and commands</h3>
+        <p><strong>Basis:</strong> <a href="requirements.html#U2">U2</a> · <strong>Entities:</strong> <a href="#E1">E1</a>, <a href="#E2">E2</a>, <a href="#E3">E3</a>, <a href="#E6">E6</a>, <a href="#E7">E7</a>.</p>
+        <p>When an authorized <code>E3</code> requests starting a new pane (new tab, split of a target pane, or drawer of a target main pane) with an explicit workspace/destination <code>E2</code>, working directory, and agent preset (<code>claude</code>, <code>codex</code>, <code>agy</code>, <code>cursor</code>) or explicit command/argv, Agent Studio <strong>MUST</strong> create the pane in that destination, launch the requested command inside a live terminal session, record its launch invocation in <code>E6</code> for future resume, and return the new pane's durable <code>E2</code> ID in <code>E7</code>. <strong>If</strong> the destination <code>E2</code> or working directory is invalid or missing, Agent Studio <strong>MUST</strong> refuse without creating an orphan pane.</p>
+        <p><strong>Proof obligation (V4):</strong> An approved CLI start call opens a new pane in the specified workspace/tab with the named agent/command running in the chosen <code>cwd</code> and returns a live durable pane ID; an invalid target or missing directory returns a structured failure with zero new panes. Reference: <a href="#C2">C2</a>.</p>
+      </article>
+
+      <article id="R5">
+        <h3>R5 — Inline-blocking approval and optional upfront batch</h3>
+        <p><strong>Basis:</strong> <a href="requirements.html#U4">U4</a>, <a href="requirements.html#D7">D7</a> · <strong>Entities:</strong> <a href="#E1">E1</a>, <a href="#E3">E3</a>, <a href="#E4">E4</a>, <a href="#E7">E7</a>.</p>
+        <p>When <code>E1</code> submits an <code>approval-required</code> <code>E3</code> (single command or ordered batch) not covered by an active <code>E5</code>, Agent Studio <strong>MUST</strong> create one <code>E4</code>, surface it immediately to the owner, and hold the CLI call until the owner decides or the wait deadline expires. <strong>If</strong> the owner clicks <code>Deny</code> or the deadline expires, Agent Studio <strong>MUST</strong> execute zero actions and return a structured <code>denied</code> or <code>expired</code> outcome. <strong>If</strong> the CLI disconnects while <code>E4</code> is pending or executing, re-querying with the same request ID <strong>MUST</strong> return the existing <code>E4</code>/<code>E7</code> state without running any action twice.</p>
+        <p><strong>Proof obligation (V5):</strong> A guarded CLI command blocks until the owner clicks <code>Approve once</code> (executes and returns receipt), <code>Deny</code> (zero effects, refusal returned), or times out (zero effects, expired returned); duplicate submission with the same idempotency key never double-executes. Reference: <a href="#C4">C4</a>.</p>
+      </article>
+
+      <article id="R6">
+        <h3>R6 — Five-minute session grant surviving across CLI calls</h3>
+        <p><strong>Basis:</strong> <a href="requirements.html#U4">U4</a>, <a href="requirements.html#D6">D6</a>, <a href="requirements.html#D8">D8</a> · <strong>Entities:</strong> <a href="#E1">E1</a>, <a href="#E4">E4</a>, <a href="#E5">E5</a>.</p>
+        <p>When the owner selects <code>Allow for 5 minutes</code> on <code>E4</code>, Agent Studio <strong>MUST</strong> start a 300-second clock at the moment of approval, mint an <code>E5</code> bound to <code>E1</code> and the chosen scope (default: the target workspace; optional: whole app when actions span workspaces or selected on the card), return a reusable session credential if <code>E1</code> connected via same-UID fallback, and admit subsequent <code>approval-required</code> <code>E3</code> calls from <code>E1</code> within that scope across separate CLI process invocations without prompting. <strong>If</strong> <code>E1</code> targets a workspace outside a workspace-scoped <code>E5</code>, Agent Studio <strong>MUST</strong> require a new <code>E4</code>.</p>
+        <p><strong>Proof obligation (V6):</strong> After clicking <code>Allow for 5 minutes</code> on a workspace-scoped card, a brand-new CLI process invocation from the same <code>E1</code> executes a newly discovered follow-up action in that workspace with zero prompt, while a call targeting a different workspace prompts again. Reference: <a href="#C4">C4</a>.</p>
+      </article>
+
+      <article id="R7">
+        <h3>R7 — Grant expiry and early revocation semantics</h3>
+        <p><strong>Basis:</strong> <a href="requirements.html#U4">U4</a> · <strong>Entities:</strong> <a href="#E1">E1</a>, <a href="#E3">E3</a>, <a href="#E5">E5</a>, <a href="#E7">E7</a>.</p>
+        <p>When <code>E5</code> reaches 300 seconds from approval or the owner clicks <code>Revoke</code>, Agent Studio <strong>MUST</strong> transition <code>E5</code> to <code>expired</code> or <code>revoked</code> immediately and require a fresh <code>E4</code> for any new guarded <code>E3</code> from <code>E1</code>. An action already admitted and executing before expiry or revocation <strong>MUST</strong> be allowed to finish and report its truthful <code>E7</code> outcome.</p>
+        <p><strong>Proof obligation (V7):</strong> Advancing the injected clock past 300 seconds or clicking <code>Revoke</code> blocks the next guarded CLI call from the same <code>E1</code>, while an already-started action finishes cleanly and records its receipt. Reference: <a href="#C4">C4</a>.</p>
+      </article>
+
+      <article id="R8">
+        <h3>R8 — Pre-dispatch target recheck, partial success, and outcome notice</h3>
+        <p><strong>Basis:</strong> <a href="requirements.html#U5">U5</a> · <strong>Entities:</strong> <a href="#E2">E2</a>, <a href="#E3">E3</a>, <a href="#E7">E7</a>.</p>
+        <p>Immediately before executing each action in an approved <code>E3</code>, Agent Studio <strong>MUST</strong> re-verify that the addressed <code>E2</code> still exists and matches its reviewed precondition (e.g., an incompatible daemon is still the same daemon incarnation; a stale pane has not already become healthy). <strong>If</strong> a target changed or vanished while awaiting review, Agent Studio <strong>MUST</strong> skip that action with <code>skippedStale</code>, continue independent remaining actions in order, skip actions dependent on a failed/stale prerequisite, return one per-action <code>E7</code> to the CLI, and post a completion Notice summarizing what actually happened.</p>
+        <p><strong>Proof obligation (V8):</strong> In a 4-step batch where step 2's target changes before approval click and step 3 has <code>dependsOnStep: 2</code>, step 1 applies, step 2 reports <code>skippedStale</code>, step 3 reports <code>dependencySkipped</code>, step 4 (independent) applies, and both the CLI JSON receipt and UI completion Notice match those exact outcomes. Reference: <a href="#C4">C4</a>.</p>
+      </article>
+    </section>
+
+    <section id="obligations-restore">
+      <h2>Normative Obligations: Consistent Restore, Scrollback &amp; Built-in Resume</h2>
+
+      <article id="R9">
+        <h3>R9 — Consistent <code>zmx</code> cold/warm restore preserving pane ID and scrollback</h3>
+        <p><strong>Basis:</strong> <a href="requirements.html#U6">U6</a> · <strong>Entities:</strong> <a href="#E2">E2</a>, <a href="#E6">E6</a>.</p>
+        <p>When restoring saved panes across app restart or <code>zmx</code> version transitions, Agent Studio <strong>MUST</strong> keep each pane's durable <code>E2</code> ID and layout position, warm-reattach compatible live sessions without replay notices, surface incompatible live daemons as waiting for explicit/approved restart, and cold-restore confirmed-missing or stale-socket sessions by selecting the saved folder (falling back to repository main, then home), replaying the pane's validated saved scrollback from <code>E6</code>, printing the restart marker, and starting a usable interactive shell. <strong>If</strong> no valid scrollback exists, Agent Studio <strong>MUST</strong> report <code>no saved output</code> and still open the shell.</p>
+        <p><strong>Proof obligation (V9):</strong> Against a saved workspace with three panes (live incompatible <code>0.8.1</code> daemon, stale socket with saved nonce text, and compatible live <code>v1</code> control), upgrading to the current build leaves the <code>v1</code> pane warm-reattached, holds the <code>0.8.1</code> pane for restart, and cold-restores the stale pane with its original ID, exact saved nonce lines, marker, and working shell input. Reference: <a href="#C3">C3</a> and existing J3/J13 contracts.</p>
+      </article>
+
+      <article id="R10">
+        <h3>R10 — Preserve scrollback before stopping a live daemon</h3>
+        <p><strong>Basis:</strong> <a href="requirements.html#U6">U6</a> · <strong>Entities:</strong> <a href="#E2">E2</a>, <a href="#E6">E6</a>.</p>
+        <p>Before stopping a live (compatible or incompatible) <code>zmx</code> daemon for Restart or CLI restore, Agent Studio <strong>MUST</strong> attempt a bounded fresh scrollback capture and resume-candidate capture into <code>E6</code>. <strong>If</strong> the live capture fails or returns empty bytes while a prior valid scrollback snapshot already exists in <code>E6</code>, Agent Studio <strong>MUST</strong> retain the prior valid snapshot rather than overwriting it.</p>
+        <p><strong>Proof obligation (V10):</strong> Restarting a live pane with new terminal text replays that text after restart; simulating a failed/empty live capture on a pane with an existing snapshot preserves and replays the existing snapshot. Reference: <a href="#C3">C3</a>.</p>
+      </article>
+
+      <article id="R11">
+        <h3>R11 — Built-in trusted resume for <code>claude</code>, <code>codex</code>, <code>agy</code>, <code>cursor</code>, <code>ssh</code></h3>
+        <p><strong>Basis:</strong> <a href="requirements.html#U7">U7</a>, <a href="requirements.html#D4">D4</a> · <strong>Entities:</strong> <a href="#E2">E2</a>, <a href="#E6">E6</a>.</p>
+        <p>During cold restore of a pane with a valid <code>E6</code> resume candidate, Agent Studio <strong>MUST</strong> automatically relaunch the trusted invocation after scrollback replay (without an approval prompt) and hand off to the interactive login shell when the resumed program exits, following the ordered priority ladder: (1) reserved future Tier 1 <code>OSC 7577</code> seam (empty in this release), (2) Tier 2 built-in allowlisted resume covering <code>claude</code>, <code>codex</code>, <code>agy</code>, <code>cursor</code>, <code>ssh</code> (from provider hooks, CLI-launched command metadata, or allowlisted safe-argument detection rules), (3) Tier 3 login shell in saved <code>cwd</code>. <strong>If</strong> the tool exited cleanly back to the shell before shutdown/restart or matches no trusted rule, Agent Studio <strong>MUST</strong> clear the candidate and start only the login shell.</p>
+        <p><strong>Proof obligation (V11):</strong> Fixture panes running allowlisted <code>claude</code>, <code>codex</code>, <code>agy</code>, <code>cursor</code>, and <code>ssh</code> invocations produce the expected safe resume <code>argv</code> and relaunch after scrollback replay; an arbitrary command (e.g., <code>rm</code>, <code>nvim</code>) or a cleanly exited tool produces <code>resume = nil</code> and opens only the shell. Reference: <a href="#C3">C3</a>.</p>
+      </article>
+
+      <article id="R12">
+        <h3>R12 — CLI pane recovery and restart action</h3>
+        <p><strong>Basis:</strong> <a href="requirements.html#U8">U8</a>, <a href="requirements.html#U5">U5</a> · <strong>Entities:</strong> <a href="#E1">E1</a>, <a href="#E2">E2</a>, <a href="#E3">E3</a>, <a href="#E6">E6</a>, <a href="#E7">E7</a>.</p>
+        <p>Agent Studio <strong>MUST</strong> expose an <code>approval-required</code> CLI/IPC recovery action addressing one or more explicit pane <code>E2</code> targets (or all recoverable panes in a named workspace <code>E2</code>). When approved, it executes the same recovery pipeline as native restore/restart (preserving scrollback per <a href="#R10">R10</a> and applying trusted resume per <a href="#R11">R11</a>) and reports in <code>E7</code> per pane: <code>restored</code> (with <code>scrollbackReplayed: Bool</code> and <code>resumedTool: String?</code>), <code>restarted</code>, <code>alreadyHealthy</code>, <code>skippedStale</code>, or <code>failed(reason)</code>. Stopping a live daemon <strong>MUST</strong> be explicitly disclosed in the Approval card preview.</p>
+        <p><strong>Proof obligation (V12):</strong> A pane-less calling session discovers a stale pane and a live incompatible pane, obtains approval via a card disclosing the live-daemon stop, executes CLI recovery, and receives per-pane <code>E7</code> outcomes matching actual visible terminal scrollback and shell/tool state. Reference: <a href="#C3">C3</a>.</p>
+      </article>
+
+      <article id="R13">
+        <h3>R13 — Zero continuous PID polling, zero MainActor non-publication work, and bounded resource budget</h3>
+        <p><strong>Basis:</strong> <a href="requirements.html#U7">U7</a>, <a href="requirements.html#D2">D2</a> · <strong>Entities:</strong> <a href="#E6">E6</a>, <a href="#E8">E8</a>.</p>
+        <p>Built-in resume detection <strong>MUST NOT</strong> introduce any new background polling timer, <strong>MUST NOT</strong> scan the global OS process table (<code>proc_listallpids</code> or spawning <code>ps</code>), and <strong>MUST NOT</strong> run process inspection, IPC auth/grant evaluation, or SQLite I/O on MainActor. Process inspection <strong>MUST</strong> run strictly off-main, piggybacking only on app quit, explicit pane restart/CLI recovery, and the existing bounded <code>300s</code> scrollback snapshot pass (max 4 concurrent panes), inspecting only direct children of each pane's known <code>zmx</code> shell PID and reading process arguments only when the child's name matches the 5-tool allowlist. Active 5-minute grant countdown presentation <strong>MUST NOT</strong> tick a background MainActor timer that mutates atoms each second; MainActor work stays strictly limited to publishing pre-computed immutable snapshots (&lt; 1 ms MainActor per publication).</p>
+        <p><strong>Proof obligation (V13):</strong> (a) Static/structural check confirms zero new polling timers, zero global PID scans, and zero MainActor syscalls/I/O in atoms; (b) 60-second idle before-vs-after measurement across 20 open panes shows ~0% idle CPU delta and 0 extra wakeups/sec; (c) 20-pane snapshot pass adds &lt; 2 ms/pane p95 off-main (0 ms MainActor) within the quit budget; (d) burst CLI discovery + active approval/grant workload holds &lt; 1 ms MainActor publication, zero MainActor stalls (&gt; 16 ms frames), and zero retained memory growth after expiry/revocation. Reference: <a href="requirements.html#D2">D2</a> and repository Performance Lane Directive.</p>
+      </article>
+      <article id="R16">
+        <h3>R16 — Upstream-only vendor boundary preserved</h3>
+        <p><strong>Basis:</strong> <a href="requirements.html#D1">D1</a>, <a href="requirements.html#D3">D3</a> · <strong>Home capability:</strong> <code>scrollback-resume</code> (also serves <code>agent-cli-approvals</code>, <code>sidebar-status</code>) · <strong>Entities:</strong> <code>none</code> (repository/platform constraint).</p>
+        <p>The entire implementation of <a href="#R1">R1</a>–<a href="#R15">R15</a> <strong>MUST</strong> build and pass against unmodified upstream commits of <code>vendor/ghostty</code> and <code>vendor/zmx</code> with zero local vendor patches or fork-only commits unless separately authorized by the owner.</p>
+        <p><strong>Proof obligation (V16):</strong> Submodule commit verification confirms <code>vendor/ghostty</code> and <code>vendor/zmx</code> match clean upstream commits with empty diffs, and full <code>mise run test</code> passes against them. Reference: <a href="requirements.html#D1">D1</a>.</p>
+      </article>
+    </section>
+
+    <section id="obligations-sidebar">
+      <h2>Normative Obligations: Sidebar Status Integration</h2>
+
+      <article id="R14">
+        <h3>R14 — Pane-less approvals and active 5-minute grants visible in sidebar</h3>
+        <p><strong>Basis:</strong> <a href="requirements.html#U9">U9</a> · <strong>Entities:</strong> <a href="#E4">E4</a>, <a href="#E5">E5</a>, <a href="#E7">E7</a>, <a href="#E8">E8</a>.</p>
+        <p>While any <code>E4</code> from a Calling Session (<code>E1</code>) is <code>pending</code>, Agent Studio <strong>MUST</strong> display a workspace/app-level attention entry (<code>E8</code>) in the sidebar (showing requester identity and pending count) that opens the Approval card on click even when <code>E1</code> has no bound pane. While any <code>E5</code> is <code>active</code>, Agent Studio <strong>MUST</strong> display a compact active-grant indicator in the sidebar naming the approved session, its scope, remaining time, and a one-click <code>Revoke</code> action, and remove that indicator promptly upon natural expiry or revocation. Upon settlement, Agent Studio <strong>MUST</strong> surface the completion Notice (<code>E7</code>).</p>
+        <p><strong>Proof obligation (V14):</strong> A guarded CLI call from a pane-less session causes the sidebar attention entry to appear; opening it renders the Approval card; clicking <code>Allow for 5 minutes</code> transitions the sidebar to the active-grant countdown chip with <code>Revoke</code>; clicking <code>Revoke</code> or reaching natural 300s expiry removes the chip and stops subsequent guarded calls. Reference: <a href="#C5">C5</a>.</p>
+      </article>
+
+      <article id="R15">
+        <h3>R15 — CLI-started panes and restore lifecycle reflected in sidebar status</h3>
+        <p><strong>Basis:</strong> <a href="requirements.html#U10">U10</a> · <strong>Entities:</strong> <a href="#E2">E2</a>, <a href="#E6">E6</a>, <a href="#E8">E8</a>.</p>
+        <p>When a pane is started by CLI (<a href="#R4">R4</a>), its sidebar row and <code>⌘R</code> card (<code>E8</code>) <strong>MUST</strong> immediately reflect the launched agent/command identity and active startup state before any provider hook arrives, seamlessly reconciling if provider hooks later report verified session status. While a pane is in <code>incompatible-daemon</code>, <code>restoring</code>, or restore-failed state, its sidebar row and <code>⌘R</code> card <strong>MUST</strong> display that truthful recovery state and clear it once the terminal is healthy.</p>
+        <p><strong>Proof obligation (V15):</strong> A CLI-started <code>codex</code>/<code>claude</code>/<code>agy</code> pane immediately shows its launched label/status in both sidebar row and <code>⌘R</code> card; a pane entering incompatible-daemon or restoring state updates both surfaces and clears when recovery succeeds. Reference: <a href="#C5">C5</a>.</p>
+      </article>
+    </section>
+
+    <section id="contracts">
+      <h2>Observable Surface Contracts</h2>
+
+      <article id="C1">
+        <h3>C1 — CLI Discovery, Session Auth &amp; Classification Contract</h3>
+        <ul>
+          <li><strong>Entry:</strong> Local Unix socket discovered via <code>--socket</code>, <code>AGENTSTUDIO_IPC_SOCKET</code>, or default runtime metadata under the app data root; protected by same-UID peer gate.</li>
+          <li><strong>Auth modes &amp; trust boundary:</strong> (1) Optional pane credential (<code>AGENTSTUDIO_PANE_TOKEN</code> — attests origin-pane context for own-pane <code>direct</code> actions only; never keys a timed grant), (2) Agent-Studio-minted opaque session grant token (returned in the approval response JSON; presented via <code>AGENTSTUDIO_SESSION_TOKEN</code>, <code>--token-stdin</code>, or automatic CLI <code>0600</code> cache keyed by <code>(socketPath, provider, sessionId)</code> when a non-empty session ID is present; anonymous shells with no session ID never write/read a shared wildcard cache), (3) Same-UID unauthenticated local CLI session carrying optional caller claim (<code>CLAUDE_CODE_SESSION_ID</code>, <code>CODEX_THREAD_ID</code>, <code>CURSOR_CONVERSATION_ID</code>, <code>AGY_CONVERSATION_ID</code>, <code>AGENTSTUDIO_AGENT_SESSION_ID</code>, or explicit <code>--session-id</code>; permitted for <code>direct</code> discovery and initiating an <code>E4</code> Approval Request; never permitted to mutate without approval). <strong>Trust boundary:</strong> OS isolation is same-UID (<code>PeerCredentials.userIdentifier == currentUserIdentifier</code>); per-session grant separation is cooperative isolation between concurrent honest local sessions under that UID, not an OS sandbox between malicious same-UID processes.</li>
+          <li><strong>Error variants:</strong> <code>peerUserMismatch</code>, <code>authenticationRejected</code>, <code>refusedForAgent(name)</code>, <code>approvalDenied</code>, <code>approvalExpired</code>, <code>outsideGrantScope(workspaceId)</code>, <code>targetNotFound(id)</code>, <code>targetStale(id)</code>, <code>invalidWorkingDirectory</code>, <code>liveDaemonStopNotConfirmed</code>, <code>dependencySkipped</code>, <code>executionFailed</code>, <code>executionUncertain</code>.</li>
+          <li><strong>Negative space:</strong> No bearer tokens in argv; no raw terminal text or scrollback readback IPC verb; no external non-AgentStudio token minting; no cross-UID access.</li>
+        </ul>
+      </article>
+
+      <article id="C2">
+        <h3>C2 — CLI Start Pane / Agent Command Contract</h3>
+        <ul>
+          <li><strong>Inputs:</strong> Explicit destination (<code>workspaceId</code> + placement: <code>newTab</code>, <code>split(paneId, direction)</code>, or <code>drawer(parentPaneId)</code>), <code>cwd</code> (absolute directory path), launch target (<code>agentPreset: claude | codex | agy | cursor</code> with optional extra args, or explicit <code>command</code> + <code>args</code>), optional human label, and required <code>correlationId</code> (UUIDv7).</li>
+          <li><strong>Outputs:</strong> Closed variant <code>started(paneId, tabId, workspaceId, launchLabel)</code> | <code>failed(reason)</code> | <code>refused(reason)</code>.</li>
+          <li><strong>Preconditions:</strong> Destination exists; <code>cwd</code> exists and is a directory; caller holds approval or covering <code>E5</code>.</li>
+        </ul>
+      </article>
+
+      <article id="C3">
+        <h3>C3 — CLI Restore / Restart Pane &amp; Recovery Discovery Contract</h3>
+        <ul>
+          <li><strong>Discovery readback:</strong> <code>pane.list</code> / recovery query exposes per-pane <code>recoveryState</code> (<code>healthy</code>, <code>missingSession</code>, <code>staleSocket</code>, <code>incompatibleDaemon</code>, <code>restoring</code>, <code>failed</code>), <code>hasSavedScrollback: Bool</code>, and <code>detectedResumeLabel: String?</code> (never raw secrets or terminal output).</li>
+          <li><strong>Action inputs:</strong> Explicit list of <code>paneIds</code> (or <code>workspaceId</code> with filter), <code>allowLiveDaemonStop: Bool</code>, and required <code>correlationId</code>.</li>
+          <li><strong>Outputs:</strong> Ordered per-pane results: <code>restored(paneId, scrollbackReplayed, resumedTool)</code> | <code>restarted(paneId, scrollbackReplayed, resumedTool)</code> | <code>alreadyHealthy(paneId)</code> | <code>skippedStale(paneId, reason)</code> | <code>failed(paneId, reason)</code>.</li>
+        </ul>
+      </article>
+
+      <article id="C4">
+        <h3>C4 — Inline Approval, Batch &amp; 5-Minute Grant Contract</h3>
+        <ul>
+          <li><strong>Blocking wait &amp; live <code>stderr</code> feedback:</strong> Guarded CLI calls block up to a bounded wait deadline (default <code>120s</code>, configurable up to <code>300s</code>) while <code>E4</code> is pending. As soon as the server queues a pending <code>E4</code>, it pushes one progress notification over the open socket and the CLI immediately flushes a single concise status line to <code>stderr</code> (e.g., <code>agentstudio: awaiting approval in Agent Studio (request &lt;requestId&gt;, workspace "&lt;name&gt;", timeout 120s)...</code>) so agents and terminals know immediately that the call is waiting on approval rather than hung, while <code>stdout</code> stays a single valid JSON object (the final <code>E7</code> receipt or structured error). Optional batch verb submits an ordered action list as one <code>E3</code> / one <code>E4</code>.</li>
+          <li><strong>Card choices:</strong> <code>Approve once</code> (executes only this <code>E3</code>), <code>Allow for 5 minutes</code> (mints <code>E5</code> for <code>300s</code> starting on click; defaults to target workspace, offers <code>All workspaces</code> when actions span workspaces or selected), <code>Deny</code> (optional reason).</li>
+          <li><strong>Session token return:</strong> When a same-UID caller with no prior session token is granted <code>E5</code>, the CLI response (or private session token store keyed to that caller's session) receives the scoped 5-minute session credential so subsequent CLI calls from that session authenticate automatically until expiry/revocation.</li>
+          <li><strong>Idempotency:</strong> Re-submitting or polling an interrupted <code>correlationId</code> returns the existing <code>E4</code>/<code>E7</code> without duplicating side effects.</li>
+        </ul>
+      </article>
+
+      <article id="C5">
+        <h3>C5 — Sidebar Attention, Active Grant &amp; Status Contract</h3>
+        <ul>
+          <li><strong>Pending approval:</strong> Visible workspace/app-level attention row in the sidebar header/workspace section showing requester label, action summary, and <code>Needs you</code> badge; clicking opens the Approval card popover.</li>
+          <li><strong>Active 5-minute grant:</strong> Compact live chip showing session label, scope (<code>Workspace</code> or <code>All workspaces</code>), countdown timer, and <code>Revoke</code> button.</li>
+          <li><strong>Pane status:</strong> Sidebar Panes row and <code>⌘R</code> card show CLI-started agent identity/launch state and pane recovery state (<code>Incompatible daemon</code>, <code>Restoring</code>, <code>Restore failed</code>), reconciling cleanly with verified hook status when hooks report.</li>
+        </ul>
+      </article>
+
+      <aside class="design-item" id="A2" data-design-item="assumption" data-authority="author">
+        <p>Default CLI inline-blocking approval wait timeout is <code>120s</code> (configurable up to <code>300s</code>) so an agent tool call doesn't hang indefinitely if the owner stepped away.</p>
+        <p>Depends on it: <a href="#R5">R5</a>, <a href="#C4">C4</a>.</p>
+      </aside>
+    </section>
+
+    <section id="coverage">
+      <h2>Requirement Coverage Table</h2>
+      <div class="ex-table-scroll"><table>
+        <thead>
+          <tr><th>Capability</th><th>U</th><th>E</th><th>Outcome</th><th>R</th><th>Contract</th><th>Proof obligation</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>agent-cli-approvals</code></td><td><a href="requirements.html#U1">U1</a></td><td><a href="#E1">E1</a>, <a href="#E2">E2</a>, <a href="#E5">E5</a></td><td>Pane-less session auth &amp; sibling isolation</td><td><a href="#R1">R1</a></td><td><a href="#C1">C1</a></td><td>V1</td></tr>
+          <tr><td><code>agent-cli-approvals</code></td><td><a href="requirements.html#U1">U1</a>, <a href="requirements.html#U3">U3</a></td><td><a href="#E1">E1</a>, <a href="#E2">E2</a>, <a href="#E3">E3</a></td><td>Direct read-only discovery</td><td><a href="#R2">R2</a></td><td><a href="#C1">C1</a></td><td>V2</td></tr>
+          <tr><td><code>agent-cli-approvals</code></td><td><a href="requirements.html#U3">U3</a></td><td><a href="#E1">E1</a>, <a href="#E3">E3</a>, <a href="#E5">E5</a></td><td>Uniform 3-tier classification</td><td><a href="#R3">R3</a></td><td><a href="#C1">C1</a></td><td>V3</td></tr>
+          <tr><td><code>agent-cli-approvals</code></td><td><a href="requirements.html#U2">U2</a></td><td><a href="#E1">E1</a>, <a href="#E2">E2</a>, <a href="#E3">E3</a>, <a href="#E6">E6</a>, <a href="#E7">E7</a></td><td>Start panes with agents/commands</td><td><a href="#R4">R4</a></td><td><a href="#C2">C2</a></td><td>V4</td></tr>
+          <tr><td><code>agent-cli-approvals</code></td><td><a href="requirements.html#U4">U4</a></td><td><a href="#E1">E1</a>, <a href="#E3">E3</a>, <a href="#E4">E4</a>, <a href="#E7">E7</a></td><td>Inline-blocking approval &amp; batch</td><td><a href="#R5">R5</a></td><td><a href="#C4">C4</a></td><td>V5</td></tr>
+          <tr><td><code>agent-cli-approvals</code></td><td><a href="requirements.html#U4">U4</a></td><td><a href="#E1">E1</a>, <a href="#E4">E4</a>, <a href="#E5">E5</a></td><td>5-min grant surviving CLI calls</td><td><a href="#R6">R6</a></td><td><a href="#C4">C4</a></td><td>V6</td></tr>
+          <tr><td><code>agent-cli-approvals</code></td><td><a href="requirements.html#U4">U4</a></td><td><a href="#E1">E1</a>, <a href="#E3">E3</a>, <a href="#E5">E5</a>, <a href="#E7">E7</a></td><td>Expiry &amp; early revocation</td><td><a href="#R7">R7</a></td><td><a href="#C4">C4</a></td><td>V7</td></tr>
+          <tr><td><code>agent-cli-approvals</code></td><td><a href="requirements.html#U5">U5</a></td><td><a href="#E2">E2</a>, <a href="#E3">E3</a>, <a href="#E7">E7</a></td><td>Pre-dispatch recheck &amp; receipts</td><td><a href="#R8">R8</a></td><td><a href="#C4">C4</a></td><td>V8</td></tr>
+          <tr><td><code>scrollback-resume</code></td><td><a href="requirements.html#U6">U6</a></td><td><a href="#E2">E2</a>, <a href="#E6">E6</a></td><td>Consistent <code>zmx</code> restore &amp; scrollback</td><td><a href="#R9">R9</a></td><td><a href="#C3">C3</a></td><td>V9</td></tr>
+          <tr><td><code>scrollback-resume</code></td><td><a href="requirements.html#U6">U6</a></td><td><a href="#E2">E2</a>, <a href="#E6">E6</a></td><td>Snapshot before stopping live daemon</td><td><a href="#R10">R10</a></td><td><a href="#C3">C3</a></td><td>V10</td></tr>
+          <tr><td><code>scrollback-resume</code></td><td><a href="requirements.html#U7">U7</a></td><td><a href="#E2">E2</a>, <a href="#E6">E6</a></td><td>Built-in trusted resume (5 tools)</td><td><a href="#R11">R11</a></td><td><a href="#C3">C3</a></td><td>V11</td></tr>
+          <tr><td><code>scrollback-resume</code></td><td><a href="requirements.html#U8">U8</a>, <a href="requirements.html#U5">U5</a></td><td><a href="#E1">E1</a>, <a href="#E2">E2</a>, <a href="#E3">E3</a>, <a href="#E6">E6</a>, <a href="#E7">E7</a></td><td>CLI recovery &amp; restart</td><td><a href="#R12">R12</a></td><td><a href="#C3">C3</a></td><td>V12</td></tr>
+          <tr><td><code>scrollback-resume</code></td><td><a href="requirements.html#U7">U7</a></td><td><a href="#E6">E6</a>, <a href="#E8">E8</a></td><td>Zero PID polling &amp; bounded resource budget</td><td><a href="#R13">R13</a></td><td><a href="#C3">C3</a>, <a href="#C5">C5</a></td><td>V13</td></tr>
+          <tr><td><code>scrollback-resume</code></td><td><a href="requirements.html#D1">D1</a></td><td>none (vendor constraint)</td><td>Upstream-only Ghostty &amp; <code>zmx</code></td><td><a href="#R16">R16</a></td><td>none</td><td>V16</td></tr>
+          <tr><td><code>sidebar-status</code></td><td><a href="requirements.html#U9">U9</a></td><td><a href="#E4">E4</a>, <a href="#E5">E5</a>, <a href="#E7">E7</a>, <a href="#E8">E8</a></td><td>Sidebar approval &amp; grant UI</td><td><a href="#R14">R14</a></td><td><a href="#C5">C5</a></td><td>V14</td></tr>
+          <tr><td><code>sidebar-status</code></td><td><a href="requirements.html#U10">U10</a></td><td><a href="#E2">E2</a>, <a href="#E6">E6</a>, <a href="#E8">E8</a></td><td>CLI-started &amp; restore sidebar status</td><td><a href="#R15">R15</a></td><td><a href="#C5">C5</a></td><td>V15</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+  </ex-document>
+</body>
+</html>

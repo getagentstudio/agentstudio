@@ -8,6 +8,12 @@ enum IPCDescriptorCLIHelp {
     static func localHelp(
         arguments: [String], index: IPCBuiltInMethodIndex, inputs: IPCBuiltInMethodCatalogInputs? = nil
     ) throws -> String? {
+        let arguments =
+            if arguments.first == "help" {
+                ["help"] + IPCControlCLIVerb.canonicalArguments(Array(arguments.dropFirst()))
+            } else {
+                IPCControlCLIVerb.canonicalArguments(arguments)
+            }
         if arguments == ["--help"] || arguments == ["help"] || arguments == ["help", "--help"] {
             return overview(index: index)
         }
@@ -35,17 +41,21 @@ enum IPCDescriptorCLIHelp {
         let methods = (staticMethods + composedMethods).sorted()
         return
             ([
-                "Usage: agentstudio [--socket PATH | --metadata PATH] [--token-stdin] METHOD [OPTIONS]",
+                "Usage: agentstudio [--socket PATH | --metadata PATH] [--session-id ID] [--token-stdin] METHOD [OPTIONS]",
                 "       agentstudio METHOD --help",
                 "       agentstudio help [--live]",
                 "Methods:",
-            ] + PaneCLIVerb.allCases.map { "  agentstudio \($0.usage)" } + [
+            ] + PaneCLIVerb.allCases.map { "  agentstudio \($0.usage)" }
+            + IPCControlCLIVerb.allCases.map {
+                "  agentstudio \($0.shellCommand) [OPTIONS | --json '{...}' | --stdin]"
+            } + [
                 "  agentstudio worktree new|list|remove|prune [OPTIONS]  (local Git worktrees; see agentstudio worktree --help)",
                 AgentPackageGrammar.rootHelpLine,
             ] + methods + [
                 "Method help: agentstudio <method> --help",
                 "Live commands: agentstudio help --live",
                 "Use --json '{...}' or --stdin for a JSON parameter object.",
+                "Reuse an approved session with AGENTSTUDIO_SESSION_TOKEN or --token-stdin. Named sessions reuse their private cache automatically.",
             ]).joined(separator: "\n")
     }
 
@@ -78,10 +88,16 @@ enum IPCDescriptorCLIHelp {
         if entry.name == IPCAuthLoginMethodSyntax.methodName {
             return try authLoginHelp(entry: entry)
         }
+        if entry.name == IPCClientSessionAuthentication.claimMethodName {
+            return "\(entry.name) — \(entry.summary)\nUsage: agentstudio \(entry.name) --stdin"
+        }
         var lines = [
             "\(entry.name) — \(entry.summary)",
             "Usage: agentstudio \(entry.name) [OPTIONS | --json '{...}' | --stdin]",
         ]
+        if let controlVerb = IPCControlCLIVerb(rawValue: entry.name) {
+            lines.insert("Usage: agentstudio \(controlVerb.shellCommand) [OPTIONS | --json '{...}' | --stdin]", at: 1)
+        }
         if let verb {
             lines.insert("Usage: agentstudio \(verb.usage)", at: 0)
             if verb == .ask {

@@ -46,8 +46,8 @@ extension E2ESerializedTests.ZmxE2ETests {
                 #expect(
                     argv
                         == (providerIdentifier == "codex"
-                            ? ["3", "resume", "--no-daemon", fixture.invocation.sessionId.rawValue]
-                            : ["2", "--resume", fixture.invocation.sessionId.rawValue]))
+                            ? ["3", "resume", "--no-daemon", fixture.issuedProviderSessionId.rawValue]
+                            : ["2", "--resume", fixture.issuedProviderSessionId.rawValue]))
                 #expect(try String(contentsOf: fixture.profileURL, encoding: .utf8).contains("login"))
                 let output = try await process.expectInteractiveShell()
                 #expect(try String(contentsOf: fixture.callsURL, encoding: .utf8) == "called\n")
@@ -75,7 +75,7 @@ extension E2ESerializedTests.ZmxE2ETests {
             do {
                 _ = try await process.expectProviderInvocation()
                 let argv = try await fixture.receiveArgv()
-                #expect(argv.last == fixture.invocation.sessionId.rawValue)
+                #expect(argv.last == fixture.issuedProviderSessionId.rawValue)
                 let output = try await process.expectInteractiveShell()
                 #expect(output.contains("session-no-longer-exists"))
                 #expect(try String(contentsOf: fixture.callsURL, encoding: .utf8) == "called\n")

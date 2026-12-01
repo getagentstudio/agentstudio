@@ -88,6 +88,7 @@ class MainSplitViewController: NSSplitViewController {
     // MARK: - Dependencies (injected)
 
     private let paneContextReaders: PaneContextUIReaders?
+    private let agentApprovalToolbarActions: AgentApprovalToolbarActions?
     private let store: WorkspaceStore
     private let octiconLoader: OcticonLoader
     private let workspaceWindowId: UUID?
@@ -138,6 +139,7 @@ class MainSplitViewController: NSSplitViewController {
         store: WorkspaceStore,
         octiconLoader: OcticonLoader,
         paneContextReaders: PaneContextUIReaders? = nil,
+        agentApprovalToolbarActions: AgentApprovalToolbarActions? = nil,
         workspaceWindowId: UUID? = nil,
         workspaceActionExecutor: WorkspaceActionExecutor,
         runtimeCommandDispatcher: any PaneRuntimeCommandDispatching,
@@ -167,6 +169,7 @@ class MainSplitViewController: NSSplitViewController {
         paneTabRegistersAsCommandHandler: Bool = true
     ) {
         self.paneContextReaders = paneContextReaders
+        self.agentApprovalToolbarActions = agentApprovalToolbarActions
         self.store = store
         self.octiconLoader = octiconLoader
         self.workspaceWindowId = workspaceWindowId
@@ -244,6 +247,7 @@ class MainSplitViewController: NSSplitViewController {
             editorChooser: editorChooser,
             sessionsPaneViewedMailbox: sessionsPaneViewedMailbox,
             paneContextReaders: paneContextReaders,
+            agentApprovalToolbarActions: agentApprovalToolbarActions,
             paneInboxPresentation: nil,
             pinnedPanePreferences: repoExplorerSidebarPrefs,
             closeTransitionCoordinator: closeTransitionCoordinator,

@@ -199,16 +199,20 @@ extension AppDelegate {
             return .initializationCancelled
         }
 
+        let approvalPort = AgentStudioIPCHumanApprovalPort()
         do {
             guard
                 let composition = try await makeAppIPCServer(
-                    sessionsComposition: sessionsComposition, datastore: workspaceSQLiteDatastore)
+                    sessionsComposition: sessionsComposition, datastore: workspaceSQLiteDatastore,
+                    approvalPort: approvalPort)
             else {
                 if appIPCServer == nil { await restoreResumeReadiness.shutdown() }
                 return Task.isCancelled ? .initializationCancelled : nil
             }
             try composition.server.start()
             appIPCServer = composition.server
+            appIPCHumanApprovalPort = approvalPort
+            approvalPort.startPublishing(server: composition.server, presentation: atomStore.agentApprovalPresentation)
             if !(await Self.prepareAppCLIOrderingStore(
                 at: composition.server.paths.cliStoreURL, channel: cliStoreChannel))
             {
@@ -374,6 +378,7 @@ extension AppDelegate {
                 // rules exclude. Counts reach no sink until a scrubbed probe exists.
                 paneViewedMailbox: viewedMailbox,
                 presentationAtom: atomStore.paneContextPresentation,
+                statusReconciliation: workspaceSurfaceCoordinator?.paneStatusReconciliation,
                 performanceTraceRecorder: traceRecorder,
                 ingestionProbe: { _ in },
                 statusSink: { batch in
@@ -481,6 +486,8 @@ extension AppDelegate {
             return
         }
         await server.joinConnectionHandlers()
+        await appIPCHumanApprovalPort?.finishPublishing()
+        appIPCHumanApprovalPort = nil
         let result = await server.drainCredentialPersistence()
         appIPCServer = nil
         await finishAppIPCSessionsPaneContext()
@@ -493,7 +500,8 @@ extension AppDelegate {
 
     private func makeAppIPCServer(
         sessionsComposition: SessionsPaneContextComposition,
-        datastore: WorkspaceSQLiteDatastoreActor
+        datastore: WorkspaceSQLiteDatastoreActor,
+        approvalPort: AgentStudioIPCHumanApprovalPort
     ) async throws -> (server: AgentStudioAppIPCServer, socketURL: URL)? {
         let runtimeId = appIPCRuntimeID!
         let accessMode = Self.appIPCAccessMode()
@@ -511,6 +519,12 @@ extension AppDelegate {
         )
         let commandCatalogProjectionInputs = commandPort.commandCatalogProjectionInputs()
         let paneClaimDirectory = atomStore.core.workspacePaneGraph.paneContextMembershipDirectory
+        let layoutPort = makeAppIPCLayoutPort(windowLifecycleReader: windowLifecycleReader)
+        let recoveryPort = AgentStudioIPCRecoveryAdapter(
+            surfaceCoordinator: workspaceSurfaceCoordinator,
+            workspaceActionExecutor: executor,
+            resumeCandidateStore: PaneResumeCandidateStore(datastore: datastore),
+            resolveColdResume: makeColdResumePlanResolution())
         let ports = AgentStudioAppIPCPorts(
             queryPort: AgentStudioIPCQueryAdapter(
                 runtimeId: runtimeId,
@@ -518,18 +532,10 @@ extension AppDelegate {
                 appVersion: Self.appIPCAppVersion(),
                 workspaceStore: store,
                 paneActivityTime: atomStore.core.paneActivityTime,
-                windowLifecycleReader: windowLifecycleReader
-            ),
-            layoutPort: AgentStudioIPCLayoutAdapter(
-                workspaceStore: store,
                 windowLifecycleReader: windowLifecycleReader,
-                paneFocusControl: self,
-                workspaceActionExecutor: executor,
-                drawerBrowserShows: DrawerBrowserShows(
-                    notices: PaneContextDrawerBrowserNotices(service: { [weak self] in
-                        self?.workspaceSurfaceCoordinator?.paneContextService
-                    }))
+                recoveryAdapter: recoveryPort
             ),
+            layoutPort: layoutPort,
             runtimePort: AgentStudioIPCRuntimeAdapter(
                 workspaceStore: store,
                 runtimeRegistry: workspaceSurfaceCoordinator.runtimeRegistry,
@@ -552,7 +558,7 @@ extension AppDelegate {
                 sidebarState: atomStore.core.workspaceSidebarState
             ),
             sessionsPort: sessionsComposition.liveSessionsAdapter,
-            permissionApprovalPort: AgentStudioIPCHumanApprovalPort(),
+            permissionApprovalPort: approvalPort,
             ownPaneScopePort: WorkspaceOwnPaneScopePort(
                 workspaceStore: store, performanceTraceRecorder: performanceTraceRecorder),
             agentAuthorizationTelemetry: AgentStudioIPCAgentAuthorizationTelemetry(
@@ -565,7 +571,8 @@ extension AppDelegate {
                 case .paneRetired: .paneRetired
                 case .otherWorkspace: .otherWorkspace
                 }
-            })
+            }),
+            actionControlPort: AgentStudioIPCActionControlAdapter(layout: layoutPort, recovery: recoveryPort)
         )
         let eventBroker = IPCEventBroker()
         guard
@@ -590,10 +597,45 @@ extension AppDelegate {
                 principalRegistry: appIPCPrincipalRegistry,
                 credentialContinuityPort: appIPCContinuityRepository,
                 cliStoreReadThroughPort: AppCLIStoreReadThroughReader(
-                    storeURL: paths.cliStoreURL, expectedChannel: cliStoreChannel, datastore: datastore)
+                    storeURL: paths.cliStoreURL, expectedChannel: cliStoreChannel, datastore: datastore),
+                actionApprovalObserver: approvalPort
             ),
             paths.socketURL
         )
+    }
+
+    private func makeAppIPCLayoutPort(
+        windowLifecycleReader: WorkspaceWindowLifecycleReader
+    ) -> AgentStudioIPCLayoutAdapter {
+        AgentStudioIPCLayoutAdapter(
+            workspaceStore: store,
+            windowLifecycleReader: windowLifecycleReader,
+            paneFocusControl: self,
+            workspaceActionExecutor: executor,
+            drawerBrowserShows: DrawerBrowserShows(
+                notices: PaneContextDrawerBrowserNotices(service: { [weak self] in
+                    self?.workspaceSurfaceCoordinator?.paneContextService
+                })))
+    }
+
+    func makeAgentApprovalToolbarActions() -> AgentApprovalToolbarActions {
+        AgentApprovalToolbarActions(
+            submitDecision: { [weak self] requestId, decision in
+                guard let port = self?.appIPCHumanApprovalPort else { return }
+                Task { await port.submitDecision(requestId: requestId, decision: decision) }
+            },
+            revokeGrant: { [weak self] grantId in
+                guard let port = self?.appIPCHumanApprovalPort else { return }
+                Task { await port.revokeGrant(grantId: grantId) }
+            },
+            dismissAllNotices: { [weak self] in
+                guard let port = self?.appIPCHumanApprovalPort else { return }
+                Task { await port.dismissAllNotices() }
+            },
+            goToPane: { [weak self] target in
+                self?.commandDispatcherForBoot().dispatch(.focusPane, target: target, targetType: .pane)
+            },
+            paneExists: { [weak self] target in self?.store?.paneAtom.pane(target) != nil })
     }
 
     private func makeAppIPCMethodRegistry(

@@ -158,6 +158,14 @@ public struct IPCCurrentWorkspaceResult: Codable, Equatable, Sendable {
     }
 }
 
+public struct IPCTabListResult: Codable, Equatable, Sendable {
+    public let tabs: [IPCTabSummary]
+
+    public init(tabs: [IPCTabSummary]) {
+        self.tabs = tabs
+    }
+}
+
 public struct IPCTabSummary: Codable, Equatable, Sendable {
     public let id: UUID
     public let ordinal: Int
@@ -202,6 +210,9 @@ public struct IPCPaneSummary: Codable, Equatable, Sendable {
     public let isActive: Bool
     public let isDrawerChild: Bool
     public let activity: IPCPaneActivity?
+    public let recoveryState: IPCPaneRecoveryState?
+    public let hasSavedScrollback: Bool?
+    public let detectedResumeLabel: String?
 
     public init(
         id: UUID,
@@ -213,7 +224,10 @@ public struct IPCPaneSummary: Codable, Equatable, Sendable {
         worktreeId: UUID?,
         isActive: Bool,
         isDrawerChild: Bool,
-        activity: IPCPaneActivity? = nil
+        activity: IPCPaneActivity? = nil,
+        recoveryState: IPCPaneRecoveryState? = nil,
+        hasSavedScrollback: Bool? = nil,
+        detectedResumeLabel: String? = nil
     ) {
         self.id = id
         self.ordinal = ordinal
@@ -225,10 +239,14 @@ public struct IPCPaneSummary: Codable, Equatable, Sendable {
         self.isActive = isActive
         self.isDrawerChild = isDrawerChild
         self.activity = activity
+        self.recoveryState = recoveryState
+        self.hasSavedScrollback = hasSavedScrollback
+        self.detectedResumeLabel = detectedResumeLabel
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, ordinal, contentKind, residency, tabId, repoId, worktreeId, isActive, isDrawerChild, activity
+        case recoveryState, hasSavedScrollback, detectedResumeLabel
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -242,6 +260,9 @@ public struct IPCPaneSummary: Codable, Equatable, Sendable {
         try container.encodeIfPresent(worktreeId, forKey: .worktreeId)
         try container.encode(isActive, forKey: .isActive)
         try container.encode(isDrawerChild, forKey: .isDrawerChild)
+        try container.encodeIfPresent(recoveryState, forKey: .recoveryState)
+        try container.encodeIfPresent(hasSavedScrollback, forKey: .hasSavedScrollback)
+        try container.encodeIfPresent(detectedResumeLabel, forKey: .detectedResumeLabel)
         if let activity {
             try container.encode(activity, forKey: .activity)
         } else {

@@ -40,6 +40,7 @@ package enum ProviderIntegrationProblem: Equatable, Sendable {
     case legacyEntry(event: String, path: String)
     case entryMissing(event: String, path: String)
     case entryModified(event: String, path: String, aspect: ProviderHookEntryAspect)
+    case packDisabled(path: String)
     case codexHooksFeatureOff(path: String)
     case codexNeedsReview(event: String, key: String)
     case codexModified(event: String, key: String)
@@ -51,7 +52,7 @@ package enum ProviderIntegrationProblem: Equatable, Sendable {
         case .homeMissing, .homeUnreadable, .hookFileUnreadable, .hookFileUnparseable, .scriptUnreadable: .unavailable
         case .notInstalled: .notInstalled
         case .versionUnreadable, .scriptMissing, .scriptOutdated, .legacyEntry: .outdated
-        case .entryMissing, .entryModified, .codexHooksFeatureOff: .entriesMissing
+        case .entryMissing, .entryModified, .packDisabled, .codexHooksFeatureOff: .entriesMissing
         case .codexNeedsReview, .codexModified, .codexDisabled: .notTrusted
         case .codexTrustUnknown: .trustUnknown
         }
@@ -139,6 +140,10 @@ extension ProviderIntegrationProblem {
             problemPath = path
             problemDetail = aspect.rawValue
             recovery = install
+        case .packDisabled(let path):
+            kind = "packDisabled"
+            problemPath = path
+            recovery = "remove \"enabled\": false from the agentstudio pack in \(path)"
         case .codexHooksFeatureOff(let path):
             kind = "codexHooksFeatureOff"
             problemPath = path

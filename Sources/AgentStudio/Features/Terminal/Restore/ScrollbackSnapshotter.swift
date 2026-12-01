@@ -6,6 +6,8 @@ import Foundation
 /// in flight when it arrives, then refreshes the others through that same
 /// pool. Retirement remains a per-pane write exclusion.
 package actor ScrollbackSnapshotter {
+    package typealias ResumeCapture = @Sendable (ScrollbackPaneBinding, Int32) async throws -> Void
+
     private struct CaptureMeasurement: Sendable {
         let disposition: ScrollbackSnapshotDisposition
         let capturedBytes: Int
@@ -30,6 +32,7 @@ package actor ScrollbackSnapshotter {
 
     private struct CaptureAttempt {
         let id: UUID
+        let binding: ScrollbackPaneBinding
         let task: Task<CaptureMeasurement, Never>
     }
 
@@ -53,6 +56,9 @@ package actor ScrollbackSnapshotter {
     private let inventory: @Sendable () async -> ZmxSessionInventory
     private let paneBindings: @Sendable () async throws -> [ScrollbackPaneBinding]
     private let capture: @Sendable (ZmxSessionID) async -> ScrollbackCaptureResult
+    private let captureResumeCandidate: ResumeCapture?
+    private let prepareFleetResumeCapture: (@Sendable () async throws -> ResumeCapture)?
+    private let resumeCandidates: PaneResumeCandidateStore?
     private let captureInterval: Duration
     private let maximumConcurrentCaptures: Int
     private let factSink: (@Sendable (ScrollbackSnapshotterScope, ScrollbackSnapshotterFact) -> Void)?
@@ -70,6 +76,9 @@ package actor ScrollbackSnapshotter {
         inventory: @escaping @Sendable () async -> ZmxSessionInventory,
         paneBindings: @escaping @Sendable () async throws -> [ScrollbackPaneBinding],
         capture: @escaping @Sendable (ZmxSessionID) async -> ScrollbackCaptureResult,
+        captureResumeCandidate: ResumeCapture? = nil,
+        prepareFleetResumeCapture: (@Sendable () async throws -> ResumeCapture)? = nil,
+        resumeCandidates: PaneResumeCandidateStore? = nil,
         maximumConcurrentCaptures: Int = AppPolicies.Restore.maximumConcurrentCaptures,
         captureInterval: Duration = AppPolicies.Restore.captureInterval,
         delay: AsyncDelay? = nil,
@@ -82,6 +91,9 @@ package actor ScrollbackSnapshotter {
         self.inventory = inventory
         self.paneBindings = paneBindings
         self.capture = capture
+        self.captureResumeCandidate = captureResumeCandidate
+        self.prepareFleetResumeCapture = prepareFleetResumeCapture
+        self.resumeCandidates = resumeCandidates
         self.maximumConcurrentCaptures = maximumConcurrentCaptures
         self.captureInterval = captureInterval
         self.factSink = factSink
@@ -118,6 +130,30 @@ package actor ScrollbackSnapshotter {
         guard !isQuitting, !isStopping else { return }
         let pass = beginPass(scope: .pass(UUIDv7.generate()), reason: .periodic)
         _ = await completePass(pass)
+    }
+
+    /// A restart uses the same non-destructive write and per-pane attempt as
+    /// the fleet. An inventory failure still permits the bounded history try.
+    package func captureSinglePaneBeforeStop(
+        paneId: PaneId, sessionId: ZmxSessionID, wrapperPID: Int32? = nil
+    ) async {
+        guard !isQuitting, !isStopping, !Task.isCancelled else { return }
+        let binding = ScrollbackPaneBinding(paneID: paneId, sessionID: sessionId)
+        var capturePID = wrapperPID
+        if capturePID == nil, captureResumeCandidate != nil, case .complete(let entries) = await inventory(),
+            case .alive(let livePID)? = entries[sessionId]
+        {
+            capturePID = livePID
+        }
+        _ = await captureTarget(binding, wrapperPID: capturePID, resumeCapture: captureResumeCandidate)
+    }
+
+    package func applyingStoredResume(to plan: TerminalColdRestorePlan, paneId: PaneId) async -> TerminalColdRestorePlan
+    {
+        guard plan.resume == nil,
+            let candidate = try? await resumeCandidates?.preferredCandidate(paneId: paneId, sessionId: plan.sessionID)
+        else { return plan }
+        return TerminalColdRestorePlanBuilder.applyingStoredResume(candidate, to: plan)
     }
 
     package func captureForQuit(requestID: UUID, budget: Duration) async -> ScrollbackQuitOutcome {
@@ -281,6 +317,14 @@ package actor ScrollbackSnapshotter {
                 }
             }
         }
+        var resumeCapture = captureResumeCandidate
+        if !targets.isEmpty, let prepareFleetResumeCapture,
+            let prepared = try? await prepareFleetResumeCapture()
+        {
+            resumeCapture = prepared
+        }
+        guard !Task.isCancelled else { return .init(outcome: .cancelled, paneCount: targets.count) }
+        let fleetResumeCapture = resumeCapture
         let measurements = await withTaskGroup(
             of: (PaneId, CaptureMeasurement).self, returning: [PaneId: CaptureMeasurement].self
         ) { group in
@@ -288,12 +332,24 @@ package actor ScrollbackSnapshotter {
             var measurements: [PaneId: CaptureMeasurement] = [:]
             for _ in 0..<maximumConcurrentCaptures {
                 guard let binding = remaining.next() else { break }
-                group.addTask { [self] in (binding.paneID, await captureTarget(binding)) }
+                group.addTask { [self] in
+                    (
+                        binding.paneID,
+                        await captureInventoryTarget(
+                            binding, entries: entries, resumeCapture: fleetResumeCapture)
+                    )
+                }
             }
             while let (paneID, measurement) = await group.next() {
                 measurements[paneID] = measurement
                 guard !Task.isCancelled, let binding = remaining.next() else { continue }
-                group.addTask { [self] in (binding.paneID, await captureTarget(binding)) }
+                group.addTask { [self] in
+                    (
+                        binding.paneID,
+                        await captureInventoryTarget(
+                            binding, entries: entries, resumeCapture: fleetResumeCapture)
+                    )
+                }
             }
             return measurements
         }
@@ -302,11 +358,31 @@ package actor ScrollbackSnapshotter {
             paneIDs: Set(targets.map(\.paneID)), measurements: measurements)
     }
 
-    private func captureTarget(_ binding: ScrollbackPaneBinding) async -> CaptureMeasurement {
-        guard !Task.isCancelled else { return .init(disposition: .cancelled, capturedBytes: 0, writtenBytes: 0) }
+    private func captureInventoryTarget(
+        _ binding: ScrollbackPaneBinding, entries: [ZmxSessionID: ZmxInventoryEntry], resumeCapture: ResumeCapture?
+    ) async -> CaptureMeasurement {
+        var wrapperPID: Int32?
+        if case .alive(let pid)? = entries[binding.sessionID] { wrapperPID = pid }
+        return await captureTarget(binding, wrapperPID: wrapperPID, resumeCapture: resumeCapture)
+    }
+
+    private func captureTarget(
+        _ binding: ScrollbackPaneBinding, wrapperPID: Int32?, resumeCapture: ResumeCapture?
+    ) async -> CaptureMeasurement {
+        // Same-pane captures share the active attempt; a changed durable
+        // binding waits for it and obtains a new capture of its own session.
+        while let current = attempts[binding.paneID], !Task.isCancelled, !isStopping {
+            let measurement = await current.task.value
+            if current.binding == binding { return measurement }
+        }
+        guard !Task.isCancelled, !isStopping else {
+            return .init(disposition: .cancelled, capturedBytes: 0, writtenBytes: 0)
+        }
         let id = UUIDv7.generate()
-        let task = Task { [self] in await captureAndStore(binding, attemptID: id) }
-        attempts[binding.paneID] = .init(id: id, task: task)
+        let task = Task { [self] in
+            await captureAndStore(binding, attemptID: id, wrapperPID: wrapperPID, resumeCapture: resumeCapture)
+        }
+        attempts[binding.paneID] = .init(id: id, binding: binding, task: task)
         return await withTaskCancellationHandler {
             await task.value
         } onCancel: {
@@ -314,7 +390,9 @@ package actor ScrollbackSnapshotter {
         }
     }
 
-    private func captureAndStore(_ binding: ScrollbackPaneBinding, attemptID: UUID) async -> CaptureMeasurement {
+    private func captureAndStore(
+        _ binding: ScrollbackPaneBinding, attemptID: UUID, wrapperPID: Int32?, resumeCapture: ResumeCapture?
+    ) async -> CaptureMeasurement {
         let scope = ScrollbackSnapshotterScope.capture(paneID: binding.paneID, attemptID: attemptID)
         emit(scope, .captureStarted(binding))
         let measurement: CaptureMeasurement
@@ -332,6 +410,7 @@ package actor ScrollbackSnapshotter {
                 measurement = .init(disposition: .cancelled, capturedBytes: capturedBytes, writtenBytes: 0)
             } else {
                 measurement = await persist(result, for: binding.paneID)
+                await captureResumeIfActive(binding, wrapperPID: wrapperPID, resumeCapture: resumeCapture)
             }
         }
         // Closing the attempt and its fact are one actor step. A quit
@@ -339,6 +418,23 @@ package actor ScrollbackSnapshotter {
         if attempts[binding.paneID]?.id == attemptID { attempts.removeValue(forKey: binding.paneID) }
         emit(scope, .captureFinished(measurement.disposition))
         return measurement
+    }
+
+    private func captureResumeIfActive(
+        _ binding: ScrollbackPaneBinding, wrapperPID: Int32?, resumeCapture: ResumeCapture?
+    ) async {
+        guard let resumeCapture, let wrapperPID, !retiredPaneIDs.contains(binding.paneID),
+            !isStopping, !Task.isCancelled
+        else { return }
+        let startedAt = clock.now
+        let didFail: Bool
+        do {
+            try await resumeCapture(binding, wrapperPID)
+            didFail = false
+        } catch {
+            didFail = true
+        }
+        performanceRecorder?.recordPaneResumeCapture(duration: clock.now - startedAt, didFail: didFail)
     }
 
     private func persist(_ result: ScrollbackCaptureResult, for paneID: PaneId) async -> CaptureMeasurement {

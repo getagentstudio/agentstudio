@@ -44,7 +44,7 @@ struct AgentStudioAppIPCServiceTests {
 
         #expect(service.configuration.runtimeId == runtimeId)
         #expect(service.configuration.accessMode == .agentStudioOnly)
-        #expect(service.methodRegistry.capabilities.methods.count == 59)
+        #expect(service.methodRegistry.capabilities.methods.count == 65)
         #expect(
             service.methodRegistry.capabilities.methods.filter { $0.name == "system.capabilities" }.count == 1
         )
@@ -523,17 +523,16 @@ struct AgentStudioAppIPCServiceTests {
                 )
             )
 
-            // The friendly ordinal names another pane, so an own-pane command is
-            // refused by name after the canonical identity is known.
+            let progress = try await reader.receiveApprovalProgress(connection: connection)
+            #expect(progress.correlationId == scenario.correlationId)
+            #expect(scenario.underlyingCommandPort.receivedExecutionRequests.isEmpty)
+            let decision = try await scenario.fixture.server.resolveActionApproval(
+                requestId: progress.requestId, decision: .deny(reason: nil))
+            #expect(decision == .deny(reason: nil))
             let response = try await reader.receiveResponseWithoutBlockingMainActor(connection: connection)
             #expect(response.id == .number(41))
-            #expect(response.error?.code == -32_011)
-            #expect(response.error?.message == "not yet allowed")
-            #expect(
-                response.error?.data
-                    == .object([
-                        "reason": .string("notYetAllowed"), "name": .string(scenario.commandId.rawValue),
-                    ]))
+            #expect(response.error?.code == -32_013)
+            #expect(response.error?.data == .object(["reason": .string("approvalDenied")]))
             guard case .pane(let preparedArguments)? = scenario.commandPort.preparedRequests.first?.arguments else {
                 Issue.record("Expected the command port to receive canonical pane arguments")
                 return

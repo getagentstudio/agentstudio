@@ -137,17 +137,73 @@ package struct IPCSystemPingResult: Codable, Equatable, Sendable, IPCSchemaProvi
 
 package struct IPCAuthLoginParams: Codable, Equatable, Sendable, IPCSchemaProviding {
     package let token: String
+    package let claim: IPCSessionClaim?
+    package let paneToken: String?
 
-    package init(token: String) {
+    package init(token: String, claim: IPCSessionClaim? = nil, paneToken: String? = nil) {
         self.token = token
+        self.claim = claim
+        self.paneToken = paneToken
     }
 
     package static func ipcSchema() throws -> IPCJSONSchema {
         .object(fields: [
             .init(
                 name: "token", description: "Bearer credential supplied by the owning runtime",
-                schema: .string(minimumLength: 1))
+                schema: .string(minimumLength: 1)),
+            IPCClaimLocalSessionParams.claimField,
+            IPCClaimLocalSessionParams.paneTokenField,
         ])
+    }
+}
+
+package struct IPCClaimLocalSessionParams: Codable, Equatable, Sendable, IPCSchemaProviding {
+    package let claim: IPCSessionClaim?
+    package let paneToken: String?
+    package let sessionToken: String?
+
+    package init(claim: IPCSessionClaim?, paneToken: String?, sessionToken: String?) {
+        self.claim = claim
+        self.paneToken = paneToken
+        self.sessionToken = sessionToken
+    }
+
+    fileprivate static let claimField = IPCObjectField(
+        name: "claim", description: "Caller-supplied local session context",
+        schema: .object(fields: [
+            .init(name: "provider", description: "Caller provider", schema: .string(minimumLength: 1)),
+            .init(name: "sessionId", description: "Caller session identifier", schema: .string(minimumLength: 1)),
+            .init(name: "displayLabel", description: "Caller label", schema: .string(), presence: .optional),
+        ]), presence: .optional)
+
+    fileprivate static let paneTokenField = IPCObjectField(
+        name: "paneToken", description: "Optional inherited pane credential",
+        schema: .string(minimumLength: 1), presence: .optional)
+
+    package static func ipcSchema() throws -> IPCJSONSchema {
+        .object(fields: [
+            claimField,
+            paneTokenField,
+            .init(
+                name: "sessionToken", description: "Optional issued session grant credential",
+                schema: .string(minimumLength: 1), presence: .optional),
+        ])
+    }
+}
+
+package struct IPCActionApprovalPending: Codable, Equatable, Sendable {
+    package static let methodName = "actions.approvalPending"
+
+    package let requestId: UUID
+    package let correlationId: UUID
+    package let workspaceId: UUID?
+    package let timeoutSeconds: Int
+
+    package init(requestId: UUID, correlationId: UUID, workspaceId: UUID?, timeoutSeconds: Int) {
+        self.requestId = requestId
+        self.correlationId = correlationId
+        self.workspaceId = workspaceId
+        self.timeoutSeconds = timeoutSeconds
     }
 }
 

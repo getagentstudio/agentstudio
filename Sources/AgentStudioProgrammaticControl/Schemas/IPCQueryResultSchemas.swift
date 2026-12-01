@@ -119,6 +119,16 @@ extension IPCCurrentWorkspaceResult: IPCSchemaProviding {
     }
 }
 
+extension IPCTabListResult: IPCSchemaProviding {
+    package static func ipcSchema() throws -> IPCJSONSchema {
+        .object(fields: [
+            .init(
+                name: "tabs", description: "Tabs in workspace order",
+                schema: .array(items: try IPCTabSummary.ipcSchema()))
+        ])
+    }
+}
+
 extension IPCTabSummary: IPCSchemaProviding {
     package static func ipcSchema() throws -> IPCJSONSchema {
         .object(fields: [
@@ -151,6 +161,11 @@ extension IPCPaneSummary: IPCSchemaProviding {
             .optional(
                 "activity", description: "Latest admitted activity, null for a fresh pane",
                 schema: try IPCPaneActivity.ipcSchema()),
+            .optional(
+                "recoveryState", description: "Observed terminal recovery state",
+                schema: try IPCPaneRecoveryState.ipcSchema()),
+            .optional("hasSavedScrollback", description: "Whether saved output is readable", schema: .boolean),
+            .optional("detectedResumeLabel", description: "Label of a trusted resume candidate", schema: .string()),
         ])
     }
 }

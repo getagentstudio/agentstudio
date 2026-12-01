@@ -8,6 +8,17 @@ package struct AskAnswerForm: View {
         let octiconLoader: OcticonLoader
         let isSelected: Bool
         let perform: @MainActor () -> Void
+
+        package init(
+            control: PaneContextControlModel, scope: String, octiconLoader: OcticonLoader,
+            isSelected: Bool, perform: @escaping @MainActor () -> Void
+        ) {
+            self.control = control
+            self.scope = scope
+            self.octiconLoader = octiconLoader
+            self.isSelected = isSelected
+            self.perform = perform
+        }
     }
 
     package enum Layout: Sendable, CaseIterable, Hashable { case messages, card }
@@ -38,7 +49,69 @@ package struct AskAnswerForm: View {
         self.onSubmit = onSubmit
     }
     package var body: some View {
-        formContent
+        Self.formSurface(formContent)
+    }
+
+    package static func approvalReview<ScopeContent: View>(
+        _ form: AskFormModel.TimedApprovalReview,
+        scope: String, denialReason: Binding<String>, octiconLoader: OcticonLoader, details: DetailsAction? = nil,
+        onDecision: @escaping @MainActor (AskFormModel.TimedApprovalSelection) -> Void,
+        @ViewBuilder grantScope: () -> ScopeContent
+    ) -> some View {
+        formSurface(
+            VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
+                compactReason(form.reason, text: denialReason, identifier: form.reason.identifier(in: scope))
+                grantScope()
+                HStack(spacing: AppStyles.General.Spacing.standard) {
+                    if let details {
+                        PaneContextActionButton(
+                            details.control, role: .details(details.octiconLoader), scope: details.scope,
+                            isSelected: details.isSelected, action: details.perform)
+                    }
+                    Spacer(minLength: 0)
+                    PaneContextActionButton(
+                        form.deny,
+                        role: .iconAlternative(iconTint: AppStyles.Shell.Sidebar.chipDangerColor, octiconLoader),
+                        scope: scope
+                    ) { onDecision(.deny) }
+                    PaneContextActionButton(
+                        form.approveOnce,
+                        role: .iconAlternative(iconTint: AppStyles.General.Accent.primaryColor, octiconLoader),
+                        scope: scope
+                    ) { onDecision(.approveOnce) }
+                    PaneContextActionButton(form.allowForWindow, role: .iconCommit(octiconLoader), scope: scope) {
+                        onDecision(.allowForWindow)
+                    }
+                }
+            })
+    }
+
+    /// Single-line recessed input that grows to four lines; the label doubles as its placeholder and is
+    /// also published through the same `.label` bridge the full-height reason field exposed.
+    private static func compactReason(
+        _ reason: PaneContextControlModel, text: Binding<String>, identifier: String
+    ) -> some View {
+        TextField(reason.label, text: text, axis: .vertical)
+            .accessibilityLabel(reason.label)
+            .accessibilityIdentifier(identifier)
+            .lineLimit(1...4)
+            .textFieldStyle(.plain)
+            .padding(.horizontal, AppStyles.General.Spacing.loose)
+            .padding(.vertical, AppStyles.Components.PaneContext.compactInputVerticalPadding)
+            .background {
+                RoundedRectangle(cornerRadius: AppStyles.Components.PaneContext.formControlCornerRadius)
+                    .fill(Color.black.opacity(AppStyles.Components.PaneContext.compactInputFillOpacity))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: AppStyles.Components.PaneContext.formControlCornerRadius)
+                            .stroke(Color.white.opacity(AppStyles.General.Stroke.muted))
+                    }
+                AccessibilityLabelBridge(identifier: identifier + ".label", label: reason.label, role: .staticText)
+            }
+            .controlHelp(reason.tooltip)
+    }
+
+    private static func formSurface(_ content: some View) -> some View {
+        content
             .font(.system(size: AppStyles.General.Typography.textSm))
             .padding(AppStyles.Components.PopoverPanel.contentPadding)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -77,32 +150,40 @@ package struct AskAnswerForm: View {
                 .accessibilityIdentifier(fieldIdentifier("reason"))
                 .controlHelp(reason.tooltip)
         case .messages:
-            VStack(alignment: .leading, spacing: AppStyles.General.Spacing.tight) {
-                Text(reason.label)
-                    .background {
-                        AccessibilityLabelBridge(
-                            identifier: fieldIdentifier("reason-label"), label: reason.label, role: .staticText)
-                    }
-                    .font(.system(size: AppStyles.General.Typography.textXs, weight: .medium))
-                    .foregroundStyle(.secondary)
-                TextField("", text: $draft.text, axis: .vertical)
-                    .lineLimit(2...4)
-                    .textFieldStyle(.plain)
-                    .padding(.horizontal, AppStyles.General.Spacing.loose)
-                    .padding(.vertical, AppStyles.General.Spacing.standard)
-                    .frame(minHeight: AppStyles.Components.PaneContext.reasonFieldMinimumHeight, alignment: .top)
-                    .background {
-                        RoundedRectangle(cornerRadius: AppStyles.Components.PaneContext.formControlCornerRadius)
-                            .fill(Color.white.opacity(AppStyles.General.Fill.subtle))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: AppStyles.Components.PaneContext.formControlCornerRadius)
-                                    .stroke(Color.white.opacity(AppStyles.General.Stroke.muted))
-                            }
-                    }
-                    .accessibilityLabel(reason.label)
-                    .accessibilityIdentifier(fieldIdentifier("reason"))
-                    .controlHelp(reason.tooltip)
-            }
+            Self.messageReason(
+                reason, text: $draft.text, identifier: fieldIdentifier("reason"),
+                labelIdentifier: fieldIdentifier("reason-label"))
+        }
+    }
+
+    private static func messageReason(
+        _ reason: PaneContextControlModel, text: Binding<String>, identifier: String, labelIdentifier: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: AppStyles.General.Spacing.tight) {
+            Text(reason.label)
+                .background {
+                    AccessibilityLabelBridge(
+                        identifier: labelIdentifier, label: reason.label, role: .staticText)
+                }
+                .font(.system(size: AppStyles.General.Typography.textXs, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField("", text: text, axis: .vertical)
+                .lineLimit(2...4)
+                .textFieldStyle(.plain)
+                .padding(.horizontal, AppStyles.General.Spacing.loose)
+                .padding(.vertical, AppStyles.General.Spacing.standard)
+                .frame(minHeight: AppStyles.Components.PaneContext.reasonFieldMinimumHeight, alignment: .top)
+                .background {
+                    RoundedRectangle(cornerRadius: AppStyles.Components.PaneContext.formControlCornerRadius)
+                        .fill(Color.white.opacity(AppStyles.General.Fill.subtle))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: AppStyles.Components.PaneContext.formControlCornerRadius)
+                                .stroke(Color.white.opacity(AppStyles.General.Stroke.muted))
+                        }
+                }
+                .accessibilityLabel(reason.label)
+                .accessibilityIdentifier(identifier)
+                .controlHelp(reason.tooltip)
         }
     }
 

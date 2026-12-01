@@ -8,6 +8,7 @@ package final class PaneContextSQLStatementRecorder: Sendable {
     package struct RecordedStatement: Sendable {
         package let sql: String
         package let isReader: Bool
+        package let isMainThread: Bool
 
         package var isMutation: Bool {
             ["INSERT", "UPDATE", "DELETE"].contains(sql.split(separator: " ").first.map(String.init) ?? "")
@@ -32,7 +33,10 @@ package final class PaneContextSQLStatementRecorder: Sendable {
                 guard case .statement(let statement) = event else { return }
                 let sql = statement.sql.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
                 self.state.withLock { state in
-                    if state.observing { state.statements.append(RecordedStatement(sql: sql, isReader: isReader)) }
+                    if state.observing {
+                        state.statements.append(
+                            RecordedStatement(sql: sql, isReader: isReader, isMainThread: Thread.isMainThread))
+                    }
                 }
             }
         }

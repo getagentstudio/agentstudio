@@ -468,6 +468,16 @@ extension AppDelegate {
                 self?.requestTraceIdentityRefresh()
             }
         )
+        let directory = atomStore.core.workspacePaneGraph.paneContextMembershipDirectory
+        let workspaceId = store.identityAtom.workspaceId
+        let presentationLane = SessionsPaneContextComposition.makePresentationLane(
+            directory: directory, workspaceId: workspaceId, atom: atomStore.paneContextPresentation,
+            traceRecorder: performanceTraceRecorder)
+        let paneStatusReconciliation = PaneStatusReconciliationProjector(
+            publicationLane: presentationLane,
+            isPresent: { directory.contains(paneID: $0.uuid, inWorkspace: workspaceId) })
+        workspaceSurfaceCoordinator.paneStatusReconciliation = paneStatusReconciliation
+        await paneStatusReconciliation.start()
         workspaceSurfaceCoordinator.scrollbackStore = scrollbackStore
         let scrollbackBackend = ZmxBackend(configuration: workspaceSurfaceCoordinator.sessionConfig)
         if let backend = scrollbackBackend {

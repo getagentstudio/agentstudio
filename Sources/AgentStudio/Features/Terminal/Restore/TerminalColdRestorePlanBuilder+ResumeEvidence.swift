@@ -14,8 +14,11 @@ extension TerminalColdRestorePlanBuilder {
             outcome = ""
         case .interruptedCandidate(let candidate):
             invocation = candidate
-            outcome =
-                "Resumed \(candidate.provider.displayName) session \(candidate.sessionId.rawValue.prefix(8)) after restart"
+            if case .providerSession(let provider, let sessionId, _) = candidate {
+                outcome = "Resumed \(provider.displayName) session \(sessionId.rawValue.prefix(8)) after restart"
+            } else {
+                outcome = ""
+            }
         case .unknown:
             invocation = nil
             let provider =
@@ -28,6 +31,13 @@ extension TerminalColdRestorePlanBuilder {
             outcome = "Could not determine whether \(identity) exited; resume it manually."
         }
         return composingOutcome(outcome, invocation: invocation, onto: plan)
+    }
+
+    package static func applyingStoredResume(
+        _ record: PaneResumeRecord, to plan: TerminalColdRestorePlan
+    ) -> TerminalColdRestorePlan {
+        guard plan.resume == nil, record.sessionId == plan.sessionID else { return plan }
+        return composingOutcome("", invocation: record.invocation, onto: plan)
     }
 
     package static func applyingUncheckedAgentStateNotice(to plan: TerminalColdRestorePlan) -> TerminalColdRestorePlan {
@@ -46,6 +56,7 @@ extension TerminalColdRestorePlanBuilder {
                 linesByCandidateIndex: plan.notice.linesByCandidateIndex.map {
                     outcome.isEmpty ? $0 : "\($0)\n\(outcome)"
                 }),
-            replayFile: plan.replayFile, resume: invocation, attemptID: plan.attemptID)
+            replayFile: plan.replayFile, resume: invocation, attemptID: plan.attemptID,
+            outcomeMarkerFile: plan.outcomeMarkerFile)
     }
 }

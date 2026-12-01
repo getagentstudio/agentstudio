@@ -6,7 +6,7 @@ set -euo pipefail
 VERIFY_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 VERIFY_SKILL_DIR="$(cd "$VERIFY_SCRIPT_DIR/.." && pwd -P)"
 VERIFY_PROJECT_ROOT="$(cd "$VERIFY_SKILL_DIR/../../.." && pwd -P)"
-VERIFY_STATE_FILE="$VERIFY_PROJECT_ROOT/tmp/debug-observability/latest-observability.env"
+VERIFY_STATE_FILE="${VERIFY_J1_LAUNCH_ROOT:-$VERIFY_PROJECT_ROOT}/tmp/debug-observability/latest-observability.env"
 
 verify_fail() { printf '%s\n' "$*" >&2; return 1; }
 verify_scrub_agent_environment() {
@@ -21,6 +21,17 @@ verify_require_root() {
     verify_fail "Run from repository root: $VERIFY_PROJECT_ROOT"
 }
 verify_validate_code() { [[ "$1" =~ ^[a-z0-9]{4}$ ]]; }
+verify_debug_data_root() {
+  local code="$1" leaf="${VERIFY_J1_DATA_LEAF:-}"
+  verify_validate_code "$code" || return
+  if [ -n "$leaf" ]; then
+    [[ "$leaf" =~ ^[a-z0-9]{1,8}$ ]] ||
+      { verify_fail "Choose a short disposable data directory name"; return 1; }
+    printf '%s/.agentstudio-db/%s/%s\n' "$HOME" "$code" "$leaf"
+  else
+    printf '%s/.agentstudio-db/%s\n' "$HOME" "$code"
+  fi
+}
 verify_validate_uuid() {
   [[ "$1" =~ ^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$ ]]
 }
@@ -29,10 +40,15 @@ verify_validate_correlation() {
 }
 verify_run_directory() {
   local supplied_path="$1" relative_path component walked_path
+  local evidence_root="${VERIFY_J1_EVIDENCE_ROOT:-$VERIFY_PROJECT_ROOT/tmp/verify-agentstudio}"
+  case "$evidence_root" in
+    "$VERIFY_PROJECT_ROOT"/tmp/*) ;;
+    *) verify_fail "The declared evidence root must be inside this repository's tmp/"; return 1 ;;
+  esac
   case "$supplied_path" in
-    "$VERIFY_PROJECT_ROOT"/tmp/verify-agentstudio/*) VERIFY_RUN_DIR="$supplied_path" ;;
-    tmp/verify-agentstudio/*) VERIFY_RUN_DIR="$VERIFY_PROJECT_ROOT/$supplied_path" ;;
-    *) verify_fail "Runtime evidence must be below repository tmp/verify-agentstudio/ with a run write grant"; return 1 ;;
+    "$evidence_root"/*) VERIFY_RUN_DIR="$supplied_path" ;;
+    "${evidence_root#"$VERIFY_PROJECT_ROOT/"}"/*) VERIFY_RUN_DIR="$VERIFY_PROJECT_ROOT/$supplied_path" ;;
+    *) verify_fail "Runtime evidence must be below the declared evidence root: $evidence_root"; return 1 ;;
   esac
   relative_path="${VERIFY_RUN_DIR#"$VERIFY_PROJECT_ROOT/"}"
   walked_path="$VERIFY_PROJECT_ROOT"
@@ -43,6 +59,20 @@ verify_run_directory() {
     walked_path="$walked_path/$component"
     [ ! -L "$walked_path" ] || { verify_fail "Symlink in evidence path: $walked_path"; return 1; }
   done
+}
+verify_external_launch_pin() {
+  local source_commit="$1" launch_root="${VERIFY_J1_LAUNCH_ROOT:-}" handoff_directory
+  [ -n "$launch_root" ] || return 0
+  case "$launch_root" in /*) ;; *) verify_fail "Launch root must be absolute"; return 1 ;; esac
+  [ "$(cd "$launch_root" && pwd -P)" = "$launch_root" ] &&
+    [ "$(git -C "$launch_root" rev-parse --show-toplevel)" = "$launch_root" ] &&
+    [ "$(git -C "$launch_root" rev-parse HEAD)" = "$source_commit" ] ||
+    { verify_fail "External launch root is unavailable, redirected, or differs from the pinned commit"; return 1; }
+  handoff_directory="$launch_root/tmp/debug-observability"
+  if [ -e "$handoff_directory" ] || [ -L "$handoff_directory" ]; then
+    [ "$(cd "$handoff_directory" && pwd -P)" = "$handoff_directory" ] ||
+      { verify_fail "External launch handoff directory is redirected"; return 1; }
+  fi
 }
 verify_logged() {
   local label="$1" sequence=1 operation_status=0
@@ -121,13 +151,15 @@ verify_read_handoff() {
   verify_scrub_agent_environment
 }
 verify_validate_handoff() {
+  local expected_data_root
+  expected_data_root="$(verify_debug_data_root "$STATE_CODE")" || return
   [ "$STATE_STATUS" = running ] && [ "$STATE_FLAVOR" = debug ] &&
     verify_validate_code "$STATE_CODE" && [[ "$STATE_PID" =~ ^[0-9]+$ ]] &&
     [ -n "$STATE_KERNEL_START" ] && [ -n "$STATE_MARKER" ] &&
     [ "$STATE_BUNDLE" = "com.agentstudio.app.debug.d$STATE_CODE" ] &&
     [ "$STATE_APP" = "$HOME/.agentstudio-db/$STATE_CODE/apps/AgentStudio Debug $STATE_CODE.app" ] &&
     [ "$STATE_EXECUTABLE" = "$STATE_APP/Contents/MacOS/AgentStudio" ] &&
-    [ "$STATE_DATA" = "$HOME/.agentstudio-db/$STATE_CODE" ] &&
+    [ "$STATE_DATA" = "$expected_data_root" ] &&
     [ "$STATE_ZMX" = "$STATE_DATA/z" ] ||
     { verify_fail "Handoff is incomplete or not the expected isolated debug identity"; return 1; }
   [ "$(cd "$STATE_DATA" && pwd -P)" = "$STATE_DATA" ] &&
@@ -138,8 +170,12 @@ verify_load_context() {
   verify_run_directory "$1" || return
   [ -f "$VERIFY_RUN_DIR/owner.env" ] && [ ! -L "$VERIFY_RUN_DIR/owner.env" ] ||
     { verify_fail "No ownership receipt from this driver's successful launch"; return 1; }
+  unset VERIFY_LAUNCH_SOURCE_ROOT
   # shellcheck source=/dev/null
   source "$VERIFY_RUN_DIR/owner.env"
+  [ "${VERIFY_LAUNCH_SOURCE_ROOT:-$VERIFY_PROJECT_ROOT}" = "${VERIFY_J1_LAUNCH_ROOT:-$VERIFY_PROJECT_ROOT}" ] ||
+    { verify_fail "External launch root differs from the owner receipt"; return 1; }
+  verify_external_launch_pin "$VERIFY_SOURCE_COMMIT" || return
   verify_read_handoff || return
   verify_validate_handoff || return
   [ "$VERIFY_PID" = "$STATE_PID" ] && [ "$VERIFY_MARKER" = "$STATE_MARKER" ] &&
@@ -163,7 +199,7 @@ verify_owned_live() {
 }
 verify_debug_cli() {
   local method_name="$1" json_payload="${2:-}" cli_path
-  cli_path="$VERIFY_DATA_ROOT/apps/AgentStudio Debug $VERIFY_CODE.app/Contents/Helpers/agentstudio"
+  cli_path="${VERIFY_EXECUTABLE%/MacOS/AgentStudio}/Helpers/agentstudio"
   [ -x "$cli_path" ] || { verify_fail "Published debug CLI missing"; return 1; }
   (
     verify_scrub_agent_environment
@@ -182,14 +218,22 @@ verify_health() {
 }
 verify_launch() {
   local supplied_run="$1" supplied_build="$2" source_commit="$3" code="$4" watch_folder="$5"
-  local variable_name process_start launch_status=0
+  local variable_name process_start launch_status=0 isolated_data_root debug_root
   verify_run_directory "$supplied_run" || return
   verify_validate_code "$code" && [[ "$source_commit" =~ ^[a-fA-F0-9]{40}$ ]] ||
     { verify_fail "Need declared four-character code and full source commit"; return 1; }
+  verify_external_launch_pin "$source_commit" || return
   [ -d "$supplied_build" ] && [ -x "$supplied_build/debug/AgentStudio" ] && [ -d "$watch_folder" ] ||
     { verify_fail "Pinned build or declared watch fixture is missing; never build here"; return 1; }
   supplied_build="$(cd "$supplied_build" && pwd -P)"
   verify_preflight "$code" "$supplied_build" || return
+  if [ -n "${VERIFY_J1_DATA_LEAF:-}" ]; then
+    isolated_data_root="$(verify_debug_data_root "$code")" || return
+    debug_root="$HOME/.agentstudio-db/$code"
+    [ "$(cd "$debug_root" && pwd -P)" = "$debug_root" ] &&
+      [ ! -e "$isolated_data_root" ] && [ ! -L "$isolated_data_root" ] ||
+      { verify_fail "Need an existing owned debug root and a fresh disposable data directory"; return 1; }
+  fi
   [ ! -e "$VERIFY_RUN_DIR" ] || { verify_fail "Use a new run directory to preserve earlier evidence"; return 1; }
   umask 077
   mkdir -p "$VERIFY_RUN_DIR"
@@ -198,7 +242,13 @@ verify_launch() {
     # Inherit the caller's DEVELOPER_DIR or the host's xcode-select choice;
     # a hard-coded Xcode path breaks hosts that do not have it.
     export AGENTSTUDIO_STARTUP_WATCH_FOLDER="$watch_folder"
+    if [ -n "${isolated_data_root:-}" ]; then
+      export AGENTSTUDIO_DEBUG_DATA_DIR="$isolated_data_root"
+      export AGENTSTUDIO_IPC_SOCKET_DIR="$isolated_data_root/ipc-socket"
+    fi
     verify_export_debug_escrow
+    # Only the launcher needs the pinned source checkout as its working directory.
+    cd "${VERIFY_J1_LAUNCH_ROOT:-$VERIFY_PROJECT_ROOT}" || exit
     verify_logged launch mise run run-debug-observability -- --detach --skip-build --build-path "$supplied_build"
   ) || launch_status=$?
   [ "$launch_status" -eq 0 ] || { printf 'Launch failed (rc=%s); no stale receipt accepted.\n' "$launch_status" >&2; return "$launch_status"; }
@@ -217,7 +267,8 @@ verify_launch() {
         *) local state_variable="STATE_$variable_name"; printf 'VERIFY_%s=%q\n' "$variable_name" "${!state_variable}" ;;
       esac
     done
-    printf 'VERIFY_PROCESS_START=%q\nVERIFY_SOURCE_COMMIT=%q\nVERIFY_WATCH_FOLDER=%q\n' "$process_start" "$source_commit" "$watch_folder"
+    printf 'VERIFY_PROCESS_START=%q\nVERIFY_SOURCE_COMMIT=%q\nVERIFY_WATCH_FOLDER=%q\nVERIFY_LAUNCH_SOURCE_ROOT=%q\n' \
+      "$process_start" "$source_commit" "$watch_folder" "${VERIFY_J1_LAUNCH_ROOT:-$VERIFY_PROJECT_ROOT}"
   } > "$VERIFY_RUN_DIR/owner.env"
   verify_owned_live "$VERIFY_RUN_DIR" || return
   if [ "$STATE_ACTIVATION" != background ]; then

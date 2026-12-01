@@ -41,6 +41,7 @@ package protocol AgentStudioIPCCredentialResolving: Sendable {
 
 package enum AgentStudioIPCCredentialNamespace: Equatable, Hashable, Sendable {
     case pane(paneID: UUID, workspaceID: UUID)
+    case localSession
     case diagnostic(runtimeID: UUID)
 }
 
@@ -63,6 +64,7 @@ package enum AgentStudioIPCCredentialResolution: Equatable, Sendable {
 
 package enum AgentStudioIPCAuthenticatedCredentialIdentity: Equatable, Hashable, Sendable {
     case pane(recordID: UUID)
+    case localSession(connectionID: UUID)
     case diagnostic(generationID: UUID)
 }
 
@@ -93,6 +95,15 @@ package struct AgentStudioIPCAuthenticatedContext: Equatable, Sendable {
         self.principal = principal
         self.credentialIdentity = credentialIdentity
         self.persistenceCandidate = persistenceCandidate
+    }
+
+    func withSession(claim: IPCSessionClaim?, grant: IPCAuthenticatedSessionGrant?) -> Self {
+        Self(
+            principal: IPCPrincipal(
+                principalId: principal.principalId, runtimeId: principal.runtimeId,
+                accessMode: principal.accessMode, kind: principal.kind, approvalAuthority: principal.approvalAuthority,
+                sessionClaim: claim, sessionGrant: grant),
+            credentialIdentity: credentialIdentity, persistenceCandidate: persistenceCandidate)
     }
 }
 
@@ -338,6 +349,21 @@ public final class AgentStudioIPCPrincipalRegistry: @unchecked Sendable {
         invalidateAllLeases()
     }
 
+    func localSessionContext() throws -> AgentStudioIPCAuthenticatedContext {
+        let identity = UUIDv7.generate()
+        let context = AgentStudioIPCAuthenticatedContext(
+            principal: IPCPrincipal(
+                principalId: identity, runtimeId: runtimeId, accessMode: .agentStudioOnly,
+                kind: .sameUIDLocal, approvalAuthority: .noApprovalAuthority),
+            credentialIdentity: .localSession(connectionID: identity))
+        let key = LeaseKey(namespace: .localSession, credentialIdentity: context.credentialIdentity)
+        try lock.withLock {
+            guard !isShutdown else { throw AgentStudioIPCAuthenticationError(reason: .unauthenticated) }
+            activeLeases[key] = [identity]
+        }
+        return context
+    }
+
     package func shutdown() {
         let principalIDs = lock.withLock {
             isShutdown = true
@@ -404,6 +430,11 @@ public final class AgentStudioIPCPrincipalRegistry: @unchecked Sendable {
         let leaseKey = LeaseKey(namespace: namespace, credentialIdentity: context.credentialIdentity)
         return lock.withLock {
             guard !isShutdown, retiredLeaseSequences[leaseKey] == nil else { return false }
+            if let originPaneId = context.principal.sessionGrant?.originPaneId,
+                finalRevokedPaneIDs.contains(originPaneId)
+            {
+                return false
+            }
             return activeLeases[leaseKey]?.contains(context.principal.principalId) == true
         }
     }
@@ -450,6 +481,8 @@ public final class AgentStudioIPCPrincipalRegistry: @unchecked Sendable {
                 return nil
             }
             return .pane(paneID: paneUUID, workspaceID: workspaceID)
+        case .sameUIDLocal:
+            return .localSession
         case .automationClient, .futureMCPClient, .unsafeDebugClient, .paneClaim:
             return .diagnostic(runtimeID: runtimeId)
         }
@@ -540,6 +573,7 @@ public struct AgentStudioIPCAuthenticator: Sendable {
 
 public enum AgentStudioIPCPreAuthMethods {
     private static let allowedMethods: Set<String> = [
+        "auth.claimLocalSession",
         "auth.login",
         "auth.status",
         "system.ping",
@@ -547,6 +581,10 @@ public enum AgentStudioIPCPreAuthMethods {
 
     public static func isAllowed(_ method: String) -> Bool {
         allowedMethods.contains(method)
+    }
+
+    static func isAuthentication(_ method: String) -> Bool {
+        method == "auth.login" || method == "auth.claimLocalSession"
     }
 }
 

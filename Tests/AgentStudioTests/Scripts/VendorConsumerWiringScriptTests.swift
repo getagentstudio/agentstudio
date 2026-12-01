@@ -298,7 +298,6 @@ struct VendorConsumerWiringScriptTests {
         ]
         let sourcedOnlyHelpers: Set<String> = [
             "scripts/swift-test-helpers.sh",
-            "scripts/swift-package-sandbox.sh",
             "scripts/swift-compilation-policy.sh",
         ]
         // These observe the existing command pipeline; they never build a
@@ -316,6 +315,10 @@ struct VendorConsumerWiringScriptTests {
         // CI builds swift-format from its pinned source without consuming vendors.
         let independentToolchainScripts: Set<String> = [
             "scripts/install-ci-lint-tools.sh"
+        ]
+        // CI resolves SwiftPM dependencies before build without compiling any vendor consumer.
+        let independentPackageResolutionScripts: Set<String> = [
+            "scripts/ci-swift-resolve-packages.sh"
         ]
         let fileManager = FileManager.default
         let scripts =
@@ -337,7 +340,7 @@ struct VendorConsumerWiringScriptTests {
         #expect(
             swiftCommandScripts
                 == expectedScripts.union(sourcedOnlyHelpers).union(independentToolPackageScripts)
-                .union(independentToolchainScripts),
+                .union(independentToolchainScripts).union(independentPackageResolutionScripts),
             """
             Classify every script containing a Swift command as a verified entry point, a sourced-only helper, \
             an independent tool-package script, or an independent toolchain installer
@@ -364,6 +367,13 @@ struct VendorConsumerWiringScriptTests {
             let commands = swiftCommands(in: source)
             #expect(commands.count == 1)
             #expect(commands.first?.contains("--package-path \"$format_source\"") == true)
+            #expect(vendorVerificationOffset(in: source) == nil)
+        }
+        for path in independentPackageResolutionScripts {
+            let source = try String(contentsOfFile: path, encoding: .utf8)
+            let commands = swiftCommands(in: source)
+            #expect(commands.count == 1)
+            #expect(commands.first?.contains("package resolve") == true)
             #expect(vendorVerificationOffset(in: source) == nil)
         }
         for path in expectedScripts {
@@ -523,13 +533,17 @@ struct VendorConsumerWiringScriptTests {
     /// `swift package` or `swift run`, with `\` continuations joined.
     private func swiftCommands(in source: String) -> [String] {
         let commandPrefixes = [
-            "swift build", "swift test", "swift package", "swift run", "swift_compilation_policy_build_arguments",
+            "swift build", "swift test", "swift package", "swift run",
+            "\"$SWIFT_BIN\" build", "\"$SWIFT_BIN\" test", "\"$SWIFT_BIN\" package", "\"$SWIFT_BIN\" run",
+            "swift_compilation_policy_build_arguments",
         ]
         let logicalLines = source.replacingOccurrences(of: "\\\n", with: " ")
             .split(separator: "\n")
             .map(String.init)
         return logicalLines.filter { line in
-            commandPrefixes.contains { line.contains($0) }
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.hasPrefix("#") else { return false }
+            return commandPrefixes.contains { trimmed.contains($0) }
         }
     }
 

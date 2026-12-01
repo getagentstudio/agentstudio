@@ -12,6 +12,7 @@ struct ResumeZmxFixture: Sendable {
     let basePlan: TerminalColdRestorePlan
     let plan: TerminalColdRestorePlan
     let invocation: ResumeInvocation
+    let issuedProviderSessionId: ProviderSessionId
     let reportPath: String
     let holdPath: String
     let startupHoldPath: String
@@ -84,6 +85,7 @@ struct ResumeZmxFixture: Sendable {
         let provider = try #require(ResumeProvider(providerIdentifier: providerIdentifier))
         let sessionId = try ProviderSessionId(rawValue: providerSessionId ?? UUIDv7.generate().uuidString)
         invocation = ResumeInvocation(provider: provider, sessionId: sessionId)
+        issuedProviderSessionId = sessionId
         let zmxPath = try #require(harness.zmxPath)
         // First attach does not replay pre-client output (zmx handleInit).
         // Read a probe sent through the real attach client's stdin, echo it

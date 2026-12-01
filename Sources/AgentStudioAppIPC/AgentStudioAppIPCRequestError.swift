@@ -85,6 +85,10 @@ extension AgentStudioAppIPCRequestError {
             self.init(uiPresentationError.reason)
         case let authError as AgentStudioIPCAuthenticationError:
             self.init(authError.reason)
+        case let refusal as ActionApprovalBroker.Refusal:
+            self.init(
+                code: -32_013, message: "action approval did not authorize execution",
+                data: .object(["reason": .string(refusal.rawValue)]))
         case let registrationError as AppIPCTypedMethodRegistrationError:
             switch registrationError {
             case .authenticationRequired: self = .unauthenticated
@@ -128,13 +132,17 @@ extension AgentStudioAppIPCRequestError {
         switch error.reason {
         case .invalidField: code = -32_602
         case .tooLarge: code = -32_008
-        case .notOwnPane: code = -32_002
+        case .notOwnPane, .remotePaneRequired: code = -32_002
         case .unavailable: code = -32_005
         case .paneGone, .sourceNotInView: code = -32_004
         case .internalError: code = -32_603
         case .bindingRequired, .conflict, .notSender, .noticeAlreadyRead, .stale: code = -32_007
         }
-        self.init(code: code, message: error.reason.rawValue, data: .object(details))
+        let message =
+            error.reason == .remotePaneRequired
+            ? "Cannot identify a live remote Codex pane. Pass --pane <pane-id>."
+            : error.reason.rawValue
+        self.init(code: code, message: message, data: .object(details))
     }
 
     private init(_ error: AppIPCWindowRenderError) {

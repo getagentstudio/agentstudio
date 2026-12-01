@@ -5,6 +5,8 @@ package enum AppPolicies {
     package enum PaneContext {
         package static let backgroundRefreshMinimumSpacing: Duration = .seconds(10)
         package static let collapsedMessageBodyLines = 6
+        package static let approvalInlineCodeLines = 2
+        package static let approvalInlineCodeCharacterLimit = 480
         /// Conservative printable-glyph budgets for the supported system fonts. The spare line
         /// covers a partially painted final line; exact wrapping remains the worker's preview.
         private static let pendingProportionalGlyphsPerEm: CGFloat = 5
@@ -88,6 +90,7 @@ package enum AppPolicies {
         /// Cursor through the hook-script sh needs seventeen reads; twenty leaves a three-read margin.
         /// Includes every hop validation reread and both peer-token lookups.
         package static let mainEligibilityReadLimit = 20
+        package static let remoteProcessReadLimit = 64
         package static let maximumPromptSummaryBytes = 1024
         package static let maximumListedOpenPrompts = 16
         package static let maximumFailureSummaryBytes = 2048

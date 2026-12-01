@@ -47,6 +47,23 @@ struct CodexHookTrustHashTests {
         }
     }
 
+    @Test("The ordinary SessionStart hash matches the installed Codex 0.170.0 hooks/list result")
+    func codex0170Hash() throws {
+        let input =
+            #"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"/usr/bin/true","timeout":10,"async":true}]}]}}"#
+        let document = try ProviderHookFileDocument(
+            provider: .codex, data: Data(input.utf8), path: "/scratch/hooks.json")
+        let group = try #require(document.groupsByEvent["SessionStart"]?.first)
+        guard case .command(let handler)? = group.handlers.first else {
+            Issue.record("SessionStart command missing")
+            return
+        }
+        #expect(CodexHookTrustHash.supports(version: "0.170.0"))
+        #expect(
+            try CodexHookTrustHash.hash(event: "SessionStart", group: group, handler: handler)
+                == "sha256:3a2948a1ad49b77846f556433091196eec9f26eb7e7a8e8679984dd4e1f02827")
+    }
+
     @Test("a correct SHA-256 without Codex normalization is rejected by the fixture")
     func wrongNormalizerSensitivity() throws {
         let fixture = try Self.vectors()
@@ -75,6 +92,10 @@ struct CodexHookTrustHashTests {
         let vector = try #require(Self.vectors().cases.first)
         let hash = vector.expectedHash
         #expect(
+            CodexHookReviewState(trustedHash: hash, enabled: nil).problems(
+                currentHash: hash, event: vector.event, key: "key"
+            ).isEmpty)
+        #expect(
             CodexHookReviewState(trustedHash: hash, enabled: true).problems(
                 currentHash: hash, event: vector.event, key: "key"
             ).isEmpty)
@@ -94,8 +115,19 @@ struct CodexHookTrustHashTests {
 
     @Test("version qualification never guesses beyond the supported release window")
     func hashVersionWindow() {
-        for version in ["0.154.0", "0.160.0", "0.163.0"] { #expect(CodexHookTrustHash.supports(version: version)) }
-        for version in ["0.153.0", "0.164.0", "1.0.0", "unknown", "0.163.0-beta"] {
+        for version in ["0.154.0", "0.160.0", "0.163.0", "0.170.0", "0.170.4"] {
+            #expect(CodexHookTrustHash.supports(version: version))
+        }
+        #expect(CodexHookTrustHash.hooksEnabledByDefault(version: "0.170.0"))
+        #expect(CodexHookTrustHash.hooksEnabledByDefault(version: "0.170.4"))
+        #expect(CodexHookTrustHash.hooksEnabledByDefault(version: "0.154.0"))
+        #expect(CodexHookTrustHash.hooksEnabledByDefault(version: "0.163.0"))
+        #expect(!CodexHookTrustHash.hooksEnabledByDefault(version: "0.153.0"))
+        #expect(!CodexHookTrustHash.hooksEnabledByDefault(version: "0.171.0"))
+        #expect(CodexHookReviewDocument(hooksEnabledExplicit: nil, states: [:]).hooksEnabled(defaultWhenOmitted: true))
+        #expect(
+            !CodexHookReviewDocument(hooksEnabledExplicit: false, states: [:]).hooksEnabled(defaultWhenOmitted: true))
+        for version in ["0.153.0", "0.171.0", "1.0.0", "unknown", "0.163.0-beta"] {
             #expect(!CodexHookTrustHash.supports(version: version))
         }
     }

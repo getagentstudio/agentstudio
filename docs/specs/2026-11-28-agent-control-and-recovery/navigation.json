@@ -1,0 +1,125 @@
+{
+  "version": 1,
+  "pages": [
+    { "id": "home", "title": "Design Home", "href": "index.html", "icon": "path" },
+    { "id": "requirements", "title": "Requirements", "href": "requirements.html", "icon": "user" },
+    { "id": "specification", "title": "Specification", "href": "specification.html", "icon": "shield-check" },
+    { "id": "program-design", "title": "Program Design", "href": "program-design.html", "icon": "database" },
+    { "id": "verification", "title": "Verification Design", "href": "verification.html", "icon": "clock" }
+  ],
+  "map": [
+    {
+      "title": "Agent CLI & Consistent Approvals",
+      "description": "Pane-independent session auth, starting agent panes, inline approval, and 5-minute grants.",
+      "icon": "shield-check",
+      "target": { "page": "requirements", "fragment": "cap-agent-cli-approvals" },
+      "children": [
+        {
+          "title": "Needs U1–U5",
+          "description": "Act without caller pane ID, start agent panes, classify actions, approve inline for 5 min, get truthful receipts.",
+          "icon": "user",
+          "target": { "page": "requirements", "fragment": "U1" }
+        },
+        {
+          "title": "Obligations R1–R8 & Contracts C1, C2, C4",
+          "description": "Normative session isolation, 3-tier classification, inline blocking, 5-min grant, and target recheck.",
+          "icon": "shield-check",
+          "target": { "page": "specification", "fragment": "obligations-cli" }
+        },
+        {
+          "title": "Approval Call Path & State Machine",
+          "description": "Session-keyed GrantLedger, ActionApprovalBroker, and inline blocking sequence.",
+          "icon": "path",
+          "target": { "page": "program-design", "fragment": "call-paths" }
+        },
+        {
+          "title": "Planned Proof O1",
+          "description": "Two-session pane-less approval, follow-up CLI call, workspace boundary, and Revoke.",
+          "icon": "clock",
+          "target": { "page": "verification", "fragment": "shared-observations" }
+        }
+      ]
+    },
+    {
+      "title": "Consistent Restore, Scrollback & Built-in Resume",
+      "description": "zmx v1 restore, remembered scrollback, and zero-polling detection resume for 5 tools.",
+      "icon": "database",
+      "target": { "page": "requirements", "fragment": "cap-scrollback-resume" },
+      "children": [
+        {
+          "title": "Needs U6–U8",
+          "description": "Consistent zmx restore, built-in resume for claude/codex/agy/cursor/ssh, and CLI recovery.",
+          "icon": "user",
+          "target": { "page": "requirements", "fragment": "U6" }
+        },
+        {
+          "title": "Obligations R9–R13 & Contract C3",
+          "description": "Cold/warm restore, snapshot-before-stop, allowlisted resume rules, and zero PID polling.",
+          "icon": "shield-check",
+          "target": { "page": "specification", "fragment": "obligations-restore" }
+        },
+        {
+          "title": "Piggybacked 2-Hop Detection & Bindings",
+          "description": "Entity bindings under #bindings and ScrollbackSnapshotter integration.",
+          "icon": "database",
+          "target": { "page": "program-design", "fragment": "bindings" }
+        },
+        {
+          "title": "Planned Proof O2 & O3 (Restore + CPU/MainActor)",
+          "description": "Live 0.8.1/stale/v1 restore matrix plus idle CPU, wakeups, MainActor, and memory gates.",
+          "icon": "clock",
+          "target": { "page": "verification", "fragment": "obs-resource-budget" }
+        }
+      ]
+    },
+    {
+      "title": "Sidebar Status Integration",
+      "description": "Surface pane-less approvals, active 5-min grants, CLI-started panes, and restore state in sidebar.",
+      "icon": "envelope",
+      "target": { "page": "requirements", "fragment": "cap-sidebar-status" },
+      "children": [
+        {
+          "title": "Needs U9–U10 & Obligations R14–R15",
+          "description": "Workspace approval attention entry, active grant countdown chip, and pane status reconciliation.",
+          "icon": "envelope",
+          "target": { "page": "specification", "fragment": "obligations-sidebar" }
+        },
+        {
+          "title": "Sidebar Atom & UI Composition",
+          "description": "AgentApprovalPresentationAtom (D9) and PaneContextPresentationAtom wiring.",
+          "icon": "database",
+          "target": { "page": "program-design", "fragment": "sidebar-ui" }
+        }
+      ]
+    }
+  ],
+  "walkthroughs": [
+    {
+      "id": "end-to-end-approval",
+      "title": "How does a pane-less agent get 5-minute approval and act?",
+      "description": "Follow a shared-server or standalone agent from user need to entity contract, runtime call path, and planned proof.",
+      "steps": [
+        {
+          "target": { "page": "requirements", "fragment": "journey-agent-approval" },
+          "narration": "Start with the owner-visible journey: discovery, inline pause, one click for 5 minutes, and follow-up calls.",
+          "icon": "user"
+        },
+        {
+          "target": { "page": "specification", "fragment": "entities" },
+          "narration": "Check how Calling Session (E1), Destination Target (E2), and Timed Session Grant (E5) stay strictly separate.",
+          "icon": "shield-check"
+        },
+        {
+          "target": { "page": "program-design", "fragment": "call-path-approval" },
+          "narration": "Trace how GrantLedger keys E5 by IPCSessionKey so it survives across CLI invocations.",
+          "icon": "path"
+        },
+        {
+          "target": { "page": "verification", "fragment": "obs-agent-control" },
+          "narration": "Inspect O1: the planned live proof that verifies two-session isolation, follow-ups, and Revoke.",
+          "icon": "clock"
+        }
+      ]
+    }
+  ]
+}

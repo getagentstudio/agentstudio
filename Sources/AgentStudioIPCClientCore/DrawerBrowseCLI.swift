@@ -166,7 +166,8 @@ struct DrawerBrowseCLIRunner: Sendable {
     func call(_ request: DrawerBrowseCLI.Request) throws -> Int32 {
         let inputs = IPCBuiltInMethodCatalogInputs(examples: .init(illustrativeIdentifier: props.identifierGenerator()))
         let descriptors = try IPCCompiledInvocationResolver().resolve(
-            arguments: ["drawer.browse"], authenticated: global.configuration.authToken != nil, inputs: inputs)
+            arguments: ["drawer.browse"], authenticationMethod: global.configuration.authenticationMethod,
+            inputs: inputs)
         guard let descriptor = descriptors.first(where: { $0.metadata.name == "drawer.browse" }) else {
             throw IPCMethodDescriptorRepresentationLookupError.missingMethod("drawer.browse")
         }

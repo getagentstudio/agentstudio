@@ -135,12 +135,24 @@ struct AgentStudioIPCWindowRenderAdapterTests {
                 URL(fileURLWithPath: result.image.path).deletingLastPathComponent()
                     == harness.rootDirectory.appendingPathComponent("renders", isDirectory: true))
             try expectWindowRenderInk(decodedWindowRenderBitmap(path: result.image.path), scale: result.image.scale)
-            let refused = try await harness.response(
-                method: "window.render",
-                params: .object([
-                    "workspaceWindowId": .string(harness.workspaceWindowId.uuidString)
-                ]), authentication: .boundPane)
-            #expect(refused.error?.code == -32_011)
+            let refusedRequests: [(String, JSONValue)] = [
+                ("window.render", .object(["workspaceWindowId": .string(harness.workspaceWindowId.uuidString)])),
+                (
+                    "window.resize",
+                    .object([
+                        "workspaceWindowId": .string(harness.workspaceWindowId.uuidString),
+                        "contentWidth": .number(120), "contentHeight": .number(90),
+                        "correlationId": .string(UUIDv7.generate().uuidString),
+                    ])
+                ),
+            ]
+            for (method, parameters) in refusedRequests {
+                let refused = try await harness.response(method: method, params: parameters, authentication: .boundPane)
+                #expect(refused.error?.code == -32_012)
+                #expect(
+                    refused.error?.data == .object(["reason": .string("refusedForAgent"), "name": .string(method)]))
+            }
+            #expect(fixture.window.contentView?.bounds.size == NSSize(width: 96, height: 64))
             #expect(
                 try FileManager.default.contentsOfDirectory(
                     atPath:

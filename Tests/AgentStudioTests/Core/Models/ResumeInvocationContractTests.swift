@@ -12,12 +12,11 @@ struct ResumeInvocationContractTests {
         let sessionId = try ProviderSessionId(rawValue: identifier)
         let provider = try #require(ResumeProvider(providerIdentifier: providerIdentifier))
         let invocation = ResumeInvocation(provider: provider, sessionId: sessionId)
-        #expect(invocation.sessionId == sessionId)
-        #expect(invocation.provider == provider)
-        #expect(
-            invocation.argv
-                == (providerIdentifier == "claude-code"
-                    ? ["claude", "--resume", identifier] : ["codex", "resume", "--no-daemon", identifier]))
+        let expectedArgv =
+            providerIdentifier == "claude-code"
+            ? ["claude", "--resume", identifier] : ["codex", "resume", "--no-daemon", identifier]
+        #expect(invocation == .providerSession(provider: provider, sessionId: sessionId, argv: expectedArgv))
+        #expect(invocation.argv == expectedArgv)
     }
 
     @Test(

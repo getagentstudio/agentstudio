@@ -1,17 +1,23 @@
 import AgentStudioAppIPC
+import AgentStudioInfrastructure
 import AgentStudioProgrammaticControl
 import Foundation
 
 struct FakeQueryPort: AppIPCQueryPort {
     let runtimeId: UUID
     let panes: [IPCPaneSummary]
+    private let workspaceId: UUID
+    private let workspaceIdsByPaneId: [UUID: UUID]
 
     nonisolated init(
         runtimeId: UUID = UUID(),
-        panes: [IPCPaneSummary] = []
+        panes: [IPCPaneSummary] = [], workspaceId: UUID = UUIDv7.generate(),
+        workspaceIdsByPaneId: [UUID: UUID] = [:]
     ) {
         self.runtimeId = runtimeId
         self.panes = panes
+        self.workspaceId = workspaceId
+        self.workspaceIdsByPaneId = workspaceIdsByPaneId
     }
 
     func systemIdentify() throws -> IPCSystemIdentifyResult {
@@ -38,6 +44,10 @@ struct FakeQueryPort: AppIPCQueryPort {
         throw AppIPCQueryError(reason: .noActiveWindow)
     }
 
+    func listTabs() throws -> IPCTabListResult {
+        IPCTabListResult(tabs: [])
+    }
+
     func listPanes() throws -> IPCPaneListResult {
         IPCPaneListResult(panes: panes)
     }
@@ -50,7 +60,8 @@ struct FakeQueryPort: AppIPCQueryPort {
         guard let pane = panes.first(where: { $0.id == paneId }) else {
             throw AppIPCQueryError(reason: .targetNotFound)
         }
-        return makePaneSnapshotResult(pane: pane, paneCount: panes.count)
+        return makePaneSnapshotResult(
+            pane: pane, paneCount: panes.count, workspaceId: workspaceIdsByPaneId[paneId] ?? workspaceId)
     }
 }
 
@@ -96,6 +107,10 @@ final class RecordingSnapshotQueryPort: AppIPCQueryPort, @unchecked Sendable {
 
     func currentWorkspace() throws -> IPCCurrentWorkspaceResult {
         throw AppIPCQueryError(reason: .noActiveWindow)
+    }
+
+    func listTabs() throws -> IPCTabListResult {
+        IPCTabListResult(tabs: [])
     }
 
     func listPanes() throws -> IPCPaneListResult {

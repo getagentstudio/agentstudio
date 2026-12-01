@@ -3,7 +3,7 @@ import GRDB
 enum WorkspaceCoreMigrations {
     static var migrator: DatabaseMigrator {
         var migrator = DatabaseMigrator()
-        for migration in migrations {
+        for migration in migrations + paneResumeCandidateMigrations {
             migrator.registerMigration(migration.identifier) { database in
                 try execute(migration.statements, on: database)
             }

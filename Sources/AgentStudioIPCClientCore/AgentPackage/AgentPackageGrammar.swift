@@ -12,6 +12,7 @@ package enum AgentPackageInstallation: Equatable, Sendable {
     case claude(ClaudeCodePackageOptions)
     case codex(providerHomePath: String?)
     case cursor(providerHomePath: String?)
+    case agy(providerHomePath: String?)
 }
 
 package enum AgentPackageInvocation: Equatable, Sendable {
@@ -29,14 +30,15 @@ package enum AgentPackageGrammar {
         Usage: agentstudio package install claude [--config-dir PATH]
                agentstudio package install codex [--codex-home PATH | --provider-home PATH]
                agentstudio package install cursor [--provider-home PATH | --codex-home PATH]
-               agentstudio package snippet claude|codex|cursor [OPTIONS]
-               agentstudio package status [claude|codex|cursor] [--json] [OPTIONS]
-               agentstudio package uninstall claude|codex|cursor [OPTIONS]
+               agentstudio package install agy [--provider-home PATH]
+               agentstudio package snippet claude|codex|cursor|agy [OPTIONS]
+               agentstudio package status [claude|codex|cursor|agy] [--json] [OPTIONS]
+               agentstudio package uninstall claude|codex|cursor|agy [OPTIONS]
         Installs Agent Studio's hooks and skill for one provider. Without a path it uses the provider's default home.
         """
 
     package static let rootHelpLine =
-        "  agentstudio package install|snippet|status|uninstall claude|codex|cursor [OPTIONS]  (provider hooks and skill; see agentstudio package --help)"
+        "  agentstudio package install|snippet|status|uninstall claude|codex|cursor|agy [OPTIONS]  (provider hooks and skill; see agentstudio package --help)"
 
     private static func status(_ arguments: [String]) -> AgentPackageInvocation {
         guard arguments.filter({ $0 == "--json" }).count <= 1 else { return .usageError("--json given more than once") }
@@ -64,6 +66,7 @@ package enum AgentPackageGrammar {
         switch provider {
         case "claude":
             acceptedOptions = ["--config-dir"]
+        case "agy": acceptedOptions = ["--provider-home"]
         case "codex", "cursor": acceptedOptions = ["--codex-home", "--provider-home"]
         default: return .usageError("unknown provider \(provider)")
         }
@@ -92,6 +95,7 @@ package enum AgentPackageGrammar {
                 .init(configurationDirectoryPath: values["--config-dir"])
             )
         case "codex": installation = .codex(providerHomePath: values["--codex-home"] ?? values["--provider-home"])
+        case "agy": installation = .agy(providerHomePath: values["--provider-home"])
         default: installation = .cursor(providerHomePath: values["--provider-home"] ?? values["--codex-home"])
         }
         switch subcommand {
@@ -118,6 +122,7 @@ extension AgentPackageInstallation {
         case .claude(let options): .init(provider: .claude, homePath: options.configurationDirectoryPath)
         case .codex(let path): .init(provider: .codex, homePath: path)
         case .cursor(let path): .init(provider: .cursor, homePath: path)
+        case .agy(let path): .init(provider: .agy, homePath: path)
         }
     }
 }

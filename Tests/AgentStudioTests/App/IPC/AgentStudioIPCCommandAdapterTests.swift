@@ -266,7 +266,7 @@ struct AgentStudioIPCCommandAdapterTests {
         #expect(owner.executedCommands.isEmpty)
     }
 
-    @Test("complete actual capabilities catalog fits the existing one MiB NDJSON frame")
+    @Test("complete actual capabilities catalog fits the outbound NDJSON frame")
     func completeActualCapabilitiesCatalogFitsExistingFrame() async throws {
         let adapter = CommandAdapterHarness().adapter
         let commandComposition = try await makeIPCCommandCompositionOffMain(from: adapter)
@@ -303,9 +303,9 @@ struct AgentStudioIPCCommandAdapterTests {
 
         // Static built-ins include session.status; composition adds the two
         // command descriptors and system.capabilities.
-        #expect(builtIns.erasedDescriptors.count == 58)
+        #expect(builtIns.erasedDescriptors.count == 64)
         #expect(commandCatalog.commands.count == 24)
-        #expect(capabilities.result.methods.count == 61)
+        #expect(capabilities.result.methods.count == 67)
 
         let encodedCatalog = try capabilities.descriptor.encodeResult(capabilities.result)
         let decodedCatalog = try IPCMethodCatalogDecoder.decode(encodedCatalog)
@@ -316,7 +316,7 @@ struct AgentStudioIPCCommandAdapterTests {
             result: try JSONRPCCodec.encodeJSONValue(capabilities.result)
         )
         let responsePayload = try JSONRPCCodec.encodeResponse(response)
-        let frameByteLimit = 1_048_576
+        let frameByteLimit = IPCFramePolicy.maximumResponseFrameBytes
         let frameByteCount = responsePayload.utf8.count + 1
         #expect(
             frameByteCount <= frameByteLimit,

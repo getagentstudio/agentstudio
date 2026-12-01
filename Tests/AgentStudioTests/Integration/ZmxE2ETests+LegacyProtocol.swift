@@ -28,7 +28,11 @@ extension E2ESerializedTests.ZmxE2ETests {
             try #require(creation.succeeded, Comment(rawValue: creation.stderr))
             #expect(creation.stdout.contains(marker))
             let socketPath = harness.sessionSocketPath(for: sessionID.rawValue)
-            let legacyDaemon = try ZmxIncompatibleSessionStop.verifiedDaemon(path: socketPath)
+            let reviewed = try await ZmxIncompatibleSessionStop.verifiedSession(
+                sessionID: sessionID, directory: harness.zmxDir)
+            let legacyDaemon = reviewed.daemon
+            #expect(
+                await ZmxIncompatibleSessionStop.currentTerminalLeaderPID(for: reviewed) == reviewed.terminalLeader.pid)
             let database = try SQLiteDatabaseFactory.makeInMemoryQueue(label: "legacy-protocol-restart")
             try WorkspaceCoreMigrations.migrator.migrate(database, upTo: "018_repository_location_absence")
             try await database.write {
@@ -70,10 +74,25 @@ extension E2ESerializedTests.ZmxE2ETests {
             #expect(ZmxSessionControl.currentIncarnation(forPID: legacyDaemon.pid) == legacyDaemon)
             #expect(try repository.terminalSessionProtocolVersion(sessionID) == nil)
 
+            let wrongIncarnation = ZmxProcessIncarnation(
+                pid: legacyDaemon.pid, startSeconds: legacyDaemon.startSeconds,
+                startMicroseconds: (legacyDaemon.startMicroseconds + 1) % 1_000_000)
+            await #expect(throws: ZmxSessionControlFailure.identityMismatch) {
+                try await ZmxIncompatibleSessionStop.stop(
+                    sessionID: sessionID, directory: harness.zmxDir, expectedIdentity: nil,
+                    expectedDaemon: wrongIncarnation)
+            }
+            #expect(ZmxSessionControl.currentIncarnation(forPID: legacyDaemon.pid) == legacyDaemon)
+
             // Explicit restart operation: real stop, real cold command/replay, real ownership update.
             try await ZmxIncompatibleSessionStop.stop(
-                sessionID: sessionID, directory: harness.zmxDir, expectedIdentity: nil)
+                sessionID: sessionID, directory: harness.zmxDir, expectedIdentity: nil, expectedDaemon: legacyDaemon)
             #expect(ZmxSessionControl.currentIncarnation(forPID: legacyDaemon.pid) == nil)
+            await #expect(throws: ZmxSessionControlFailure.identityMismatch) {
+                try await ZmxIncompatibleSessionStop.stop(
+                    sessionID: sessionID, directory: harness.zmxDir, expectedIdentity: nil, expectedDaemon: legacyDaemon
+                )
+            }
             try repository.recordTerminalSessionProtocolVersion(sessionID, version: ZmxProtocol.version)
             _ = try await harness.spawnColdRestoreSession(plan: fallback)
             let observer = ColdStartObserver()

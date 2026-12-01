@@ -135,7 +135,8 @@ enum PaneContextPopoverDetailProjection {
             activityTime: owner?.activity, contextDisplay: display,
             scopedPresentations: sources.map { .init(source: $0, presentation: snapshot.capture.sources[$0]?.session) })
         let title = PaneContextPresentationRules.displayTitle(
-            raw: input.terminalTitle, agentTitle: input.agentTitle, cwd: input.cwd, shell: input.shellExecutablePath)
+            raw: input.terminalTitle, agentTitle: display?.presentationTitle, cwd: input.cwd,
+            shell: input.shellExecutablePath)
         let information = PaneManagementIdentityCapture.Presentation(
             lines: RepoExplorerPaneRowVariants.informationLines(
                 title: title, note: input.note, agentLine: input.agentLine,

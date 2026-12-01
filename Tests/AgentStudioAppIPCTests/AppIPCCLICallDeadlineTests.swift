@@ -6,13 +6,14 @@ import AgentStudioInfrastructure
 import AgentStudioProgrammaticControl
 import AgentStudioTestHarness
 import Foundation
+import Synchronization
 import Testing
 
 @Suite("App IPC CLI call deadline", .serialized)
 struct AppIPCCLICallDeadlineTests {
     @Test("a CLI call whose reply-read stage passes the call limit reports outcomeUnknown")
     func replyReadDeadlineReportsUnknownOutcome() async throws {
-        let submitted = HeldStep<Data>("system.capabilities request submitted")
+        let submitted = HeldStep<CapabilitiesSubmission>("system.capabilities request submitted")
         let heldReply = HeldStep<Data>("system.capabilities reply held before delivery")
         let driver = ControlledDeadlineDriver()
         defer { driver.close() }
@@ -20,17 +21,21 @@ struct AppIPCCLICallDeadlineTests {
         let observed = try await withLiveServer(
             makeFixture: {
                 try LiveServerFixture(
-                    accessMode: .unsafeDebug,
                     makeConnectionIO: { connection in
                         let live = AppIPCConnectionIO.live(connection)
+                        let wire = Mutex(CapabilitiesRequestCapture())
                         return AppIPCConnectionIO(
                             receive: { limit in
                                 let bytes = try live.receive(limit)
-                                try submitted.arriveBlocking(bytes)
+                                if let request = try wire.withLock({ try $0.receive(bytes) }) {
+                                    try submitted.arriveBlocking(request)
+                                }
                                 return bytes
                             },
                             send: { bytes in
-                                try heldReply.arriveBlocking(bytes)
+                                if wire.withLock({ $0.hasCapabilitiesRequest }) {
+                                    try heldReply.arriveBlocking(bytes)
+                                }
                                 try live.send(bytes)
                             },
                             close: live.close
@@ -45,18 +50,26 @@ struct AppIPCCLICallDeadlineTests {
             body: { fixture in
                 try fixture.server.start()
                 let client = Task {
-                    await runClientCommandLineOffCooperativePool(
+                    defer {
+                        submitted.retire()
+                        heldReply.retire()
+                    }
+                    return await runClientCommandLineOffCooperativePool(
                         arguments: ["system.capabilities"],
                         environment: ["AGENTSTUDIO_IPC_SOCKET": fixture.paths.socketURL.path],
                         correlationId: UUIDv7.generate(), deadlineTiming: driver.timing)
                 }
 
-                let submittedFrame: Data
                 let outcome: ClientCommandLineOutcome
                 do {
-                    submittedFrame = try await submitted.firstArrival()
+                    let request = try await submitted.firstArrival()
+                    try #require(request.methods == ["auth.claimLocalSession", "system.capabilities"])
                     submitted.release()
-                    _ = try await heldReply.firstArrival()
+                    let replyBytes = try await heldReply.firstArrival()
+                    var replyDecoder = NDJSONFrameDecoder(maxFrameBytes: IPCFramePolicy.maximumResponseFrameBytes)
+                    let replyFrame = try #require(replyDecoder.append(replyBytes).first)
+                    let reply = try JSONRPCCodec.decodeDiscoveryResponse(replyFrame)
+                    try #require(reply.id == request.id && reply.error == nil && reply.resultBytes != nil)
                     try await valueFromDedicatedThread {
                         try driver.advance(by: CLIPolicy.ordinaryCallLimit)
                     }
@@ -69,16 +82,34 @@ struct AppIPCCLICallDeadlineTests {
                     throw error
                 }
                 heldReply.release()
-
-                var decoder = NDJSONFrameDecoder(maxFrameBytes: IPCFramePolicy.maximumRequestFrameBytes)
-                let requestFrame = try #require(decoder.append(submittedFrame).first)
-                let request = try JSONRPCCodec.decodeRequest(requestFrame)
-                #expect(request.method == "system.capabilities")
                 return outcome
             }
         )
 
         #expect(observed.exitCode != 0)
         #expect(observed.standardError == "outcomeUnknown\n")
+    }
+}
+
+private struct CapabilitiesSubmission: Sendable {
+    let id: JSONRPCIdentifier
+    let methods: [String]
+}
+
+private struct CapabilitiesRequestCapture {
+    private var decoder = NDJSONFrameDecoder(maxFrameBytes: IPCFramePolicy.maximumRequestFrameBytes)
+    private var methods: [String] = []
+    private(set) var hasCapabilitiesRequest = false
+
+    mutating func receive(_ bytes: Data) throws -> CapabilitiesSubmission? {
+        for frame in try decoder.append(bytes) {
+            let request = try JSONRPCCodec.decodeRequest(frame)
+            methods.append(request.method)
+            if request.method == "system.capabilities", let id = request.id {
+                hasCapabilitiesRequest = true
+                return CapabilitiesSubmission(id: id, methods: methods)
+            }
+        }
+        return nil
     }
 }

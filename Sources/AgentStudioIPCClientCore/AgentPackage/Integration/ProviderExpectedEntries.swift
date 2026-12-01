@@ -6,6 +6,7 @@ package enum ProviderExpectedEntries {
         case .claude: ClaudeCodeHookEvent.allCases.map(\.rawValue)
         case .codex: CodexHookEventName.installedEvents.map(\.rawValue)
         case .cursor: CursorHookEventName.installedEvents.map(\.rawValue)
+        case .agy: AgyHookEventName.allCases.map(\.rawValue)
         }
     }
 
@@ -21,12 +22,13 @@ package enum ProviderExpectedEntries {
                     event == "SessionEnd" || event == "Interrupt" ? 1 : 5, event == "SessionEnd" ? nil : true, .command
                 )
             case .cursor: (timeout, isAsync, typeField) = (nil, nil, .absent)
+            case .agy: (timeout, isAsync, typeField) = (10, nil, .command)
             }
             let command = "\"\(shellQuotedPath(layout.scriptURL.path))\" \(event)"
             return (
                 event,
                 ProviderHookGroup(
-                    matcher: nil,
+                    matcher: layout.provider == .agy && AgyHookEventName.isGrouped(event) ? "*" : nil,
                     handlers: [
                         .command(
                             .init(

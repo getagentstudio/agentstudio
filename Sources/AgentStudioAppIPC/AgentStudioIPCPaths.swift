@@ -14,7 +14,9 @@ public struct AgentStudioIPCPaths: Equatable, Sendable {
     public let socketURL: URL
     public let cliStoreURL: URL
 
-    var metadataDiscoveryURL: URL { socketDirectory.appendingPathComponent("runtime.json") }
+    var metadataDiscoveryURL: URL {
+        AgentStudioDataPathPolicy.ipcRuntimeMetadataURL(ipcDirectory: socketDirectory)
+    }
 
     public init(
         rootDirectory: URL,
@@ -37,13 +39,13 @@ public struct AgentStudioIPCPathResolver: Sendable {
     public init() {}
 
     public func paths(rootDirectory: URL, socketDirectory: URL? = nil) -> AgentStudioIPCPaths {
-        let ipcDirectory = rootDirectory.appendingPathComponent("ipc", isDirectory: true)
+        let ipcDirectory = AgentStudioDataPathPolicy.ipcDirectory(rootDirectory: rootDirectory)
         let resolvedSocketDirectory = socketDirectory ?? ipcDirectory
         return AgentStudioIPCPaths(
             rootDirectory: rootDirectory,
             ipcDirectory: ipcDirectory,
             socketDirectory: resolvedSocketDirectory,
-            metadataURL: ipcDirectory.appendingPathComponent("runtime.json"),
+            metadataURL: AgentStudioDataPathPolicy.ipcRuntimeMetadataURL(ipcDirectory: ipcDirectory),
             socketURL: resolvedSocketDirectory.appendingPathComponent("agentstudio.sock"),
             cliStoreURL: ipcDirectory.appendingPathComponent("cli.sqlite")
         )

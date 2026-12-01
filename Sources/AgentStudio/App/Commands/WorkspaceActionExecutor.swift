@@ -394,6 +394,21 @@ final class WorkspaceActionExecutor {
         return task
     }
 
+    /// An explicit terminal action validates its frozen destination when its
+    /// turn arrives, under the same workspace gesture ordering as native actions.
+    func executeExplicitTerminalAction<Outcome: Sendable>(
+        unavailable: Outcome,
+        operation: @escaping @MainActor (WorkspaceSurfaceCoordinator) async -> Outcome
+    ) async -> Outcome {
+        var outcome = unavailable
+        let task = submitGesture { [coordinator] _ in
+            outcome = await operation(coordinator)
+            return true
+        }
+        _ = await task.value
+        return outcome
+    }
+
     /// Shutdown waits for accepted work; callers must use their own submission for a command result.
     func stopAcceptingCommandsAndDrain() async {
         acceptsWorkspaceCommands = false

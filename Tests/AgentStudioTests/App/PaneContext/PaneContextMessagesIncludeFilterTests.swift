@@ -279,8 +279,18 @@ struct PaneContextMessagesIncludeFilterTests {
             }
             #expect(panel.bounds.height == height)
             let empty = try #require(host.native.find("pane-context.filter-no-loaded") as? NSView)
-            let emptyBounds = viewport.convert(empty.bounds, from: empty)
-            #expect(abs(emptyBounds.midY - viewport.bounds.midY) <= 1 / host.native.window.backingScaleFactor)
+            let emptyScrollView = try #require(empty.enclosingScrollView)
+            let emptyViewport = emptyScrollView.contentView
+            let emptyBounds = emptyViewport.convert(empty.bounds, from: empty)
+            let emptyOffset = emptyBounds.midY - emptyViewport.bounds.midY
+            #expect(
+                abs(emptyOffset) <= 1 / host.native.window.backingScaleFactor,
+                """
+                empty offset: \(emptyOffset), label: \(emptyBounds), panel: \(panel.bounds)
+                same clip: \(emptyViewport === viewport), clip: \(emptyViewport.bounds), old clip: \(viewport.bounds)
+                visible rect: \(emptyScrollView.documentVisibleRect), insets: \(emptyScrollView.contentInsets)
+                presenting scale: \(host.native.window.backingScaleFactor), popover scale: \(empty.window?.backingScaleFactor ?? 0)
+                """)
             try host.native.press(filters[4].identifier)
             try await host.bodyLayoutsPrepared()
             #expect(panel.bounds.height == height)

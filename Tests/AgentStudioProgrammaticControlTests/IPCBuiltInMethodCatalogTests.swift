@@ -5,13 +5,13 @@ import Testing
 
 @Suite("IPC built-in typed method catalog")
 struct IPCBuiltInMethodCatalogTests {
-    @Test("catalog exposes exactly 58 unique static methods in name order")
+    @Test("catalog exposes unique static methods in name order")
     func catalogHasExactStaticSurface() throws {
         let catalog = try makeCatalog(waitMaximum: 9)
         let names = catalog.erasedDescriptors.map(\.metadata.name)
 
         #expect(names == expectedStaticMethodNames)
-        #expect(Set(names).count == 58)
+        #expect(Set(names).count == 64)
         #expect(names == names.sorted())
     }
 
@@ -25,6 +25,26 @@ struct IPCBuiltInMethodCatalogTests {
                 IPCMethodCatalogEntry.self,
                 from: JSONEncoder().encode(descriptor.metadata)
             )
+        }
+    }
+
+    @Test("All guarded terminal and layout methods describe approval failures")
+    func guardedMethodsDocumentApprovalFailures() throws {
+        let catalog = try makeCatalog(waitMaximum: 9)
+        let command = try IPCCommandMethodComposition.compiledExecute()
+        let methods = catalog.erasedDescriptors.map(\.metadata)
+        let errorsByMethod = Dictionary(
+            uniqueKeysWithValues: methods.map { ($0.name, $0.documentedErrors) }
+                + [(command.name, command.documentedErrors)])
+        let guardedMethods = [
+            "terminal.send", "terminal.status", "terminal.snapshot", "terminal.wait",
+            "pane.focus", "pane.split", "pane.close", "drawer.toggle", "drawer.addPane", "command.execute",
+        ]
+        let approvalReasons: Set<String> = ["approvalDenied", "approvalExpired", "outsideGrantScope"]
+
+        for method in guardedMethods {
+            let errors = try #require(errorsByMethod[method])
+            #expect(approvalReasons.isSubset(of: Set(errors.map(\.reason))), "\(method) drops a structured refusal")
         }
     }
 
@@ -48,7 +68,9 @@ struct IPCBuiltInMethodCatalogTests {
         #expect(catalog.systemAndAuth.authStatus.principalAvailability == .preAuthentication)
         #expect(
             catalog.erasedDescriptors.filter { $0.metadata.principalAvailability == .preAuthentication }
-                .map(\.metadata.name).sorted() == ["auth.login", "auth.status", "system.ping"])
+                .map(\.metadata.name).sorted() == [
+                    "auth.claimLocalSession", "auth.login", "auth.status", "system.ping",
+                ])
         #expect(
             catalog.erasedDescriptors.filter { $0.metadata.responseDelivery == .subscription }
                 .map(\.metadata.name) == ["events.subscribe"]
@@ -327,6 +349,9 @@ struct IPCBuiltInMethodCatalogTests {
     /// run in A1: agents reach eligible methods on every channel.
     private var ordinaryMethodNames: Set<String> {
         [
+            "actions.run",
+            "actions.status",
+            "auth.claimLocalSession",
             "auth.login",
             "auth.status",
             "drawer.addPane",
@@ -342,7 +367,9 @@ struct IPCBuiltInMethodCatalogTests {
             "pane.message.changes",
             "pane.message.send",
             "pane.message.withdraw",
+            "pane.restore",
             "pane.snapshot",
+            "pane.start",
             "pane.title.set",
             "pane.writer.claimEpoch",
             "session.event",
@@ -352,6 +379,7 @@ struct IPCBuiltInMethodCatalogTests {
             "system.identify",
             "system.ping",
             "system.version",
+            "tab.list",
             "terminal.send",
             "terminal.snapshot",
             "terminal.status",
@@ -373,11 +401,12 @@ struct IPCBuiltInMethodCatalogTests {
             "terminal.send", "terminal.snapshot", "terminal.status", "terminal.wait",
         ]
         let anyTarget: [String] = [
+            "actions.run", "actions.status", "pane.restore", "pane.start",
             "drawer.browse", "pane.current", "pane.list", "system.identify", "system.ping", "system.version",
-            "window.current", "window.list", "workspace.current", "workspace.list",
+            "tab.list", "window.current", "window.list", "workspace.current", "workspace.list",
         ]
         let established: [String] = [
-            "auth.login", "auth.status", "events.subscribe", "events.unsubscribe",
+            "auth.claimLocalSession", "auth.login", "auth.status", "events.subscribe", "events.unsubscribe",
             "session.event", "session.query", "session.refusal",
             "session.status",
         ]
@@ -391,6 +420,9 @@ struct IPCBuiltInMethodCatalogTests {
 
     private var mutatingMethodNames: Set<String> {
         [
+            "actions.run",
+            "pane.restore",
+            "pane.start",
             "bridge.diff.collapseFile",
             "bridge.diff.expandFile",
             "bridge.diff.load",
@@ -430,6 +462,9 @@ struct IPCBuiltInMethodCatalogTests {
 
     private var expectedStaticMethodNames: [String] {
         [
+            "actions.run",
+            "actions.status",
+            "auth.claimLocalSession",
             "auth.login",
             "auth.status",
             "bridge.diff.collapseFile",
@@ -463,8 +498,10 @@ struct IPCBuiltInMethodCatalogTests {
             "pane.message.changes",
             "pane.message.send",
             "pane.message.withdraw",
+            "pane.restore",
             "pane.snapshot",
             "pane.split",
+            "pane.start",
             "pane.title.set",
             "pane.writer.claimEpoch",
             "session.event",
@@ -476,6 +513,7 @@ struct IPCBuiltInMethodCatalogTests {
             "system.identify",
             "system.ping",
             "system.version",
+            "tab.list",
             "terminal.send",
             "terminal.snapshot",
             "terminal.status",

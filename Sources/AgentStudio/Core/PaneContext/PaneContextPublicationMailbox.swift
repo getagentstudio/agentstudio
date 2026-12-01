@@ -17,6 +17,8 @@ package final class PaneContextPublicationMailbox: Sendable {
         var accepting = true
         var pending: [PaneId: PaneContextPublication] = [:]
         var desired: [PaneId: PaneContextDisplay] = [:]
+        var context: [PaneId: PaneContextDisplay] = [:]
+        var runtimeStatus: [PaneId: PaneRuntimeStatusPresentation] = [:]
         var retired = Set<PaneId>()
         var computed = 0
         var suppressed = 0
@@ -24,14 +26,27 @@ package final class PaneContextPublicationMailbox: Sendable {
 
         mutating func offer(_ display: PaneContextDisplay, for paneId: PaneId) -> Bool {
             guard accepting, !retired.contains(paneId) else { return false }
+            context[paneId] = display
+            return publishCombined(for: paneId)
+        }
+
+        mutating func offerRuntimeStatus(_ status: PaneRuntimeStatusPresentation?, for paneId: PaneId) -> Bool {
+            guard accepting, !retired.contains(paneId), runtimeStatus[paneId] != status else { return false }
+            runtimeStatus[paneId] = status
+            return publishCombined(for: paneId)
+        }
+
+        mutating func publishCombined(for paneId: PaneId) -> Bool {
             computed += 1
+            let status = runtimeStatus[paneId]
+            let display = (context[paneId] ?? status.map { _ in .empty })?.withRuntimeStatus(status)
             guard desired[paneId] != display else {
                 suppressed += 1
                 return false
             }
             desired[paneId] = display
             if pending[paneId] != nil { coalesced += 1 }
-            pending[paneId] = .set(display)
+            pending[paneId] = display.map(PaneContextPublication.set) ?? .remove
             return true
         }
 
@@ -44,6 +59,8 @@ package final class PaneContextPublicationMailbox: Sendable {
         @discardableResult
         mutating func remove(_ paneId: PaneId) -> Bool {
             guard accepting else { return false }
+            context.removeValue(forKey: paneId)
+            runtimeStatus.removeValue(forKey: paneId)
             desired.removeValue(forKey: paneId)
             pending[paneId] = .remove
             return true
@@ -72,6 +89,14 @@ package final class PaneContextPublicationMailbox: Sendable {
         return accepted
     }
 
+    package func offerRuntimeStatus(_ status: PaneRuntimeStatusPresentation?, for paneId: PaneId) {
+        let accepted = state.withLock { mailbox in
+            guard isPresent(paneId) else { return false }
+            return mailbox.offerRuntimeStatus(status, for: paneId)
+        }
+        if accepted { wakeContinuation.yield(()) }
+    }
+
     package func retire(_ paneId: PaneId) {
         let accepted = state.withLock { $0.retire(paneId) }
         if accepted { wakeContinuation.yield(()) }
@@ -90,7 +115,14 @@ package final class PaneContextPublicationMailbox: Sendable {
             let liveDisplays = displays.filter { isPresent($0.key) }
             var changed = false
             let missing = Set(mailbox.desired.keys).subtracting(liveDisplays.keys)
-            for paneId in missing { changed = mailbox.remove(paneId) || changed }
+            for paneId in missing {
+                if isPresent(paneId) {
+                    guard mailbox.context.removeValue(forKey: paneId) != nil else { continue }
+                    changed = mailbox.publishCombined(for: paneId) || changed
+                } else {
+                    changed = mailbox.remove(paneId) || changed
+                }
+            }
             for (paneId, display) in liveDisplays { changed = mailbox.offer(display, for: paneId) || changed }
             return changed
         }
@@ -109,7 +141,7 @@ package final class PaneContextPublicationMailbox: Sendable {
     }
 
     func desiredDisplay(for paneId: PaneId) -> PaneContextDisplay? {
-        state.withLock { $0.desired[paneId] }
+        state.withLock { $0.context[paneId] }
     }
 
     package func close() {

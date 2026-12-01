@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Agent Control, Restore &amp; Sidebar Status — Design Home</title>
+  <link rel="stylesheet" href="https://demistify.getagentstudio.dev/v1/theme.css">
+  <script type="module" src="https://demistify.getagentstudio.dev/v1/runtime.js"></script>
+</head>
+<body>
+  <ex-nav for="content" src="./navigation.json"></ex-nav>
+  <ex-document id="content">
+    <h1>Agent Control, Restore &amp; Sidebar Status</h1>
+
+    <p>Four-document engineering design set for enabling local coding agents (pane-bound, shared Codex <code>app-server</code> threads, background Claude workers, and standalone CLI sessions like <code>agy</code>) to start agent panes and recover terminal panes through Agent Studio's CLI under one consistent pane-independent approval system, with built-in low-overhead restore/resume and unified sidebar status visibility.</p>
+
+    <section id="documents">
+      <h2>Design Documents</h2>
+      <div class="ex-table-scroll"><table>
+        <thead>
+          <tr><th>Document</th><th>Question it answers</th><th>Link</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Requirements</strong></td>
+            <td>Whose needs (<code>U1</code>–<code>U10</code>), priorities, and hard baselines are authorized?</td>
+            <td><a href="requirements.html">requirements.html</a></td>
+          </tr>
+          <tr>
+            <td><strong>Specification</strong></td>
+            <td>Which domain entities (<code>E1</code>–<code>E8</code>), observable obligations (<code>R1</code>–<code>R16</code>), contracts (<code>C1</code>–<code>C5</code>), and proof obligations (<code>V1</code>–<code>V16</code>) must hold?</td>
+            <td><a href="specification.html">specification.html</a></td>
+          </tr>
+          <tr>
+            <td><strong>Program Design</strong></td>
+            <td>Which owners, SwiftPM modules, boundary shapes, call paths, state machines, and proof seams realize the contract?</td>
+            <td><a href="program-design.html">program-design.html</a></td>
+          </tr>
+          <tr>
+            <td><strong>Verification Design</strong></td>
+            <td>How will each requirement be proven at its real boundary, what journeys are needed, and what stays unverified?</td>
+            <td><a href="verification.html">verification.html</a></td>
+          </tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="owner-attention">
+      <h2>Owner Sign-Off Status</h2>
+      <ex-callout title="All current design sign-offs settled (D1–D9)" tone="done" icon="shield-check">
+        <p>The owner approved adding the publication-only <code>AgentApprovalPresentationAtom</code> (<a href="program-design.html#D9">D9</a>) and greenlit independent four-document <code>design-review</code> plus <code>sunclaw</code> preflight for development.</p>
+      </ex-callout>
+    </section>
+
+    <section id="design-items">
+      <h2>Design Items (Ranked)</h2>
+      <p>Author calls and assumptions are ranked highest first (by whose meaning they settle, undo cost, and dependents), followed by settled owner decisions.</p>
+      <div class="ex-table-scroll"><table>
+        <thead>
+          <tr><th>ID</th><th>Kind</th><th>Authority</th><th>Summary</th><th>Home</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>A1</strong></td>
+            <td><code>assumption</code></td>
+            <td><code>author</code></td>
+            <td>Host pane-less approval attention entry and countdown chip in sidebar header reusing <code>AskAnswerForm</code> &amp; Notice styling (<code>no current UI</code>).</td>
+            <td><a href="requirements.html#A1">requirements.html#A1</a></td>
+          </tr>
+          <tr>
+            <td><strong>A4</strong></td>
+            <td><code>assumption</code></td>
+            <td><code>author</code></td>
+            <td>Key CLI-side <code>0600</code> 5-min session token cache for standalone agents on existing session env var or <code>--session-id</code>.</td>
+            <td><a href="program-design.html#A4">program-design.html#A4</a></td>
+          </tr>
+          <tr>
+            <td><strong>A2</strong></td>
+            <td><code>assumption</code></td>
+            <td><code>author</code></td>
+            <td>Default CLI inline-blocking approval wait timeout is <code>120s</code> (configurable up to <code>300s</code>).</td>
+            <td><a href="specification.html#A2">specification.html#A2</a></td>
+          </tr>
+          <tr>
+            <td><strong>A5</strong></td>
+            <td><code>assumption</code></td>
+            <td><code>author</code></td>
+            <td>Standalone two-session host proof fills O1 if isolated debug Router service CLI remains unavailable (recording Router wrapper as unverified).</td>
+            <td><a href="verification.html#A5">verification.html#A5</a></td>
+          </tr>
+          <tr>
+            <td><strong>D9</strong></td>
+            <td><code>decision</code></td>
+            <td><code>owner-accepted</code></td>
+            <td>Approved adding publication-only <code>AgentApprovalPresentationAtom</code> under <code>Core/State/MainActor/Atoms/</code> for sidebar approvals &amp; active 5-min grants.</td>
+            <td><a href="program-design.html#D9">program-design.html#D9</a></td>
+          </tr>
+          <tr>
+            <td><strong>D1</strong></td>
+            <td><code>decision</code></td>
+            <td><code>owner-words</code></td>
+            <td>Zero forks or patches to <code>vendor/ghostty</code> or <code>vendor/zmx</code> without explicit owner approval; track real upstream commits.</td>
+            <td><a href="requirements.html#D1">requirements.html#D1</a></td>
+          </tr>
+          <tr>
+            <td><strong>D2</strong></td>
+            <td><code>decision</code></td>
+            <td><code>owner-words</code></td>
+            <td>Zero continuous PID polling or resource-intensive process scanning for resume detection.</td>
+            <td><a href="requirements.html#D2">requirements.html#D2</a></td>
+          </tr>
+          <tr>
+            <td><strong>D3</strong></td>
+            <td><code>decision</code></td>
+            <td><code>owner-words</code></td>
+            <td>Defer live <code>OSC 7501</code> and <code>OSC 7577</code> until upstream Ghostty exposes them.</td>
+            <td><a href="requirements.html#D3">requirements.html#D3</a></td>
+          </tr>
+          <tr>
+            <td><strong>D4</strong></td>
+            <td><code>decision</code></td>
+            <td><code>owner-words</code></td>
+            <td>Built-in scrollback and resume cover <code>claude</code>, <code>codex</code>, <code>agy</code>, <code>cursor</code>, <code>ssh</code>; exclude <code>nvim</code>.</td>
+            <td><a href="requirements.html#D4">requirements.html#D4</a></td>
+          </tr>
+          <tr>
+            <td><strong>D5</strong></td>
+            <td><code>decision</code></td>
+            <td><code>owner-words</code></td>
+            <td>Higher-risk cross-pane actions (<code>terminal.send</code>, cross-pane readback) join the unified <code>Approve once</code> / <code>Allow for 5 minutes</code> tier.</td>
+            <td><a href="requirements.html#D5">requirements.html#D5</a></td>
+          </tr>
+          <tr>
+            <td><strong>D6</strong></td>
+            <td><code>decision</code></td>
+            <td><code>owner-accepted</code></td>
+            <td><code>Allow for 5 minutes</code> defaults to one workspace, with a whole-app option on the card when actions span workspaces.</td>
+            <td><a href="requirements.html#D6">requirements.html#D6</a></td>
+          </tr>
+          <tr>
+            <td><strong>D7</strong></td>
+            <td><code>decision</code></td>
+            <td><code>owner-accepted</code></td>
+            <td>Guarded CLI calls pause inline awaiting approval (Touch ID style), with optional upfront batch requests.</td>
+            <td><a href="requirements.html#D7">requirements.html#D7</a></td>
+          </tr>
+          <tr>
+            <td><strong>D8</strong></td>
+            <td><code>decision</code></td>
+            <td><code>owner-accepted</code></td>
+            <td>Standalone same-UID local CLI agents may discover read-only and trigger the Approval card (receiving a 5-min session token on click).</td>
+            <td><a href="requirements.html#D8">requirements.html#D8</a></td>
+          </tr>
+        </tbody>
+      </table></div>
+    </section>
+  </ex-document>
+</body>
+</html>

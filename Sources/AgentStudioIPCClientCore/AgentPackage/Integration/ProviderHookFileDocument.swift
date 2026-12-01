@@ -67,6 +67,10 @@ package struct ProviderHookFileDocument: Equatable, Sendable {
     package let provider: AgentPackageProvider
     package private(set) var eventOrder: [String]
     package var groupsByEvent: [String: [ProviderHookGroup]]
+    private var packMetadata: [ProviderHookJSONValue.Member]
+    package var isPackDisabled: Bool {
+        provider == .agy && packMetadata.contains { $0.name == "enabled" && $0.value == .scalar("false") }
+    }
     private var root: ProviderHookJSONValue
 
     package init(provider: AgentPackageProvider, data: Data?, path: String) throws {
@@ -76,14 +80,20 @@ package struct ProviderHookFileDocument: Equatable, Sendable {
                 try data.map(ProviderHookJSONValue.parse)
                 ?? .object(provider == .cursor ? [.init(name: "version", value: .scalar("1"))] : [])
             guard root.members != nil else { throw CocoaError(.propertyListReadCorrupt) }
-            let hooks = root["hooks"] ?? .object([])
+            let hooks = root[Self.hookKey(provider)] ?? .object([])
             guard let events = hooks.members else { throw CocoaError(.propertyListReadCorrupt) }
-            eventOrder = events.map(\.name)
+            var order: [String] = []
+            var metadata: [ProviderHookJSONValue.Member] = []
             groupsByEvent = [:]
             for event in events {
+                if provider == .agy, event.name == "enabled" {
+                    metadata.append(event)
+                    continue
+                }
                 guard let entries = event.value.elements else { throw CocoaError(.propertyListReadCorrupt) }
+                order.append(event.name)
                 groupsByEvent[event.name] = try entries.map { entry in
-                    if provider == .cursor {
+                    if Self.isFlat(provider: provider, event: event.name) {
                         return ProviderHookGroup(
                             matcher: nil,
                             handlers: [try ProviderHookHandler.decode(entry, provider: provider, path: path)],
@@ -100,6 +110,8 @@ package struct ProviderHookFileDocument: Equatable, Sendable {
                         }, preserved: entry)
                 }
             }
+            eventOrder = order
+            packMetadata = metadata
         } catch {
             throw AgentPackageInstallationError.configurationUnreadable(path)
         }
@@ -114,11 +126,27 @@ package struct ProviderHookFileDocument: Equatable, Sendable {
         var result = root
         let events = eventOrder.compactMap { event -> ProviderHookJSONValue.Member? in
             guard let groups = groupsByEvent[event] else { return nil }
-            let values = provider == .cursor ? groups.flatMap { $0.handlers.map(\.json) } : groups.map(\.json)
+            if provider == .agy, groups.isEmpty { return nil }
+            let values =
+                Self.isFlat(provider: provider, event: event)
+                ? groups.flatMap { $0.handlers.map(\.json) } : groups.map(\.json)
             return .init(name: event, value: .array(values))
         }
-        if !events.isEmpty || root["hooks"] != nil { result.set("hooks", to: .object(events)) }
+        let key = Self.hookKey(provider)
+        if provider == .agy {
+            result.set(key, to: events.isEmpty ? nil : .object(packMetadata + events))
+        } else if !events.isEmpty || root[key] != nil {
+            result.set(key, to: .object(events))
+        }
         return result
+    }
+
+    private static func hookKey(_ provider: AgentPackageProvider) -> String {
+        provider == .agy ? "agentstudio" : "hooks"
+    }
+
+    private static func isFlat(provider: AgentPackageProvider, event: String) -> Bool {
+        provider == .cursor || (provider == .agy && !AgyHookEventName.isGrouped(event))
     }
 
     package func encoded() -> Data { Data((json.serialized + "\n").utf8) }

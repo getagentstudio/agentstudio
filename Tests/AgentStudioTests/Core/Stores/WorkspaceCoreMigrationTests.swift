@@ -162,6 +162,7 @@ struct WorkspaceCoreMigrationTests {
                 "018_repository_location_absence",
                 "019_track_zmx_protocol_version",
                 "020_browser_webviews",
+                "021_pane_resume_candidates",
             ]
         )
     }

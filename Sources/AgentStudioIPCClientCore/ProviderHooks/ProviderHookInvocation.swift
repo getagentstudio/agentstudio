@@ -229,6 +229,40 @@ package enum ProviderHookInvocation {
         return 0
     }
 
+    @discardableResult
+    package static func runAgyHook(_ props: Props) -> Int32 {
+        guard let event = AgyHookEventName(rawValue: props.eventName), event != .postInvocation,
+            let configuration = ProviderHookStatusReporting.configuration(environment: props.environment)
+        else { return 0 }
+        let deadline = (props.deadline ?? CallDeadline(limit: CLIPolicy.asyncLifecycleHookLimit))
+            .capped(to: CLIPolicy.asyncLifecycleHookLimit)
+        let payload: AgyHookPayload
+        do {
+            payload = try JSONDecoder().decode(AgyHookPayload.self, from: try props.standardInput())
+        } catch {
+            recordPayloadRefusal(
+                ProviderHookRefusalInvocation.reason(for: error), props: props, configuration: configuration,
+                deadline: deadline)
+            return 0
+        }
+        guard !payload.conversationId.isEmpty else {
+            recordPayloadRefusal(.noSessionId, props: props, configuration: configuration, deadline: deadline)
+            return 0
+        }
+        guard
+            let projected = AgyHookProjection.project(
+                eventName: event, payload: payload, occurrenceId: props.correlationIdProvider())
+        else { return 0 }
+        ProviderHookStatusReporting(
+            environment: props.environment, configuration: configuration, delivery: props.delivery,
+            deadline: deadline, diagnosticSink: props.standardErrorSink, lifecycleWriter: props.lifecycleWriter
+        ).event(
+            .init(
+                handle: "self", provider: projected.provider, event: projected.event,
+                correlationId: props.correlationIdProvider()), reportedAt: props.wallNow())
+        return 0
+    }
+
     private static func recordPayloadRefusal(
         _ reason: IPCSessionRefusalReason, props: Props,
         configuration: AgentStudioIPCClientConfiguration, deadline: CallDeadline

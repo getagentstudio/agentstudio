@@ -37,7 +37,8 @@ package enum AppIPCBuiltInMethodRegistrations {
             + bridgeRegistrations(inputs: inputs)
             + presentationAndEventRegistrations(inputs: inputs)
             + sessionRegistrations(inputs: inputs)
-            + paneContextRegistrations(inputs: inputs)).sorted {
+            + paneContextRegistrations(inputs: inputs)
+            + actionControlRegistrations(inputs: inputs)).sorted {
                 $0.descriptor.metadata.name < $1.descriptor.metadata.name
             }
     }
@@ -61,7 +62,7 @@ enum AppIPCBuiltInRegistrationSupport {
         switch principal.kind {
         case .spawnedPaneAgent(let boundPaneId, _):
             target = .pane(boundPaneId)
-        case .automationClient, .futureMCPClient, .unsafeDebugClient:
+        case .automationClient, .futureMCPClient, .unsafeDebugClient, .sameUIDLocal:
             target = .app
         case .paneClaim:
             throw AppIPCPaneClaimError(reason: .intentRequiresToken)

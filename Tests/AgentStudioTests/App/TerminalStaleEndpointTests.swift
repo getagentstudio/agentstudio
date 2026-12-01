@@ -81,6 +81,8 @@ struct TerminalStaleEndpointTests {
             ipcLifecycle: .testUnavailable, bridgePaneAttendance: BridgePaneAttendanceAtom())
         coordinator.sessionConfig = configuration
         coordinator.terminalRestoreRuntime = TerminalRestoreRuntime(sessionConfiguration: configuration)
+        let scrollbackStore = ScrollbackStore(directoryURL: endpoint.directory.appending(path: "saved"))
+        coordinator.scrollbackStore = scrollbackStore
         do {
             let plan = await TerminalColdRestorePlanBuilder.buildPlan(
                 pane: pane, sessionID: sessionID,
@@ -88,7 +90,7 @@ struct TerminalStaleEndpointTests {
                     zmxExecutablePath: "/usr/bin/true", zmxDirectoryPath: endpoint.directory.path,
                     loginShellPath: "/bin/sh"),
                 repositoryMainFolder: nil,
-                scrollbackStore: ScrollbackStore(directoryURL: endpoint.directory.appending(path: "saved")))
+                scrollbackStore: scrollbackStore)
             _ = await coordinator.mountPreparedTerminalContent(
                 admission: .init(
                     generation: .init(),

@@ -39,6 +39,7 @@ extension IPCSessionEventIdentity: IPCSchemaProviding {
             .optional("elicitationId", description: "Provider elicitation identity when present", schema: .string()),
             .optional("message", description: "Provider prompt summary", schema: .string()),
             .optional("resumeHint", description: "Provider resume command hint", schema: .string()),
+            .optional("cwd", description: "Provider working directory for local attribution", schema: .string()),
             .init(
                 name: "occurrenceId",
                 description: "Provider invocation identity; never used to de-duplicate hook records",

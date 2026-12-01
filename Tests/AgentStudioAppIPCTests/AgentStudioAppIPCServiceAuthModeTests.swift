@@ -7,6 +7,50 @@ import Testing
 
 @Suite("AgentStudio App IPC service auth modes", .serialized)
 struct AgentStudioAppIPCServiceAuthModeTests {
+    @Test(
+        "A tokenless claim preserves configured unsafe access only on the debug channel",
+        arguments: [AgentStudioIPCChannel.debug, .beta, .stable], [IPCAccessMode.unsafeDebug, .agentStudioOnly]
+    )
+    func tokenlessClaimPreservesOnlyConfiguredDebugTransport(
+        channel: AgentStudioIPCChannel, configuredMode: IPCAccessMode
+    ) async throws {
+        try await withLiveServer(
+            makeFixture: { try LiveServerFixture(accessMode: configuredMode, channel: channel) },
+            body: { fixture in
+                try fixture.server.start()
+                let connection = try await connectWithoutBlockingCooperativePool(
+                    socketPath: fixture.paths.socketURL.path)
+                defer { connection.close() }
+                var reader = TestFrameReader()
+
+                let claim = IPCClaimLocalSessionParams(
+                    claim: .init(provider: "codex", sessionId: "transport-claim"), paneToken: nil, sessionToken: nil)
+                try await sendRequestWithoutBlockingCooperativePool(
+                    connection: connection,
+                    request: JSONRPCClientRequest(
+                        id: .number(1), method: "auth.claimLocalSession", params: JSONRPCCodec.encodeJSONValue(claim)))
+                let reply = try await reader.receiveResponseWithoutBlockingMainActor(connection: connection)
+                #expect(reply.id == .number(1))
+                let claimed = try decodeResponseResult(IPCAuthStatusResult.self, from: reply)
+                guard case .authenticated(_, let runtimeId, let mode, let readThrough) = claimed else {
+                    Issue.record("Expected a same-user connection to authenticate")
+                    return
+                }
+                let expectedMode: IPCAccessMode =
+                    channel == .debug && configuredMode == .unsafeDebug
+                    ? .unsafeDebug : .agentStudioOnly
+                #expect(runtimeId == fixture.runtimeId)
+                #expect(mode == expectedMode)
+                #expect(readThrough == nil)
+
+                try await sendRequestWithoutBlockingCooperativePool(
+                    connection: connection, request: connectionContractRequest("auth.status", id: 2))
+                let status = try await reader.receiveResponseWithoutBlockingMainActor(connection: connection)
+                #expect(status.id == .number(2))
+                #expect(try decodeResponseResult(IPCAuthStatusResult.self, from: status) == claimed)
+            })
+    }
+
     @Test("authenticated diagnostic credential invokes a debug-testing method")
     func authenticatedDiagnosticInvokesDebugTestingMethod() async throws {
         let workspaceWindowId = UUIDv7.generate()

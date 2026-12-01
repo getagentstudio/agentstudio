@@ -6,6 +6,8 @@ public struct IPCPrincipal: Equatable, Sendable {
     public let accessMode: IPCAccessMode
     public let kind: IPCPrincipalKind
     public let approvalAuthority: IPCApprovalAuthority
+    package let sessionClaim: IPCSessionClaim?
+    package let sessionGrant: IPCAuthenticatedSessionGrant?
 
     public init(
         principalId: UUID,
@@ -14,11 +16,37 @@ public struct IPCPrincipal: Equatable, Sendable {
         kind: IPCPrincipalKind,
         approvalAuthority: IPCApprovalAuthority
     ) {
+        self.init(
+            principalId: principalId, runtimeId: runtimeId, accessMode: accessMode,
+            kind: kind, approvalAuthority: approvalAuthority, sessionClaim: nil, sessionGrant: nil)
+    }
+
+    package init(
+        principalId: UUID,
+        runtimeId: UUID,
+        accessMode: IPCAccessMode,
+        kind: IPCPrincipalKind,
+        approvalAuthority: IPCApprovalAuthority,
+        sessionClaim: IPCSessionClaim?,
+        sessionGrant: IPCAuthenticatedSessionGrant?
+    ) {
         self.principalId = principalId
         self.runtimeId = runtimeId
         self.accessMode = accessMode
         self.kind = kind
         self.approvalAuthority = approvalAuthority
+        self.sessionClaim = sessionClaim
+        self.sessionGrant = sessionGrant
+    }
+}
+
+package struct IPCAuthenticatedSessionGrant: Equatable, Sendable {
+    package let key: IPCSessionKey
+    package let originPaneId: UUID?
+
+    package init(key: IPCSessionKey, originPaneId: UUID?) {
+        self.key = key
+        self.originPaneId = originPaneId
     }
 }
 
@@ -32,6 +60,7 @@ public enum IPCAccessMode: String, CaseIterable, Codable, Equatable, Sendable {
 
 public enum IPCPrincipalKind: Equatable, Sendable {
     case spawnedPaneAgent(boundPaneId: String, boundWorkspaceId: UUID?)
+    case sameUIDLocal
     case paneClaim(paneId: UUID, workspaceId: UUID)
     case automationClient
     case futureMCPClient

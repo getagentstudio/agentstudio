@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Verification Design — Agent Control, Restore &amp; Sidebar Status</title>
+  <link rel="stylesheet" href="https://demistify.getagentstudio.dev/v1/theme.css">
+  <script type="module" src="https://demistify.getagentstudio.dev/v1/runtime.js"></script>
+</head>
+<body>
+  <ex-nav for="content" src="./navigation.json"></ex-nav>
+  <ex-document id="content">
+    <h1>Verification Design: Agent Control, Restore &amp; Sidebar Status</h1>
+
+    <p>This document plans how each requirement (<a href="requirements.html#U1">U1</a>–<a href="requirements.html#U10">U10</a>) and obligation (<a href="specification.html#R1">R1</a>–<a href="specification.html#R16">R16</a>) will be proven on the delivered build. <strong>Nothing in this document has been observed or run yet</strong>; it defines the exact real-boundary observations, wrong builds that must fail them, existing <code>verify-agentstudio</code> journeys reused, new journeys needed, and unverified limits.</p>
+
+    <section id="proven-by">
+      <h2>Owner View: How We Will Know It Works</h2>
+      <p>Each requirement below states in plain language what will be done, what will be observed, and what remains unverified.</p>
+      <div class="ex-table-scroll"><table>
+        <thead>
+          <tr><th>Requirement</th><th>How it will be proven</th><th>What stays unverified</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><a href="requirements.html#U1">U1</a> Act without caller pane ID (<a href="specification.html#R1">R1</a>, <a href="specification.html#R2">R2</a>)</td>
+            <td>Run two separate sessions on one local host (plus a standalone local CLI caller with no <code>AGENTSTUDIO_PANE_TOKEN</code>) against an isolated debug app: verify read-only discovery works with no pane ID, approving Session 1 executes Session 1's action and follow-up, and Session 2 is still prompted.</td>
+            <td>Remote multi-host/SSH clients (out of scope); production Router service wrapper until an isolated debug Router launch route is exercised (standalone two-session proof explicitly records any Router-wrapper residual).</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U2">U2</a> Start panes with agents &amp; commands (<a href="specification.html#R4">R4</a>)</td>
+            <td>Approve a CLI <code>pane.start</code> call targeting a chosen workspace/tab and <code>cwd</code> with an agent/command, and observe the new mounted terminal pane executing that command in that directory and returning its durable pane ID; verify an invalid directory leaves zero new panes.</td>
+            <td>Paid live LLM provider turns inside the started pane (proving launch/process presence and shell handoff without requiring live API billing).</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U3">U3</a> Consistent action classification (<a href="specification.html#R2">R2</a>, <a href="specification.html#R3">R3</a>)</td>
+            <td>Call representative <code>direct</code>, <code>approval-required</code> (including cross-pane <code>terminal.send</code> and <code>terminal.snapshot</code> across pane-bound and pane-less callers), and <code>refused</code> (debug-only / self-close) methods against the live authorization service and socket, confirming <code>refused</code> stays blocked even under an active 5-minute grant.</td>
+            <td>Future newly added <code>AppCommand</code> verbs outside this cycle's catalog (guarded structurally by exhaustive Swift enum switches).</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U4">U4</a> Inline approval &amp; 5-minute grant (<a href="specification.html#R5">R5</a>, <a href="specification.html#R6">R6</a>, <a href="specification.html#R7">R7</a>)</td>
+            <td>Run a guarded CLI call from a pane-less session, watch it pause while the Approval card appears, click <code>Allow for 5 minutes</code> (workspace scope), confirm the call runs, run a brand-new CLI process for a follow-up in the same workspace with zero prompt, confirm a second workspace prompts, and confirm expiry/<code>Revoke</code> immediately stops further calls while an in-flight call finishes.</td>
+            <td>Clock drift across macOS sleep/wake cycles beyond monotonic clock tests.</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U5">U5</a> Truthful per-action receipts &amp; Notices (<a href="specification.html#R8">R8</a>, <a href="specification.html#R12">R12</a>)</td>
+            <td>Submit a 4-step batch where step 3 depends on step 2, mutate step 2's target before clicking Approve, and observe that step 1 applies, step 2 reports <code>skippedStale</code>, step 3 reports <code>dependencySkipped</code>, step 4 (independent) applies, and both the CLI receipt and UI completion Notice match those exact outcomes.</td>
+            <td>Crash mid-dispatch inside a single external OS call (reported honestly as <code>uncertain</code>).</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U6">U6</a> Consistent <code>zmx</code> restore &amp; remembered scrollback (<a href="specification.html#R9">R9</a>, <a href="specification.html#R10">R10</a>)</td>
+            <td>Prepare a disposable workspace with a live <code>0.8.1</code> incompatible daemon, a stale socket with saved nonce lines, and a compatible <code>v1</code> pane; launch the debug build, confirm <code>v1</code> warm-reattaches, stale socket cold-restores with exact nonce lines + marker + live input, and restarting the live pane preserves scrollback (and never overwrites valid scrollback when a live capture fails).</td>
+            <td>The owner's separate work machine incident until reproduced on that host's exact saved state.</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U7">U7</a> Built-in resume for 5 tools with zero polling &amp; zero CPU/MainActor impact (<a href="specification.html#R11">R11</a>, <a href="specification.html#R13">R13</a>)</td>
+            <td>Verify the allowlisted detection rule table across <code>claude</code>, <code>codex</code>, <code>agy</code>, <code>cursor</code>, <code>ssh</code> (and rejections for <code>nvim</code>, <code>rm</code>, and cleanly exited tools), confirm cold restore relaunches a fixture tool after scrollback replay, and run Observation <strong>O3</strong> proving zero new timers, zero MainActor non-publication work, ~0% idle CPU/wakeup delta over 60s (20 panes, before vs. after), &lt; 2 ms/pane p95 off-main snapshot cost, and zero MainActor stalls or memory growth under CLI/grant load.</td>
+            <td>Interactive thread switches made inside an unmanaged TUI after initial launch (explicitly deferred to future upstream <code>OSC 7577</code>); hard OS crash within &lt; 5 minutes of starting an unhooked tool.</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U8">U8</a> Agent-driven pane recovery via CLI (<a href="specification.html#R12">R12</a>)</td>
+            <td>From a pane-less session, discover a stale pane and a live incompatible pane, approve the card disclosing the live-daemon stop, execute CLI restore, and verify both CLI receipts and visible terminal pixels show restored scrollback and usable shells.</td>
+            <td>Simultaneous user manual Restart click racing a CLI restore on a second Mac (serialized locally per pane ID).</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U9">U9</a> Sidebar approval &amp; active-grant visibility (<a href="specification.html#R14">R14</a>)</td>
+            <td>Trigger a guarded CLI call from a pane-less session on the debug app, capture the sidebar showing the workspace attention entry, click it to capture the native Approval popover, click <code>Allow for 5 minutes</code> to capture the active countdown chip with <code>Revoke</code>, and click <code>Revoke</code> to confirm removal and subsequent refusal.</td>
+            <td>Accessibility VoiceOver narration beyond AX identifier checks.</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U10">U10</a> CLI-started &amp; restore states in sidebar (<a href="specification.html#R15">R15</a>)</td>
+            <td>Start an agent pane via CLI and drive a pane through incompatible-daemon → restoring → healthy states; capture both the sidebar Panes row and <code>⌘R</code> card confirming truthful status transitions and clean reconciliation when hooks arrive.</td>
+            <td>Unverified third-party TUI status protocols (<code>OSC 7501</code> deferred per <a href="requirements.html#D3">D3</a>).</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#D1">D1</a> Upstream-only vendor baseline (<a href="specification.html#R16">R16</a>)</td>
+            <td>Check <code>git submodule status</code> and diffs for <code>vendor/ghostty</code> and <code>vendor/zmx</code> plus full <code>mise run test</code> pass against clean upstream pins.</td>
+            <td>Future upstream Ghostty releases beyond the pinned commit.</td>
+          </tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="shared-observations">
+      <h2>Shared Planned Observation Paths</h2>
+      <p>Rather than launching separate apps for every obligation, related end-to-end obligations share three concrete observation paths against an isolated debug build (<code>com.agentstudio.app.debug.d&lt;code&gt;</code> launched via existing <code>verify-agentstudio</code> <strong>J1</strong>):</p>
+
+      <ex-mermaid id="obs-agent-control" label="Planned Observation O1: Pane-less two-session CLI approval, pane start, and sidebar UI"><script type="text/plain">
+flowchart LR
+  Launch["J1 isolated debug app<br/>(2 workspaces, disposable panes)"] --> Disc["Session A (no pane token)<br/>runs discovery"]
+  Disc --> Guard["Session A runs guarded<br/>pane.start / pane.restore"]
+  Guard --> Sidebar["Observe sidebar attention row<br/>+ open native Approval popover"]
+  Sidebar --> Click["Owner clicks Allow 5 min<br/>(Workspace 1)"]
+  Click --> Follow["New CLI process (Session A)<br/>runs follow-up in Workspace 1 (0 prompt)"]
+  Click --> Sibling["Session B (same host) &amp; Session A<br/>on Workspace 2 both prompt"]
+  Click --> Revoke["Observe countdown chip -&gt; click Revoke<br/>-&gt; next Session A call blocked"]
+      </script></ex-mermaid>
+      <p><strong>O1 decides:</strong> <a href="specification.html#R1">R1</a>, <a href="specification.html#R2">R2</a>, <a href="specification.html#R4">R4</a>, <a href="specification.html#R5">R5</a>, <a href="specification.html#R6">R6</a>, <a href="specification.html#R7">R7</a>, <a href="specification.html#R8">R8</a>, <a href="specification.html#R12">R12</a>, <a href="specification.html#R14">R14</a>, <a href="specification.html#R15">R15</a>. A build that wipes grants on socket close, shares authority across sibling threads, skips target recheck, or hides pane-less approvals from the sidebar fails O1.</p>
+
+      <ex-mermaid id="obs-restore-matrix" label="Planned Observation O2: Multi-pane zmx 0.8.1 -&gt; v1 restore, scrollback, and resume matrix"><script type="text/plain">
+flowchart LR
+  Seed["Seed 3 disposable panes:<br/>P1 live 0.8.1 + nonce<br/>P2 stale socket + nonce<br/>P3 live v1 control + nonce"] --> Boot["Launch debug build (v1.0.0)"]
+  Boot --> CheckWarm["P3 warm-reattaches<br/>(no restore marker)"]
+  Boot --> CheckStale["P2 cold-restores automatically<br/>(same ID, exact nonce, marker, shell input)"]
+  Boot --> CheckIncomp["P1 shows incompatible state<br/>in sidebar &amp; ⌘R card"]
+  CheckIncomp --> Restart["Restart P1 (UI or approved CLI)<br/>snapshot preserved -&gt; cold restore -&gt; tool resumes"]
+      </script></ex-mermaid>
+      <p><strong>O2 decides:</strong> <a href="specification.html#R9">R9</a>, <a href="specification.html#R10">R10</a>, <a href="specification.html#R11">R11</a>, <a href="specification.html#R12">R12</a>, <a href="specification.html#R15">R15</a>. Builds on existing <code>verify-agentstudio</code> journeys <strong>J3</strong> (<code>references/cold-restore.md</code>) and <strong>J13</strong> (<code>references/terminal-journeys.md</code>).</p>
+
+      <ex-mermaid id="obs-resource-budget" label="Planned Observation O3: Idle CPU, wakeups, snapshot cost, MainActor stalls, and memory proof"><script type="text/plain">
+flowchart LR
+  Static["A. Architecture lint &amp; source check<br/>(0 new timers, 0 proc_listallpids,<br/>0 MainActor I/O or syscalls)"] --> Idle["B. 60s Idle Baseline vs. Branch<br/>(20 open panes; proc_pid_rusage<br/>CPU time &amp; idle wakeups)"]
+  Idle --> Pass["C. 20-Pane Snapshot Pass &amp; Quit<br/>(ScrollbackPerformanceRecording:<br/>&lt; 2 ms/pane p95 off-main, 0 ms MainActor)"]
+  Pass --> Load["D. CLI Burst + Active 5-Min Grant<br/>(verify-sidebar-performance-workload,<br/>InteractionPerformanceProbe, MemorySampler, perf:report)"]
+      </script></ex-mermaid>
+      <p><strong>O3 decides:</strong> <a href="specification.html#R13">R13</a> (and performance aspects of <a href="specification.html#R14">R14</a>). A build that adds a background PID-polling timer, runs syscalls or IPC auth on MainActor, ticks a 1-second MainActor countdown timer updating an atom, or leaks session/grant memory after revoke/disconnect fails O3.</p>
+
+      <aside class="design-item" id="A5" data-design-item="assumption" data-authority="author">
+        <p>The two-session trial in O1 can run with a standalone two-session harness on one local host process if the installed <code>agent-collaboration</code> CLI still lacks an isolated debug Router service launcher (as recorded in <code>verify-agentstudio/references/agent-setups.md</code>); if standalone is used, the Router wrapper stays explicitly labelled unverified.</p>
+        <p>Depends on it: <a href="#coverage">O1 coverage row for U1/R1</a>.</p>
+      </aside>
+    </section>
+
+    <section id="coverage">
+      <h2>Verification Coverage Rows</h2>
+      <div class="ex-table-scroll"><table>
+        <thead>
+          <tr><th>Requirement (U &amp; R)</th><th>Program Design seam</th><th>Observation &amp; evidence class</th><th>Target &amp; journey (lifetime)</th><th>Passing condition &amp; wrong build that fails</th><th>Reuses</th><th>Unverified limits</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><a href="requirements.html#U1">U1</a>: <a href="specification.html#R1">R1</a>, <a href="specification.html#R2">R2</a></td>
+            <td><code>AgentStudioIPCPrincipalRegistry</code> + <code>AgentStudioIPCQueryAdapter</code> over Unix socket</td>
+            <td><strong>O1</strong> (CLI transcript + socket integration + UID negative test)</td>
+            <td>Isolated debug app + bundled CLI on macOS 26. <code>needed: agent-session-control</code> (drives pane-less discovery, two-session approval isolation, and follow-up CLI process; reads CLI output &amp; target pane state). <strong>Lifetime:</strong> <code>lasting</code>.</td>
+            <td>Standalone same-UID caller lists workspaces/panes with no secrets; in BOTH (a) two pane-less sessions on one host and (b) two sibling sessions inheriting the exact same <code>AGENTSTUDIO_PANE_TOKEN</code> with distinct session IDs, approving Session A allows Session A's follow-up while Session B still blocks (and anonymous shells with no session ID use explicit token handoff with no shared wildcard cache). Fails if auth requires <code>AGENTSTUDIO_PANE_TOKEN</code>, shares grants by <code>paneId</code> or PID, or writes a wildcard cache.</td>
+            <td>none (existing IPC tests only exercise pane-bound or debug-escrow principals)</td>
+            <td>Router wrapper launch if isolated debug Router CLI route remains absent (<a href="#A5">A5</a>); remote hosts.</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U2">U2</a>: <a href="specification.html#R4">R4</a></td>
+            <td><code>AgentStudioIPCLayoutAdapter.startPane</code> → <code>WorkspaceSurfaceCoordinator</code></td>
+            <td><strong>O1</strong> (CLI transcript + live pane/process readback)</td>
+            <td>Isolated debug app + bundled CLI. Shared <code>needed: agent-session-control</code> journey. <strong>Lifetime:</strong> <code>lasting</code>.</td>
+            <td>Approved <code>pane.start</code> creates pane in named workspace/tab running requested command in target <code>cwd</code> and returns its durable ID; invalid <code>cwd</code> returns refusal with zero new panes. Fails if pane opens bare shell or creates orphan pane on error.</td>
+            <td>none</td>
+            <td>Live paid provider model turns inside launched agent.</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U3">U3</a>: <a href="specification.html#R2">R2</a>, <a href="specification.html#R3">R3</a></td>
+            <td><code>AuthorizationService.authorize</code> + <code>AppIPCMethodRegistry</code></td>
+            <td>Automated behavior (focused Swift Testing matrix across all 3 tiers) + O1 spot check</td>
+            <td><code>AgentStudioAppIPC</code> module + debug app socket at delivered commit. Journey: <code>none</code> (covered by focused test + O1).</td>
+            <td>Direct verbs execute with zero prompt; every <code>approval-required</code> verb (including cross-pane <code>terminal.send</code> and <code>terminal.snapshot</code> across pane-bound and pane-less callers) gates on approval/<code>E5</code>; <code>refused</code> verbs reject even with active whole-app <code>E5</code>. Fails if <code>AppIPCPaneAgentAuthorization</code> still bypasses <code>GrantLedger</code> or admits <code>window.render</code>.</td>
+            <td>none (existing authorization tests assert old <code>.notYetAllowed</code> bypass)</td>
+            <td>Unregistered future methods (guarded by exhaustive Swift enum).</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U4">U4</a>: <a href="specification.html#R5">R5</a>, <a href="specification.html#R6">R6</a>, <a href="specification.html#R7">R7</a></td>
+            <td><code>ActionApprovalBroker</code> + <code>GrantLedger</code> (injected <code>Clock</code>) + CLI blocking exchange</td>
+            <td>Automated behavior (deterministic clock expiry/revocation/idempotency tests) + <strong>O1</strong> (real blocking CLI across separate processes)</td>
+            <td><code>AgentStudioAppIPC</code> + isolated debug app + bundled CLI. Shared <code>needed: agent-session-control</code> journey. <strong>Lifetime:</strong> <code>lasting</code>.</td>
+            <td>Guarded CLI blocks until UI click; <code>Deny</code>/timeout runs 0 actions; <code>Allow 5 min</code> lets a brand-new CLI process run follow-up in Workspace 1 with 0 prompts while Workspace 2 prompts; 300s expiry or <code>Revoke</code> stops next call while in-flight call finishes. Fails if grants wipe on disconnect or clock starts before click.</td>
+            <td>none</td>
+            <td>Wall-clock skew across OS sleep/hibernation.</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U5">U5</a>: <a href="specification.html#R8">R8</a>, <a href="specification.html#R12">R12</a></td>
+            <td><code>ActionApprovalBroker.executeApprovedBatch</code> + <code>AgentStudioIPCHumanApprovalPort</code> Notice publication</td>
+            <td>Automated integration + <strong>O1</strong> batch target-drift &amp; dependency-skip check</td>
+            <td>Isolated debug app + bundled CLI. Shared <code>needed: agent-session-control</code> journey. <strong>Lifetime:</strong> <code>lasting</code>.</td>
+            <td>In a 4-step batch where step 2 mutates before Approve and step 3 has <code>dependsOnStep: 2</code> while step 4 is independent: step 1 reports <code>applied</code>, step 2 reports <code>skippedStale</code>, step 3 reports <code>dependencySkipped</code>, step 4 reports <code>applied</code>, and both CLI receipt JSON and UI completion Notice match those exact outcomes (plus per-pane restore/scrollback flags for <code>R12</code>). Fails if stale target is mutated, dependent step 3 runs, or receipt claims blanket success.</td>
+            <td>none</td>
+            <td>Power-loss interruption mid-action.</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U6">U6</a>: <a href="specification.html#R9">R9</a>, <a href="specification.html#R10">R10</a></td>
+            <td><code>TerminalRestoreRuntime</code> + <code>ScrollbackSnapshotter</code> + <code>ScrollbackStore</code></td>
+            <td><strong>O2</strong> (live multi-pane restore + visual/output inspection) + focused <code>ScrollbackStore</code> failure-preservation test</td>
+            <td>Isolated debug app on macOS 26. Existing <code>verify-agentstudio</code> <strong>J3</strong> (<code>references/cold-restore.md</code>) + <strong>J13</strong> (<code>references/terminal-journeys.md</code>), extended with live incompatible <code>0.8.1</code> daemon case (<code>needed: extend J3</code>). <strong>Lifetime:</strong> <code>lasting</code>.</td>
+            <td>Warm <code>v1</code> pane reattaches with no restore marker; stale socket cold-restores with same pane ID, exact saved nonce lines, marker, and live input; restarting live pane preserves scrollback even when live capture fails. Fails if scrollback is clobbered with empty bytes or pane ID changes.</td>
+            <td>Reuses <code>verify-agentstudio</code> J3 &amp; J13 drivers and existing <code>ScrollbackStore</code> unit suite</td>
+            <td>Owner's separate work machine saved state until reproduced there.</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U7">U7</a>: <a href="specification.html#R11">R11</a>, <a href="specification.html#R13">R13</a></td>
+            <td><code>PaneResumeDetector</code> + <code>PaneResumeCandidateStore</code> + <code>TerminalColdRestorePlanBuilder</code> + <code>ScrollbackSnapshotter</code> + <code>GrantLedger</code> + <code>AgentApprovalPresentationAtom</code></td>
+            <td>Automated behavior (rule table including 2-hop <code>wrapperPid → shellPid</code> and <code>node</code>-wrapped <code>cursor-agent</code> + negative security cases) + <strong>O3</strong> (static/lint + 60s idle <code>proc_pid_rusage</code> before-vs-after + <code>ScrollbackPerformanceRecording</code> + <code>AgentStudioInteractionPerformanceProbe</code> + <code>AgentStudioProcessMemorySampler</code> + <code>perf:report</code>) + <strong>O2</strong> cold relaunch check</td>
+            <td><code>AgentStudioTerminal</code> module + isolated debug app (base <code>d77e97bb3</code> vs. branch). Journeys: <strong>O2</strong> (<code>needed: extend J3</code>, <code>lasting</code>) + <strong>O3</strong> (<code>needed: resource-and-mainactor-proof</code>, <code>lasting</code> — drives 20-pane 60s idle sample, 20-pane snapshot pass, and 50-call CLI + active-grant burst).</td>
+            <td>All 5 allowlisted tools (<code>claude</code>, <code>codex</code>, <code>agy</code>, <code>cursor</code> including <code>node</code>-wrapped <code>cursor-agent</code>, <code>ssh</code>) produce safe resume <code>argv</code> via 2-hop <code>wrapperPid → shellPid → child</code> and relaunch on cold restore; <code>nvim</code>, <code>rm</code>, unsafe args, and cleanly exited tools produce <code>nil</code>; zero new polling timers / zero <code>proc_listallpids</code> / zero MainActor syscalls or 1s atom timers; ~0% idle CPU &amp; 0 extra wakeups/sec over 60s (20 panes); snapshot detection &lt; 2 ms/pane p95 off-main (0 ms MainActor) within the existing <code>captureForQuit</code> budget; &lt; 1 ms MainActor publication, 0 stalls &gt; 16 ms, and 0 memory growth post-revoke. Fails if any polling timer, 1-hop <code>wrapperPid</code> miss, MainActor syscall/I/O, 1s atom tick, or idle CPU/memory regression exists.</td>
+            <td>Reuses <code>Tools/AgentStudioArchitectureLint</code>, <code>verify-sidebar-performance-workload</code>, <code>ScrollbackPerformanceRecording</code>, <code>AgentStudioInteractionPerformanceProbe</code>, <code>AgentStudioProcessMemorySampler</code>, and <code>mise run perf:report</code></td>
+            <td>Interactive post-launch thread switches (deferred to upstream <code>OSC 7577</code>); crash within &lt; 5 min of launching an unhooked tool; battery draw across 8-hour unplug windows beyond 60s wakeup/CPU delta.</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U8">U8</a>: <a href="specification.html#R12">R12</a></td>
+            <td><code>AgentStudioIPCRecoveryAdapter</code> + <code>ActionApprovalBroker</code></td>
+            <td><strong>O1</strong> + <strong>O2</strong> combined CLI recovery observation</td>
+            <td>Isolated debug app + bundled CLI. Shared <code>needed: agent-session-control</code> journey. <strong>Lifetime:</strong> <code>lasting</code>.</td>
+            <td>Pane-less session discovers stale + live incompatible panes, card discloses live-daemon stop, CLI restore recovers both panes and returns accurate <code>scrollbackReplayed</code> and <code>resumedTool</code> flags matching visible terminal state. Fails if live daemon stops without disclosure or CLI reports <code>scrollbackReplayed: true</code> when output is missing.</td>
+            <td>none</td>
+            <td>Concurrent manual UI Restart racing CLI restore across separate hosts.</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U9">U9</a>: <a href="specification.html#R14">R14</a></td>
+            <td><code>AgentStudioIPCHumanApprovalPort</code> → <code>AgentApprovalPresentationAtom</code> + <code>GrantLedger</code> single-shot expiry wake + Sidebar Approval popover &amp; grant chip</td>
+            <td><strong>O1</strong> visual &amp; interaction evidence (<code>window.render</code> + native popover capture via <code>pane-chrome.sh</code>) + injected-clock natural expiry test</td>
+            <td>Isolated debug app on macOS 26. Extends <code>verify-agentstudio</code> <strong>J8</strong> / <strong>J9</strong> via <code>needed: sidebar-agent-approvals</code>. <strong>Lifetime:</strong> <code>lasting</code>.</td>
+            <td>Pending pane-less approval renders attention row in sidebar; clicking opens native Approval popover with requester, scope, and buttons; approving shows live countdown chip with <code>Revoke</code>; both clicking <code>Revoke</code> and natural expiry at <code>expiresAt</code> remove the chip cleanly (never counting up past <code>0:00</code>) and stop the next guarded call. Fails if approval requires an own pane, popover is blank, or expired chip stays mounted.</td>
+            <td>Reuses <code>window-frame.sh</code> and <code>pane-chrome.sh</code> capture drivers</td>
+            <td>VoiceOver screen-reader audio verification.</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#U10">U10</a>: <a href="specification.html#R15">R15</a></td>
+            <td><code>PaneStatusReconciliationProjector</code> → <code>PaneContextPresentationAtom</code></td>
+            <td><strong>O1</strong> + <strong>O2</strong> visual evidence (sidebar Panes row + <code>⌘R</code> card captures)</td>
+            <td>Isolated debug app on macOS 26. Extends <code>verify-agentstudio</code> <strong>J5</strong> (<code>pane-card.md</code>) and <strong>J8</strong> (<code>sidebar-context.md</code>). <strong>Lifetime:</strong> <code>lasting</code>.</td>
+            <td>CLI-started pane shows launched agent identity immediately in sidebar row and <code>⌘R</code> card and reconciles cleanly when hooks arrive; incompatible/restoring/failed states paint accurately and clear on healthy shell. Fails if row stays blank until hook or gets stuck in <code>Restoring</code>.</td>
+            <td>Reuses <code>verify-agentstudio</code> J5 &amp; J8 drivers</td>
+            <td><code>OSC 7501</code> status from non-hook TUIs (deferred per <a href="requirements.html#D3">D3</a>).</td>
+          </tr>
+          <tr>
+            <td><a href="requirements.html#D1">D1</a>: <a href="specification.html#R16">R16</a></td>
+            <td>Git submodule pins + full repo test suite</td>
+            <td>Structural check + full automated release gate</td>
+            <td>Repository HEAD at delivery commit. Journey: <code>none</code>.</td>
+            <td><code>vendor/ghostty</code> and <code>vendor/zmx</code> resolve to clean upstream commits with empty diffs and <code>mise run test</code> exits 0. Fails if any local vendor patch or non-upstream commit exists.</td>
+            <td>Reuses existing <code>mise run test</code> gate</td>
+            <td>Upstream behavior changes after the pinned commit.</td>
+          </tr>
+        </tbody>
+      </table></div>
+
+      <h3>Needed Lasting Journeys Summary</h3>
+      <ul>
+        <li><strong><code>agent-session-control</code> (<code>lasting</code>):</strong> Drives pane-less discovery, two-session approval isolation on one host, <code>pane.start</code>, <code>pane.restore</code>, inline blocking, follow-up CLI process reuse, 4-step batch target-drift + dependency skip, and workspace boundary check; reads CLI JSON receipts and real pane/terminal state.</li>
+        <li><strong><code>extend J3</code> (<code>lasting</code>):</strong> Extends existing <code>verify-agentstudio</code> J3 (<code>cold-restore.md</code>) with a live incompatible <code>0.8.1</code> daemon restart case, a failed-capture snapshot-preservation check, and one allowlisted tool cold-relaunch check.</li>
+        <li><strong><code>sidebar-agent-approvals</code> (<code>lasting</code>):</strong> Extends <code>verify-agentstudio</code> J8/J9 to drive and capture the sidebar workspace attention row, native Approval popover, active 5-minute countdown chip, natural expiry removal, and one-click <code>Revoke</code>.</li>
+        <li><strong><code>resource-and-mainactor-proof</code> (<code>lasting</code>):</strong> Drives the 20-pane 60s idle <code>proc_pid_rusage</code> baseline-vs-branch check, 20-pane <code>ScrollbackSnapshotter</code> pass, and 50-call CLI + active-grant burst through <code>verify-sidebar-performance-workload</code>, <code>AgentStudioInteractionPerformanceProbe</code>, <code>AgentStudioProcessMemorySampler</code>, and <code>mise run perf:report</code>.</li>
+      </ul>
+    </section>
+  </ex-document>
+</body>
+</html>

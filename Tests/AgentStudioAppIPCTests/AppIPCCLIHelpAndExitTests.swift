@@ -27,7 +27,7 @@ struct AppIPCCLIHelpAndExitTests {
         #expect(!text.contains(recordedCLILiveCommandID.rawValue))
         #expect(
             text.components(separatedBy: "\n").contains(
-                "  agentstudio package install|snippet|status|uninstall claude|codex|cursor [OPTIONS]  (provider hooks and skill; see agentstudio package --help)"
+                "  agentstudio package install|snippet|status|uninstall claude|codex|cursor|agy [OPTIONS]  (provider hooks and skill; see agentstudio package --help)"
             ))
     }
 
@@ -59,11 +59,13 @@ struct AppIPCCLIHelpAndExitTests {
             auth.login — Authenticate this connection with the owning runtime credential.
             Usage: agentstudio auth.login
                    agentstudio auth.login --stdin
-            agentstudio auth.login uses the resolved credential: the pane's inherited token, or a raw token from agentstudio --token-stdin auth.login.
+            agentstudio auth.login uses the resolved session or pane credential. Supply a raw token with agentstudio --token-stdin auth.login.
             agentstudio auth.login --stdin reads the JSON parameter object from standard input.
             --token-stdin and --stdin can't be combined.
             JSON fields:
               token (required) — Bearer credential supplied by the owning runtime
+              claim (optional) — Caller-supplied local session context
+              paneToken (optional) — Optional inherited pane credential
             """
         #expect(output.exitCode == 0)
         #expect(output.standardError.isEmpty)

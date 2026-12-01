@@ -263,6 +263,21 @@ struct TestFrameReader {
     }
 }
 
+extension TestFrameReader {
+    mutating func receiveApprovalProgress(connection: UnixSocketConnection) async throws -> IPCActionApprovalPending {
+        let frame = try await receiveFrameWithoutBlockingCooperativePool(connection: connection)
+        let frameJSON = try JSONDecoder().decode(JSONValue.self, from: Data(frame.utf8))
+        let isPendingEvent =
+            if case .object(let fields) = frameJSON {
+                fields["method"] == .string(IPCActionApprovalPending.methodName) && fields["id"] == nil
+            } else { false }
+        try #require(isPendingEvent, "Expected approval progress, received \(frame)")
+        let event = try JSONRPCCodec.decodeRequest(frame, maxBytes: 65_536)
+        let payload = try #require(event.params)
+        return try JSONDecoder().decode(IPCActionApprovalPending.self, from: JSONEncoder().encode(payload))
+    }
+}
+
 /// `AgentStudioIPCClient` is synchronous: every call sends a frame and then
 /// blocks in `UnixSocketConnection.receive` until the app answers. From a test
 /// body that block lands on the cooperative executor, which is where the
@@ -292,26 +307,6 @@ func sendRequestWithoutBlockingCooperativePool(
 ) async throws -> JSONRPCResponseMessage {
     try await withoutBlockingCooperativePool {
         try sendRequest(socketPath: socketPath, request: request, observeIO: observeIO)
-    }
-}
-
-/// Reads one request inside a `UnixSocketListener.start` handler.
-///
-/// This blocking receive is correct where it is used: the listener invokes its
-/// handler on its own serial dispatch queue, never on the cooperative executor,
-/// so parking here costs a libdispatch thread rather than one the IPC server
-/// needs. It lives in this file so the blocking primitive stays in the handful
-/// of allowlisted places the lint rule knows about.
-func receiveListenerHandlerRequest(
-    connection: UnixSocketConnection,
-    decoder: inout NDJSONFrameDecoder
-) throws -> JSONRPCRequest {
-    while true {
-        let data = try connection.receive(maxBytes: 4096)
-        let frames = try decoder.append(data)
-        if let frame = frames.first {
-            return try JSONRPCCodec.decodeRequest(frame)
-        }
     }
 }
 

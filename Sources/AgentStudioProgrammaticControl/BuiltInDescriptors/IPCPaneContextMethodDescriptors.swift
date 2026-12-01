@@ -320,14 +320,19 @@ package struct IPCPaneContextMethodDescriptors: Sendable {
     private static var errors: [IPCMethodErrorCase] {
         [
             "unauthorized", "notOwnPane", "bindingRequired", "conflict", "paneGone", "notSender", "noticeAlreadyRead",
-            "tooLarge",
+            "tooLarge", "remotePaneRequired",
             "invalidField", "stale", "sourceNotInView", "unavailable", "internalError", "connectionBusy",
         ].map {
-            IPCMethodErrorCase(
-                reason: $0,
-                description: $0 == "notOwnPane"
-                    ? "Pane agents must use handle: self; another handle is refused without effects."
-                    : "Typed pane context refusal: \($0).")
+            let description =
+                switch $0 {
+                case "notOwnPane":
+                    "Use handle: self for a pane credential. Verified local remote Codex may target a live remote pane."
+                case "remotePaneRequired":
+                    "Cannot identify a live remote Codex pane. Pass --pane <pane-id>."
+                default:
+                    "Typed pane context refusal: \($0)."
+                }
+            return IPCMethodErrorCase(reason: $0, description: description)
         }
     }
 

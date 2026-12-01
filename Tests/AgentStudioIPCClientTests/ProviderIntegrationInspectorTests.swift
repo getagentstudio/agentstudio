@@ -185,7 +185,7 @@ struct ProviderIntegrationInspectorTests {
         }
         if scenario == "simultaneous" { try Data("0\n".utf8).write(to: fixture.layout.versionURL) }
         let version: String? =
-            scenario == "unsupported" ? "0.164.0" : scenario == "versionUnavailable" ? nil : "0.163.0"
+            scenario == "unsupported" ? "0.171.0" : scenario == "versionUnavailable" ? nil : "0.163.0"
         let status = fixture.inspect(version: version)
         let expectedKind: String
         switch scenario {
@@ -234,7 +234,7 @@ struct ProviderIntegrationInspectorTests {
         }
         let json = try ProviderIntegrationStatusRenderer.json(statuses)
         let results = try JSONDecoder().decode([JSONValue].self, from: Data(json.utf8))
-        #expect(results.count == 3)
+        #expect(results.count == 4)
     }
 
     @Test("human status distinguishes missing events in the same hook file")

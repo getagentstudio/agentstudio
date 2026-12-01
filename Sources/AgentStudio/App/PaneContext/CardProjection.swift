@@ -28,13 +28,17 @@ enum CardProjection {
         information: PaneManagementIdentityCapture.Presentation
     ) -> CardModel {
         let prompt = scopedPrompt(input)
-        let status = PaneContextPresentationRules.cardStatusLine(input.sessionPresentation, scopedPrompt: prompt)
         let sourcePresentation =
             prompt.flatMap { selectedPrompt in
                 input.scopedPresentations.first { $0.source == selectedPrompt.source }?.presentation
             } ?? input.sessionPresentation
         let counts = (input.isDrawer ? input.contextDisplay?.own : input.contextDisplay?.includingDrawers) ?? .zero
-        let renderedStatus = status.flatMap { RepoExplorerPaneContextLine.status($0, presentation: sourcePresentation) }
+        let renderedStatus =
+            input.contextDisplay?.runtimeStatus?.line.flatMap {
+                RepoExplorerPaneContextLine.status($0, presentation: nil)
+            }
+            ?? PaneContextPresentationRules.cardStatusLine(input.sessionPresentation, scopedPrompt: prompt)
+            .flatMap { RepoExplorerPaneContextLine.status($0, presentation: sourcePresentation) }
         var lines = information.lines.filter { $0.kind != .sessionStatus }
         if let renderedStatus { lines.insert(.sessionStatus(renderedStatus), at: min(1, lines.count)) }
         return .init(

@@ -81,6 +81,7 @@ final class WorkspaceSurfaceCoordinator {
     var sessionsPaneViewedMailbox: SessionsPaneViewedMailbox?
     var sessionsIngestion: SessionsIngestion?
     weak var paneContextService: PaneContextService?
+    var paneStatusReconciliation: PaneStatusReconciliationProjector?
     let undoClock: @Sendable () async throws -> WorkspaceUndoJournalTime
     let undoDelay: AsyncDelay
     let undoDeadlineWakeups = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -157,7 +158,7 @@ final class WorkspaceSurfaceCoordinator {
     /// `WorkspaceSurfaceCoordinator+TerminalContentMounting.swift`.
     var coldStartObservationTasksByPaneID: [UUID: Task<Void, Never>] = [:]
     var incompatibleTerminalPlansByPaneID: [UUID: TerminalColdRestorePlan] = [:]
-    var coldRestartPlansByPaneID: [UUID: TerminalColdRestorePlan] = [:]
+    var coldRestartPlansByPaneID: [UUID: PendingColdTerminalMount] = [:]
     var incompatibleTerminalRestartTasksByPaneID: [UUID: Task<Void, Never>] = [:]
     var terminalProtocolClassificationTasksByPaneID: [UUID: Task<Void, Never>] = [:]
     /// Typed-fact sink (`docs/specs/2026-09-28-typed-fact-test-harness`):
@@ -497,6 +498,7 @@ final class WorkspaceSurfaceCoordinator {
         }
         pendingPostAttachRecreationChecksByPaneID.removeAll()
         pendingRestorePhaseLatchesByPaneID.removeAll()
+        await paneStatusReconciliation?.shutdown()
 
         await repositoryFactDemandCoordinator.shutdown()
         await filesystemProjectionIndex.shutdown()
@@ -581,6 +583,7 @@ final class WorkspaceSurfaceCoordinator {
     func retirePanesPermanently(_ paneIDs: Set<UUID>) {
         submitRestoreRetirement(paneIDs)
         for paneID in paneIDs {
+            paneStatusReconciliation?.retire(PaneId(existingUUID: paneID))
             incompatibleTerminalRestartTasksByPaneID[paneID]?.cancel()
             terminalProtocolClassificationTasksByPaneID[paneID]?.cancel()
             incompatibleTerminalPlansByPaneID.removeValue(forKey: paneID)

@@ -3,6 +3,7 @@ import AppKit
 import SwiftUI
 
 enum MainToolbarControl: String, CaseIterable {
+    case agentApprovals = "agentApprovalsToolbarControl"
     case watchFolder = "watchFolderToolbarControl"
     case managementLayer = "managementLayerToolbarControl"
     case arrangement = "arrangementToolbarControl"

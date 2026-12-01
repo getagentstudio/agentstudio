@@ -34,10 +34,13 @@ package enum WorkspaceTerminalPlacement: Sendable {
         /// The identity a background creation named up front; `nil` mints one.
         let childID: UUID?
         let presentation: DrawerChildPresentation
+        let explicitLaunchDirectory: URL?
+        let explicitTitle: String?
 
         package init(
             tabID: UUID, parentID: UUID, anchorID: UUID?, direction: SplitNewDirection, sizingMode: DropSizingMode,
-            childID: UUID? = nil, presentation: DrawerChildPresentation = .interactive
+            childID: UUID? = nil, presentation: DrawerChildPresentation = .interactive,
+            explicitLaunchDirectory: URL? = nil, explicitTitle: String? = nil
         ) {
             self.tabID = tabID
             self.parentID = parentID
@@ -46,6 +49,8 @@ package enum WorkspaceTerminalPlacement: Sendable {
             self.sizingMode = sizingMode
             self.childID = childID
             self.presentation = presentation
+            self.explicitLaunchDirectory = explicitLaunchDirectory
+            self.explicitTitle = explicitTitle
         }
     }
 }
@@ -74,10 +79,21 @@ enum WorkspaceTerminalCreationComposition {
                 let drawer = parent.drawer,
                 anchorID.map({ drawer.paneIds.contains($0) }) ?? true
             else { throw WorkspaceUndoCompositionFailure.missingTarget }
-            let cwd = parent.metadata.facets.cwd ?? parent.metadata.launchDirectory ?? proposedMetadata.launchDirectory
-            metadata = PaneMetadata(
-                launchDirectory: cwd, title: "Drawer",
-                facets: parent.metadata.facets.fillingNilFields(from: PaneContextFacets(cwd: cwd)))
+            if let explicitDirectory = insertion.explicitLaunchDirectory {
+                guard case .accepted(let cwd) = PaneFilesystemLocationPolicy.runtimeCWDUpdate(explicitDirectory)
+                else { throw WorkspaceUndoCompositionFailure.invalidComposition }
+                var isDirectory = ObjCBool(false)
+                guard FileManager.default.fileExists(atPath: cwd.path, isDirectory: &isDirectory), isDirectory.boolValue
+                else { throw WorkspaceUndoCompositionFailure.invalidComposition }
+                metadata = PaneMetadata(
+                    launchDirectory: cwd, title: insertion.explicitTitle ?? "Drawer", facets: .init(cwd: cwd))
+            } else {
+                let cwd =
+                    parent.metadata.facets.cwd ?? parent.metadata.launchDirectory ?? proposedMetadata.launchDirectory
+                metadata = PaneMetadata(
+                    launchDirectory: cwd, title: insertion.explicitTitle ?? "Drawer",
+                    facets: parent.metadata.facets.fillingNilFields(from: PaneContextFacets(cwd: cwd)))
+            }
             kind = .drawerChild(parentPaneId: parentID)
         } else {
             metadata = proposedMetadata

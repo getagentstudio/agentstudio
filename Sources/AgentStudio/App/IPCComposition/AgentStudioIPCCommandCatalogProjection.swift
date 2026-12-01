@@ -46,7 +46,8 @@ enum AgentStudioIPCCommandCatalogProjection {
             AppIPCRecognizedEntry(
                 name: $0.rawValue,
                 exposure: $0.ipcSpec.exposure,
-                agentEligibility: $0.ipcSpec.agentEligibility
+                agentEligibility: $0.ipcSpec.agentEligibility,
+                isTargetlessCommand: $0.ipcSpec.allowedTargetKinds.isEmpty
             )
         }
     }

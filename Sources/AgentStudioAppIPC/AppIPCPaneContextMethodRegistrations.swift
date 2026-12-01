@@ -1,3 +1,4 @@
+import AgentStudioIPCTransport
 import AgentStudioProgrammaticControl
 import Foundation
 
@@ -8,6 +9,7 @@ package struct AppIPCPaneContextError: Error, Equatable, Sendable {
         case paneGone
         case notSender
         case notOwnPane
+        case remotePaneRequired
         case noticeAlreadyRead
         case tooLarge
         case invalidField
@@ -36,6 +38,9 @@ package struct AppIPCPaneContextError: Error, Equatable, Sendable {
 /// Wire-only boundary. App composition maps these values to PaneContextService
 /// and resolves session writer claims through the existing Sessions owner.
 package protocol AppIPCPaneContextPort: Sendable {
+    func resolveWriteTarget(
+        credentialPaneId: UUID, handle: String, writer: IPCPaneWriterClaim?, peer: AppIPCPeerProcess?
+    ) async throws -> UUID
     func sendMessage(paneId: UUID, params: IPCPaneMessageSendParams) async throws -> IPCPaneMessageSendResult
     func askMessage(
         paneId: UUID, params: IPCPaneMessageAskParams,
@@ -49,6 +54,16 @@ package protocol AppIPCPaneContextPort: Sendable {
     func claimEpoch(paneId: UUID, params: IPCPaneWriterClaimEpochParams) async throws -> IPCPaneEpochClaimResult
     func readContext(paneId: UUID, params: IPCPaneContextGetParams, replyEnvelopeOverheadBytes: Int) async throws
         -> IPCPaneContextGetResult
+}
+
+extension AppIPCPaneContextPort {
+    package func resolveWriteTarget(
+        credentialPaneId: UUID, handle: String, writer _: IPCPaneWriterClaim?, peer _: AppIPCPeerProcess?
+    ) async throws -> UUID {
+        guard handle == "self"
+        else { throw AppIPCPaneContextError(reason: .notOwnPane) }
+        return credentialPaneId
+    }
 }
 
 /// Composition without a service cannot claim to apply pane context writes.
@@ -108,11 +123,14 @@ extension AppIPCBuiltInMethodRegistrations {
                 correlation: .required(\.correlationId),
                 resolveTarget: { parameters, context, _ in
                     try AppIPCPaneContextTargetSupport.credentialTarget(
-                        parameters, handle: parameters.handle, context: context)
+                        parameters, handle: "self", context: context)
                 },
-                connectionHandler: { parameters, _, target in
-                    try await port.sendMessage(
-                        paneId: AppIPCSessionTargetSupport.paneId(from: target), params: parameters)
+                connectionHandler: { parameters, context, target in
+                    let paneId = try await AppIPCPaneContextTargetSupport.routedWriteTarget(
+                        port: port, target: target, handle: parameters.handle, writer: parameters.writer,
+                        context: context)
+                    return try await port.sendMessage(
+                        paneId: paneId, params: parameters)
                 },
                 execution: .inline
             ).erase(),
@@ -121,11 +139,14 @@ extension AppIPCBuiltInMethodRegistrations {
                 correlation: .required(\.correlationId),
                 resolveTarget: { parameters, context, _ in
                     try AppIPCPaneContextTargetSupport.credentialTarget(
-                        parameters, handle: parameters.handle, context: context)
+                        parameters, handle: "self", context: context)
                 },
                 connectionHandler: { parameters, context, target in
-                    try await port.askMessage(
-                        paneId: AppIPCSessionTargetSupport.paneId(from: target), params: parameters,
+                    let paneId = try await AppIPCPaneContextTargetSupport.routedWriteTarget(
+                        port: port, target: target, handle: parameters.handle, writer: parameters.writer,
+                        context: context)
+                    return try await port.askMessage(
+                        paneId: paneId, params: parameters,
                         connectionEndCause: { context.connectionEndCause })
                 },
                 execution: .waitsBesideReader
@@ -170,11 +191,14 @@ extension AppIPCBuiltInMethodRegistrations {
                 correlation: .required(\.correlationId),
                 resolveTarget: { parameters, context, _ in
                     try AppIPCPaneContextTargetSupport.credentialTarget(
-                        parameters, handle: parameters.handle, context: context)
+                        parameters, handle: "self", context: context)
                 },
-                connectionHandler: { parameters, _, target in
-                    try await port.setLine(
-                        paneId: AppIPCSessionTargetSupport.paneId(from: target), params: parameters)
+                connectionHandler: { parameters, context, target in
+                    let paneId = try await AppIPCPaneContextTargetSupport.routedWriteTarget(
+                        port: port, target: target, handle: parameters.handle, writer: parameters.writer,
+                        context: context)
+                    return try await port.setLine(
+                        paneId: paneId, params: parameters)
                 },
                 execution: .inline
             ).erase(),
@@ -183,11 +207,14 @@ extension AppIPCBuiltInMethodRegistrations {
                 correlation: .required(\.correlationId),
                 resolveTarget: { parameters, context, _ in
                     try AppIPCPaneContextTargetSupport.credentialTarget(
-                        parameters, handle: parameters.handle, context: context)
+                        parameters, handle: "self", context: context)
                 },
-                connectionHandler: { parameters, _, target in
-                    try await port.setTitle(
-                        paneId: AppIPCSessionTargetSupport.paneId(from: target), params: parameters)
+                connectionHandler: { parameters, context, target in
+                    let paneId = try await AppIPCPaneContextTargetSupport.routedWriteTarget(
+                        port: port, target: target, handle: parameters.handle, writer: parameters.writer,
+                        context: context)
+                    return try await port.setTitle(
+                        paneId: paneId, params: parameters)
                 },
                 execution: .inline
             ).erase(),
@@ -196,11 +223,14 @@ extension AppIPCBuiltInMethodRegistrations {
                 correlation: .required(\.correlationId),
                 resolveTarget: { parameters, context, _ in
                     try AppIPCPaneContextTargetSupport.credentialTarget(
-                        parameters, handle: parameters.handle, context: context)
+                        parameters, handle: "self", context: context)
                 },
-                connectionHandler: { parameters, _, target in
-                    try await port.claimEpoch(
-                        paneId: AppIPCSessionTargetSupport.paneId(from: target), params: parameters)
+                connectionHandler: { parameters, context, target in
+                    let paneId = try await AppIPCPaneContextTargetSupport.routedWriteTarget(
+                        port: port, target: target, handle: parameters.handle, writer: parameters.writer,
+                        context: context)
+                    return try await port.claimEpoch(
+                        paneId: paneId, params: parameters)
                 },
                 execution: .inline
             ).erase(),
@@ -224,6 +254,23 @@ extension AppIPCBuiltInMethodRegistrations {
 }
 
 enum AppIPCPaneContextTargetSupport {
+    static func routedWriteTarget(
+        port: any AppIPCPaneContextPort, target: IPCTargetScope,
+        handle: String, writer: IPCPaneWriterClaim?, context: AppIPCConnectionContext
+    ) async throws -> UUID {
+        let credentialPaneId = try AppIPCSessionTargetSupport.paneId(from: target)
+        // Method authorization still uses the actual credential pane. Cross-pane
+        // effects require a second, narrower admission after authorization.
+        let paneId = try await port.resolveWriteTarget(
+            credentialPaneId: credentialPaneId, handle: handle, writer: writer, peer: context.peerProcess)
+        if paneId != credentialPaneId {
+            guard case .spawnedPaneAgent = context.principal?.kind else {
+                throw AppIPCPaneContextError(reason: .notOwnPane)
+            }
+        }
+        return paneId
+    }
+
     static func credentialTarget<Parameters: Sendable>(
         _ parameters: Parameters, handle: String, context: AppIPCConnectionContext
     ) throws -> AppIPCTargetResolution<Parameters> {

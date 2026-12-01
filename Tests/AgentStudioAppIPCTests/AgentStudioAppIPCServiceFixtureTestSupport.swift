@@ -104,7 +104,7 @@ nonisolated(nonsending) private func tearDownLiveServer(
 struct LiveServerFixture: Sendable {
     let runtimeId = UUID()
     let boundPaneId = UUID()
-    let workspaceId = UUIDv7.generate()
+    let workspaceId: UUID
     let rootURL: URL
     let paths: AgentStudioIPCPaths
     let server: LiveServerFixtureServer
@@ -115,6 +115,7 @@ struct LiveServerFixture: Sendable {
         channel: AgentStudioIPCChannel = .debug,
         separateSocketDirectory: Bool = false,
         panes: [IPCPaneSummary] = [],
+        workspaceId: UUID = UUIDv7.generate(),
         queryPort: (any AppIPCQueryPort)? = nil,
         runtimePort: any AppIPCRuntimePort = FakeRuntimePort(),
         bridgePort: (any AppIPCBridgePort)? = nil,
@@ -123,12 +124,15 @@ struct LiveServerFixture: Sendable {
         sidebarPort: any AppIPCSidebarPort = FakeSidebarPort(),
         sessionsPort: any AppIPCSessionsPort = RecordingSessionsPort(),
         paneContextPort: any AppIPCPaneContextPort = UnavailableAppIPCPaneContextPort(),
+        actionControlPort: (any AppIPCActionControlPort)? = nil,
         commandComposition: IPCCommandMethodComposition? = nil,
         credentialResolver: (any AgentStudioIPCCredentialResolving)? = nil,
         credentialContinuityPort: any AgentStudioIPCCredentialContinuityPort = TestCredentialContinuityPort(),
         canonicalPaneMembership: (@Sendable (UUID, UUID) -> Bool)? = nil,
         ownPaneScopes: [AppIPCOwnPaneScope] = [],
         cliStoreReadThroughPort: (any AppIPCCLIStoreReadThroughPort)? = nil,
+        actionApprovalObserver: (any AppIPCActionApprovalObserver)? = nil,
+        actionApprovalClock: (any Clock<Duration>)? = nil,
         additionalRegistrations: [AnyAppIPCMethodRegistration] = [],
         omittedMethods: Set<String> = [],
         paneClaimAdmission: AppIPCPaneClaimAdmission = .init(membershipRefusal: { _ in .appUnavailable }),
@@ -139,6 +143,7 @@ struct LiveServerFixture: Sendable {
             AgentStudioAppIPCConnectionWriter(io: $0, maxFrameBytes: $1)
         }
     ) throws {
+        self.workspaceId = workspaceId
         let resolvedCredentialResolver = credentialResolver ?? IPCFixtureCredentialResolver()
         testCredentialResolver = resolvedCredentialResolver as? IPCFixtureCredentialResolver
         rootURL = URL(
@@ -171,7 +176,8 @@ struct LiveServerFixture: Sendable {
                 // terminal with an empty drawer, so its own pane is itself.
                 ownPaneScopePort: StaticOwnPaneScopePort(scopes: ownPaneScopes),
                 agentAuthorizationTelemetry: RecordingAgentAuthorizationTelemetry(),
-                paneContextPort: paneContextPort, paneClaimAdmission: paneClaimAdmission
+                paneContextPort: paneContextPort, paneClaimAdmission: paneClaimAdmission,
+                actionControlPort: actionControlPort
             )
             let catalog = try makeLiveServerBuiltInCatalog(
                 runtimeId: runtimeId,
@@ -198,7 +204,8 @@ struct LiveServerFixture: Sendable {
                 registrations: registrations,
                 recognizedCommands: (commandComposition?.commands ?? []).map {
                     AppIPCRecognizedEntry(
-                        name: $0.id.rawValue, exposure: $0.exposure, agentEligibility: $0.agentEligibility)
+                        name: $0.id.rawValue, exposure: $0.exposure, agentEligibility: $0.agentEligibility,
+                        isTargetlessCommand: $0.allowedTargetKinds.isEmpty)
                 },
                 channel: channel
             )
@@ -211,12 +218,11 @@ struct LiveServerFixture: Sendable {
                 methodRegistry: methodRegistry,
                 eventBroker: eventBroker
             )
-            let fixtureWorkspaceID = workspaceId
             let fixtureBoundPaneID = boundPaneId
             let eligiblePaneIDs = Set(panes.map(\.id))
             let resolvedCanonicalPaneMembership =
                 canonicalPaneMembership ?? { candidatePaneID, candidateWorkspaceID in
-                    candidateWorkspaceID == fixtureWorkspaceID
+                    candidateWorkspaceID == workspaceId
                         && (candidatePaneID == fixtureBoundPaneID || eligiblePaneIDs.contains(candidatePaneID))
                 }
             let principalRegistry = AgentStudioIPCPrincipalRegistry(
@@ -232,6 +238,8 @@ struct LiveServerFixture: Sendable {
                     principalRegistry: principalRegistry,
                     credentialContinuityPort: credentialContinuityPort,
                     cliStoreReadThroughPort: cliStoreReadThroughPort,
+                    actionApprovalObserver: actionApprovalObserver,
+                    actionApprovalClock: actionApprovalClock,
                     peerCredentialProvider: peerCredentialProvider,
                     makeConnectionIO: makeConnectionIO,
                     makeConnectionWriter: makeConnectionWriter
@@ -287,6 +295,10 @@ final class LiveServerFixtureServer: Sendable {
 
     var principalRegistry: AgentStudioIPCPrincipalRegistry { owner.principalRegistry }
     var trackedConnectionHandlerCount: Int { owner.trackedConnectionHandlerCount }
+
+    func resolveActionApproval(requestId: UUID, decision: IPCApprovalDecision) async throws -> IPCApprovalDecision? {
+        try await owner.actionApprovalBroker.resolve(requestId: requestId, decision: decision)
+    }
 
     func start(
         processIdentifier: Int32 = Int32(ProcessInfo.processInfo.processIdentifier),
@@ -415,12 +427,14 @@ func makePaneSummary(
     )
 }
 
-func makePaneSnapshotResult(pane: IPCPaneSummary, paneCount: Int) -> IPCPaneSnapshotResult {
+func makePaneSnapshotResult(
+    pane: IPCPaneSummary, paneCount: Int, workspaceId: UUID = UUIDv7.generate()
+) -> IPCPaneSnapshotResult {
     IPCPaneSnapshotResult(
         pane: pane,
         tab: nil,
         workspace: IPCWorkspaceSummary(
-            id: UUID(),
+            id: workspaceId,
             ordinal: 1,
             name: "Test Workspace",
             tabCount: 1,

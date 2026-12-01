@@ -70,6 +70,7 @@ extension RepoExplorerProjection {
             isDrawer: row.isDrawerPane, branchStatus: row.branchStatus, isActive: row.isActive,
             recencyText: row.recencyText, recencyTier: row.recencyTier,
             agentLine: paneFacts?.contextDisplay?.agentLine, sessionPresentation: paneFacts?.sessionPresentation,
+            runtimeStatus: paneFacts?.contextDisplay?.runtimeStatus?.line,
             counts: (row.isDrawerPane ? paneFacts?.contextDisplay?.own : paneFacts?.contextDisplay?.includingDrawers)?
                 .kinds ?? .zero,
             activityDate: paneFacts?.activityAt, now: snapshot.referenceDate)

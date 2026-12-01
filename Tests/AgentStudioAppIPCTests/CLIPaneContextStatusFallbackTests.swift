@@ -153,7 +153,9 @@ struct CLIPaneContextStatusFallbackTests {
             case "answers": protectedMethod = "pane.message.changes"
             default: protectedMethod = "pane.context.get"
             }
-            #expect(context.port.wire.methods == [absentToken ? protectedMethod : "auth.login", "session.status"])
+            #expect(
+                context.port.wire.methods
+                    == [absentToken ? protectedMethod : "auth.login", "session.status"])
             let requests = context.port.wire.requests
             for request in requests where request.method == protectedMethod {
                 guard case .object(let parameters) = request.params else {

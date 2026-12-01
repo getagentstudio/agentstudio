@@ -5,6 +5,8 @@ import Foundation
 public struct AgentStudioIPCClientConfiguration: Equatable, Sendable {
     public let socketPath: String
     public let authToken: String?
+    let sessionAuthentication: IPCClientSessionAuthentication?
+    let sessionTokenCache: IPCClientSessionTokenCache?
     /// Requests this client composes stay inside the bound the server enforces
     /// on inbound frames.
     public let maxRequestFrameBytes: Int
@@ -18,8 +20,21 @@ public struct AgentStudioIPCClientConfiguration: Equatable, Sendable {
         maxRequestFrameBytes: Int = IPCFramePolicy.maximumRequestFrameBytes,
         maxResponseFrameBytes: Int = IPCFramePolicy.maximumResponseFrameBytes
     ) {
+        self.init(
+            socketPath: socketPath, authToken: authToken, sessionAuthentication: nil, sessionTokenCache: nil,
+            maxRequestFrameBytes: maxRequestFrameBytes, maxResponseFrameBytes: maxResponseFrameBytes)
+    }
+
+    init(
+        socketPath: String, authToken: String?,
+        sessionAuthentication: IPCClientSessionAuthentication?, sessionTokenCache: IPCClientSessionTokenCache?,
+        maxRequestFrameBytes: Int = IPCFramePolicy.maximumRequestFrameBytes,
+        maxResponseFrameBytes: Int = IPCFramePolicy.maximumResponseFrameBytes
+    ) {
         self.socketPath = socketPath
         self.authToken = authToken
+        self.sessionAuthentication = sessionAuthentication
+        self.sessionTokenCache = sessionTokenCache
         self.maxRequestFrameBytes = maxRequestFrameBytes
         self.maxResponseFrameBytes = maxResponseFrameBytes
     }
@@ -31,6 +46,44 @@ public struct AgentStudioIPCClientConfiguration: Equatable, Sendable {
             maxRequestFrameBytes: maxRequestFrameBytes,
             maxResponseFrameBytes: maxResponseFrameBytes
         )
+    }
+
+    var authenticationMethod: String? {
+        if let sessionAuthentication { return sessionAuthentication.methodName }
+        return authToken == nil ? nil : IPCAuthLoginMethodSyntax.methodName
+    }
+
+    var resolvedLoginToken: String? {
+        switch sessionAuthentication {
+        case .claim(_, _, let sessionToken, _): sessionToken ?? authToken
+        case .paneLogin, .stdin, nil: authToken
+        }
+    }
+
+    func loginParameters(token: String) -> IPCAuthLoginParams {
+        switch sessionAuthentication {
+        case .paneLogin(let claim):
+            IPCAuthLoginParams(token: token, claim: claim)
+        case .stdin(let claim, let paneToken), .claim(let claim, let paneToken, _, _):
+            IPCAuthLoginParams(token: token, claim: claim, paneToken: paneToken == token ? nil : paneToken)
+        case nil:
+            IPCAuthLoginParams(token: token)
+        }
+    }
+}
+
+enum IPCClientSessionAuthentication: Equatable, Sendable {
+    case paneLogin(IPCSessionClaim)
+    case stdin(claim: IPCSessionClaim?, paneToken: String?)
+    case claim(IPCSessionClaim?, paneToken: String?, sessionToken: String?, usesCachedToken: Bool)
+
+    static let claimMethodName = "auth.claimLocalSession"
+
+    var methodName: String {
+        switch self {
+        case .paneLogin, .stdin: IPCAuthLoginMethodSyntax.methodName
+        case .claim: Self.claimMethodName
+        }
     }
 }
 
@@ -56,16 +109,16 @@ public enum AgentStudioIPCClientDiscovery {
         if let environmentSocketPath = environment["AGENTSTUDIO_IPC_SOCKET"], !environmentSocketPath.isEmpty {
             return environmentSocketPath
         }
-        if let metadataURL {
-            let data = try Data(contentsOf: metadataURL)
-            let metadata = try JSONDecoder().decode(AgentStudioIPCClientRuntimeMetadata.self, from: data)
-            guard metadata.protocol == IPCProtocolCatalogCompatibility.current.wireProtocolIdentifier else {
-                throw AgentStudioIPCClientError(reason: .invalidArguments)
-            }
-            return metadata.socketPath
+        let data =
+            try metadataURL.map { try Data(contentsOf: $0) }
+            ?? IPCClientDefaultRuntimeMetadata.read(environment: environment)
+        let metadata = try JSONDecoder().decode(AgentStudioIPCClientRuntimeMetadata.self, from: data)
+        guard metadata.protocol == IPCProtocolCatalogCompatibility.current.wireProtocolIdentifier,
+            !metadata.socketPath.isEmpty
+        else {
+            throw AgentStudioIPCClientError(reason: .invalidArguments)
         }
-
-        throw AgentStudioIPCClientError(reason: .socketNotFound)
+        return metadata.socketPath
     }
 
     /// Debug intent is a separate discovery path from pane authority. The

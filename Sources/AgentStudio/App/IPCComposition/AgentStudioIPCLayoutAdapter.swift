@@ -2,6 +2,7 @@ import AgentStudioAppIPC
 import AgentStudioCore
 import AgentStudioInfrastructure
 import AgentStudioProgrammaticControl
+import AgentStudioTerminal
 import Foundation
 
 @MainActor
@@ -39,6 +40,67 @@ struct AgentStudioIPCLayoutAdapter: AppIPCLayoutPort, @unchecked Sendable {
         self.paneFocusControl = paneFocusControl
         self.workspaceActionExecutor = workspaceActionExecutor
         self.drawerBrowserShows = drawerBrowserShows
+    }
+
+    func preparePaneStart(
+        _ parameters: IPCPaneStartParams,
+        coordinator: WorkspaceSurfaceCoordinator,
+        executor: WorkspaceActionExecutor,
+        resumeCandidateStore: PaneResumeCandidateStore?
+    ) async -> IPCPreparedPaneStart {
+        let launch: ExplicitTerminalLaunch
+        do {
+            launch = try await ExplicitTerminalLaunchAdmission.resolve(parameters)
+        } catch let reason as IPCActionFailureReason {
+            return IPCPreparedPaneStart(targets: []) { .refused(reason: reason) }
+        } catch {
+            return IPCPreparedPaneStart(targets: []) { .failed(reason: .executionFailed) }
+        }
+        guard let placement = coordinator.reviewedTerminalLaunchPlacement(parameters.placement) else {
+            return IPCPreparedPaneStart(targets: []) { .refused(reason: .targetNotFound) }
+        }
+        let workspaceName = workspaceStore.programmaticControlTargetNames(
+            paneIds: [], workspaceIds: [placement.workspaceId]
+        ).workspaces[placement.workspaceId]
+        let destination = reviewedLaunchDestination(placement, workspaceName: workspaceName)
+        let summary = await IPCApprovalPreviewText.paneLaunch(
+            parameters.launch, argv: launch.argv, workingDirectory: launch.cwd.path)
+        let target = IPCReviewedActionTarget(
+            workspaceId: placement.workspaceId, targetId: placement.destinationId,
+            preview: .init(
+                method: "pane.start", destination: destination, summary: summary,
+                targetPaneId: nil, workspaceName: workspaceName))
+        return IPCPreparedPaneStart(targets: [target]) {
+            let unavailable = IPCPaneStartResult.failed(reason: .executionFailed)
+            return await executor.executeExplicitTerminalAction(unavailable: unavailable) { coordinator in
+                await coordinator.launchExplicitTerminal(
+                    parameters, reviewedPlacement: placement, reviewedLaunch: launch,
+                    resumeCandidateStore: resumeCandidateStore)
+            }
+        }
+    }
+
+    private func reviewedLaunchDestination(_ placement: ExplicitTerminalPlacement, workspaceName: String?) -> String {
+        let workspace = IPCApprovalPreviewText.destination(
+            "Workspace", title: workspaceName, id: placement.workspaceId)
+        switch placement {
+        case .newTab:
+            return "New tab in \(workspace)"
+        case .split(let anchor, let direction):
+            return "Split \(direction.rawValue) in \(workspace) / \(reviewedLaunchAnchor(anchor))"
+        case .drawer(let anchor):
+            return "Drawer in \(workspace) / \(reviewedLaunchAnchor(anchor))"
+        }
+    }
+
+    private func reviewedLaunchAnchor(_ anchor: ExplicitTerminalPlacement.Anchor) -> String {
+        let names = workspaceStore.programmaticControlTargetNames(
+            paneIds: [anchor.paneId], tabIds: [anchor.tabId], workspaceIds: [])
+        let tab = IPCApprovalPreviewText.destination(
+            "Tab", title: names.tabs[anchor.tabId], id: anchor.tabId)
+        let pane = IPCApprovalPreviewText.destination(
+            "Pane", title: names.panes[anchor.paneId], id: anchor.paneId)
+        return "\(tab) / \(pane)"
     }
 
     /// Opens an admitted page in a main pane's drawer browser in the

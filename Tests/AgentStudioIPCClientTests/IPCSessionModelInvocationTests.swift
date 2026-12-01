@@ -46,6 +46,19 @@ struct IPCSessionModelInvocationTests {
         #expect(question.timeout == nil)
     }
 
+    @Test(
+        "Explicit pane selection is available only for the four routed write verbs",
+        arguments: ["notify", "ask", "line", "title"])
+    func paneWriteOptionsRetainExplicitTarget(verb: String) throws {
+        let pane = UUIDv7.generate()
+        let now = Date(timeIntervalSince1970: 1)
+        let parsed = try PaneCLIIntent.parseTargeted([verb, "message", "--pane", pane.uuidString], now: now)
+        #expect(parsed.paneId == pane)
+        #expect(throws: AgentStudioIPCClientError.self) {
+            try PaneCLIIntent.parseTargeted([verb, "message", "--pane", "host"], now: now)
+        }
+    }
+
     @Test("missing text, a timeout without wait and conflicting clear or reset forms are refused")
     func omittedRequiredArgumentsAreRefused() {
         for arguments in [

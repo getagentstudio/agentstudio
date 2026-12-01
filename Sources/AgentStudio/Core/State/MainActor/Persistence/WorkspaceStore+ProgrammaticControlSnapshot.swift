@@ -65,6 +65,22 @@ package struct ProgrammaticControlWorktreeSnapshot: Equatable, Sendable {
 
 @MainActor
 extension WorkspaceStore {
+    package func programmaticControlTargetNames(paneIds: [UUID], tabIds: [UUID] = [], workspaceIds: Set<UUID>)
+        -> (panes: [UUID: String], tabs: [UUID: String], workspaces: [UUID: String])
+    {
+        var panes: [UUID: String] = [:]
+        for paneId in paneIds {
+            panes[paneId] = paneAtom.pane(paneId)?.title
+        }
+        var tabs: [UUID: String] = [:]
+        for tabId in tabIds {
+            tabs[tabId] = tabLayoutAtom.tab(tabId)?.name
+        }
+        let workspaceId = identityAtom.workspaceId
+        let workspaces = workspaceIds.contains(workspaceId) ? [workspaceId: identityAtom.workspaceName] : [:]
+        return (panes, tabs, workspaces)
+    }
+
     package func programmaticControlSnapshot() -> ProgrammaticControlWorkspaceSnapshot {
         let tabs = tabLayoutAtom.tabs
         let tabIdByPaneId = tabIdByPaneId(tabs: tabs)

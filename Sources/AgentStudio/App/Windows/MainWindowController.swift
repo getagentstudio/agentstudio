@@ -42,6 +42,7 @@ class MainWindowController: NSWindowController, NSWindowDelegate {
         store: WorkspaceStore,
         octiconLoader: OcticonLoader,
         paneContextReaders: PaneContextUIReaders? = nil,
+        agentApprovalToolbarActions: AgentApprovalToolbarActions? = nil,
         workspaceActionExecutor: WorkspaceActionExecutor,
         runtimeCommandDispatcher: any PaneRuntimeCommandDispatching,
         commandDispatcher: any AppCommandDispatching,
@@ -116,6 +117,7 @@ class MainWindowController: NSWindowController, NSWindowDelegate {
             store: store,
             octiconLoader: octiconLoader,
             paneContextReaders: paneContextReaders,
+            agentApprovalToolbarActions: agentApprovalToolbarActions,
             workspaceWindowId: windowId,
             workspaceActionExecutor: workspaceActionExecutor,
             runtimeCommandDispatcher: runtimeCommandDispatcher,
@@ -370,6 +372,7 @@ extension MainWindowController: NSToolbarDelegate {
         [
             .worktreeSidebar,
             .sidebarDivider,
+            .agentApprovals,
             .watchFolder,
             .managementLayer,
             .arrangement,
@@ -406,6 +409,12 @@ extension MainWindowController: NSToolbarDelegate {
             )
         case .sidebarDivider:
             item = makeToolbarDividerItem(identifier: itemIdentifier, label: "Sidebar Divider")
+        case .agentApprovals:
+            item = makeControlToolbarItem(
+                identifier: itemIdentifier,
+                label: AgentApprovalControl.toolbarActionSpec().label,
+                control: .agentApprovals
+            )
         case .watchFolder:
             item = makeControlToolbarItem(
                 identifier: itemIdentifier,

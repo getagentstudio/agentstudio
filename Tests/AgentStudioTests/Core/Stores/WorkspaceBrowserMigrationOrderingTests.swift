@@ -48,7 +48,8 @@ struct WorkspaceBrowserMigrationOrderingTests {
         // Assert: main's state survives and the browser migration is recorded after 019.
         try databaseQueue.read { database in
             let completed = try WorkspaceCoreMigrations.migrator.completedMigrations(database)
-            #expect(Array(completed.suffix(2)) == ["019_track_zmx_protocol_version", "020_browser_webviews"])
+            let protocolMigration = try #require(completed.firstIndex(of: "019_track_zmx_protocol_version"))
+            #expect(completed.dropFirst(protocolMigration + 1).first == "020_browser_webviews")
             #expect(
                 try Int.fetchOne(
                     database,

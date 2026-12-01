@@ -216,6 +216,7 @@ package actor SessionsIngestion {
         probe: @escaping SessionsIngestionProbe,
         paneViewedMailbox: SessionsPaneViewedMailbox = .init(),
         statusSink: (@MainActor @Sendable ([PaneId: SessionStatusPublication]) async -> Void)? = nil,
+        beforeStatusPublication: (@Sendable ([PaneId: SessionStatusPublication]) async -> Void)? = nil,
         openAskSource: any SessionOpenAskReading = EmptySessionOpenAskSource(),
         sessionEnded: @escaping @Sendable (UUID) async -> Void = { _ in },
         statusApplyMeasurement: SessionStatusApplyMeasurement = .init(),
@@ -231,7 +232,8 @@ package actor SessionsIngestion {
         statusPublicationMailbox = mailbox
         statusPublicationLane = statusSink.map {
             SessionStatusPublicationLane(
-                mailbox: mailbox, sink: $0, measurement: statusApplyMeasurement, probe: statusApplyProbe)
+                mailbox: mailbox, sink: $0, beforePublication: beforeStatusPublication,
+                measurement: statusApplyMeasurement, probe: statusApplyProbe)
         }
         self.openAskSource = openAskSource
         self.sessionEnded = sessionEnded

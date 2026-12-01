@@ -30,6 +30,8 @@ package struct SidebarToggleModel<Value: Hashable> {
         case icons
         case selectedLabel
         case labels
+        /// Every segment shows its icon and its label.
+        case iconsAndLabels
     }
 
     package let segments: [SidebarToolbarSegment<Value>]
@@ -48,7 +50,7 @@ package struct SidebarToggleModel<Value: Hashable> {
         switch content {
         case .icons: false
         case .selectedLabel: isSelected(value)
-        case .labels: true
+        case .labels, .iconsAndLabels: true
         }
     }
 

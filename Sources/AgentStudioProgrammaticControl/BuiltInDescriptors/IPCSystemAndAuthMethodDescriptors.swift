@@ -5,6 +5,7 @@ package struct IPCSystemAndAuthMethodDescriptors: Sendable {
     package let systemIdentify: IPCMethodDescriptor<IPCEmptyParams, IPCSystemIdentifyResult>
     package let systemVersion: IPCMethodDescriptor<IPCEmptyParams, IPCSystemVersionResult>
     package let authLogin: IPCMethodDescriptor<IPCAuthLoginParams, IPCAuthStatusResult>
+    package let authClaimLocalSession: IPCMethodDescriptor<IPCClaimLocalSessionParams, IPCAuthStatusResult>
     package let authStatus: IPCMethodDescriptor<IPCEmptyParams, IPCAuthStatusResult>
 
     init(examples: IPCBuiltInMethodExampleContext) throws {
@@ -14,6 +15,8 @@ package struct IPCSystemAndAuthMethodDescriptors: Sendable {
         systemVersion = try Self.systemVersionEntry.makeDescriptor(
             inputs: IPCBuiltInMethodCatalogInputs(examples: examples))
         authLogin = try Self.authLoginEntry.makeDescriptor(inputs: IPCBuiltInMethodCatalogInputs(examples: examples))
+        authClaimLocalSession = try Self.authClaimLocalSessionEntry.makeDescriptor(
+            inputs: IPCBuiltInMethodCatalogInputs(examples: examples))
         authStatus = try Self.authStatusEntry.makeDescriptor(inputs: IPCBuiltInMethodCatalogInputs(examples: examples))
     }
 
@@ -22,6 +25,7 @@ package struct IPCSystemAndAuthMethodDescriptors: Sendable {
         systemIdentify = try Self.systemIdentifyEntry.typedDescriptor(in: representations)
         systemVersion = try Self.systemVersionEntry.typedDescriptor(in: representations)
         authLogin = try Self.authLoginEntry.typedDescriptor(in: representations)
+        authClaimLocalSession = try Self.authClaimLocalSessionEntry.typedDescriptor(in: representations)
         authStatus = try Self.authStatusEntry.typedDescriptor(in: representations)
     }
 
@@ -127,6 +131,27 @@ package struct IPCSystemAndAuthMethodDescriptors: Sendable {
             )
         })
 
+    static let authClaimLocalSessionEntry = IPCBuiltInMethodEntry<IPCClaimLocalSessionParams, IPCAuthStatusResult>(
+        name: "auth.claimLocalSession", summary: "Establish a same-user local caller for this connection.",
+        modelCalls: [],
+        correlationPolicy: .notAccepted,
+        agentEligibility: nil,
+        makeDescriptor: { entryName, entrySummary, _, entryEligibility, inputs in
+            try IPCBuiltInDescriptorSupport.read(
+                name: entryName,
+                description: entrySummary,
+                parameters: IPCClaimLocalSessionParams(claim: nil, paneToken: nil, sessionToken: nil),
+                result: IPCAuthStatusResult.authenticated(
+                    principalId: inputs.examples.paneId, runtimeId: inputs.examples.runtimeId,
+                    accessMode: .agentStudioOnly),
+                privilege: .systemRead,
+                dataScope: .unspecified,
+                exposure: .allChannels,
+                availability: .preAuthentication,
+                agentEligibility: entryEligibility
+            )
+        })
+
     static let authStatusEntry = IPCBuiltInMethodEntry<IPCEmptyParams, IPCAuthStatusResult>(
         name: "auth.status", summary: "Read whether this connection has an authenticated principal.",
         modelCalls: [],
@@ -153,6 +178,7 @@ package struct IPCSystemAndAuthMethodDescriptors: Sendable {
                 IPCMethodDescriptorRepresentations(typedDescriptor: systemIdentify),
                 IPCMethodDescriptorRepresentations(typedDescriptor: systemVersion),
                 IPCMethodDescriptorRepresentations(typedDescriptor: authLogin),
+                IPCMethodDescriptorRepresentations(typedDescriptor: authClaimLocalSession),
                 IPCMethodDescriptorRepresentations(typedDescriptor: authStatus),
             ]
             return representations

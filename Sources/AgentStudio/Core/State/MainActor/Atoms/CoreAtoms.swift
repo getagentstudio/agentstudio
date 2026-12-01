@@ -36,6 +36,7 @@ package final class CoreAtoms {
     package let paneActivityStatus: PaneActivityStatusAtom
     package let paneActivityTime: PaneActivityTimeAtom
     package let paneContextPresentation: PaneContextPresentationAtom
+    package let agentApprovalPresentation: AgentApprovalPresentationAtom
     package let welcome: WelcomeAtom
 
     package init(
@@ -71,6 +72,7 @@ package final class CoreAtoms {
         paneActivityStatus: PaneActivityStatusAtom = .init(),
         paneActivityTime: PaneActivityTimeAtom = .init(),
         paneContextPresentation: PaneContextPresentationAtom = .init(),
+        agentApprovalPresentation: AgentApprovalPresentationAtom = .init(),
         welcome: WelcomeAtom = .init()
     ) {
         self.activeWorkspaceSelection = activeWorkspaceSelection
@@ -144,6 +146,7 @@ package final class CoreAtoms {
         self.paneActivityStatus = paneActivityStatus
         self.paneActivityTime = paneActivityTime
         self.paneContextPresentation = paneContextPresentation
+        self.agentApprovalPresentation = agentApprovalPresentation
         self.welcome = welcome
     }
 

@@ -9,12 +9,14 @@ package struct IPCCompiledInvocationResolver: Sendable {
     }
 
     package func resolve(
-        arguments: [String], authenticated: Bool, inputs: IPCBuiltInMethodCatalogInputs
+        arguments: [String], authenticationMethod: String?, inputs: IPCBuiltInMethodCatalogInputs
     ) throws -> [IPCAnyMethodDescriptor] {
+        let arguments = IPCControlCLIVerb.canonicalArguments(arguments)
         if arguments.first == "command.execute" {
             let authentication =
-                authenticated
-                ? try resolve(arguments: ["auth.login"], authenticated: false, inputs: inputs) : []
+                try authenticationMethod.map {
+                    try resolve(arguments: [$0], authenticationMethod: nil, inputs: inputs)
+                } ?? []
             let execution = try IPCAnyMethodDescriptor(erasing: IPCCommandMethodComposition.compiledExecute())
             return authentication + [execution]
         }
@@ -26,13 +28,23 @@ package struct IPCCompiledInvocationResolver: Sendable {
             }
             requiredEntries.insert(claim, at: 0)
         }
-        if authenticated, selected.name != "auth.login" {
-            guard let authentication = index.entry(named: "auth.login") else {
-                throw IPCMethodDescriptorRepresentationLookupError.missingMethod("auth.login")
+        if let authenticationMethod, selected.name != IPCAuthLoginMethodSyntax.methodName,
+            selected.name != IPCClientSessionAuthentication.claimMethodName
+        {
+            guard let authentication = index.entry(named: authenticationMethod) else {
+                throw IPCMethodDescriptorRepresentationLookupError.missingMethod(authenticationMethod)
             }
             requiredEntries.insert(authentication, at: 0)
         }
         return try requiredEntries.map { try $0.makeRepresentation(inputs: inputs).erasedDescriptor }
+    }
+
+    package func resolve(
+        arguments: [String], authenticated: Bool, inputs: IPCBuiltInMethodCatalogInputs
+    ) throws -> [IPCAnyMethodDescriptor] {
+        try resolve(
+            arguments: arguments, authenticationMethod: authenticated ? IPCAuthLoginMethodSyntax.methodName : nil,
+            inputs: inputs)
     }
 
     package func localHelp(

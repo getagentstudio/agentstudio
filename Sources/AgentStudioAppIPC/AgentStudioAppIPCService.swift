@@ -22,9 +22,15 @@ public protocol AppIPCQueryPort: Sendable {
     func currentWindow() throws -> IPCCurrentWindowResult
     func listWorkspaces() throws -> IPCWorkspaceListResult
     func currentWorkspace() throws -> IPCCurrentWorkspaceResult
+    func listTabs() throws -> IPCTabListResult
     func listPanes() throws -> IPCPaneListResult
+    func listPanesWithRecovery() async throws -> IPCPaneListResult
     func currentPane() throws -> IPCPaneSnapshotResult
     func snapshotPane(_ paneId: UUID, ownPaneAssertion: AppIPCOwnPaneAssertion?) throws -> IPCPaneSnapshotResult
+}
+
+extension AppIPCQueryPort {
+    public func listPanesWithRecovery() async throws -> IPCPaneListResult { try listPanes() }
 }
 
 public struct AppIPCLayoutError: Error, Equatable, Sendable {
@@ -205,6 +211,12 @@ public protocol AppIPCPermissionApprovalPort: Sendable {
     func decision(for record: PermissionRecord, requester: IPCPrincipal) -> ApprovalPolicyDecision
 }
 
+package protocol AppIPCActionApprovalObserver: Sendable {
+    func pendingApprovalsDidChange(_ approvals: [IPCApprovalPromptModel])
+    func activeGrantsDidChange(_ grants: [IPCTimedSessionGrant])
+    func actionDidSettle(_ settlement: ActionApprovalBroker.Settlement)
+}
+
 public struct AppIPCUIPresentationError: Error, Equatable, Sendable {
     public enum Reason: String, Equatable, Sendable {
         case noActiveWindow
@@ -263,6 +275,7 @@ package struct AgentStudioAppIPCPorts: Sendable {
     package let permissionApprovalPort: any AppIPCPermissionApprovalPort
     package let ownPaneScopePort: any AppIPCOwnPaneScopePort
     package let agentAuthorizationTelemetry: any AppIPCAgentAuthorizationTelemetry
+    package let actionControlPort: (any AppIPCActionControlPort)?
 
     package init(
         queryPort: any AppIPCQueryPort,
@@ -278,7 +291,8 @@ package struct AgentStudioAppIPCPorts: Sendable {
         ownPaneScopePort: any AppIPCOwnPaneScopePort,
         agentAuthorizationTelemetry: any AppIPCAgentAuthorizationTelemetry,
         paneContextPort: any AppIPCPaneContextPort = UnavailableAppIPCPaneContextPort(),
-        paneClaimAdmission: AppIPCPaneClaimAdmission = .init(membershipRefusal: { _ in .appUnavailable })
+        paneClaimAdmission: AppIPCPaneClaimAdmission = .init(membershipRefusal: { _ in .appUnavailable }),
+        actionControlPort: (any AppIPCActionControlPort)? = nil
     ) {
         self.queryPort = queryPort
         self.layoutPort = layoutPort
@@ -294,6 +308,7 @@ package struct AgentStudioAppIPCPorts: Sendable {
         self.permissionApprovalPort = permissionApprovalPort
         self.ownPaneScopePort = ownPaneScopePort
         self.agentAuthorizationTelemetry = agentAuthorizationTelemetry
+        self.actionControlPort = actionControlPort
     }
 }
 

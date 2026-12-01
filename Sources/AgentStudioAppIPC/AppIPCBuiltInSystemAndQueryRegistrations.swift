@@ -60,6 +60,17 @@ extension AppIPCBuiltInMethodRegistrations {
             ).erase(),
             AppIPCTypedMethodRegistration(
                 descriptorRepresentations: try inputs.descriptorRepresentations(
+                    for: descriptors.systemAndAuth.authClaimLocalSession),
+                correlation: .notRequired,
+                resolveTarget: { parameters, _, _ in
+                    AppIPCBuiltInRegistrationSupport.appTarget(parameters)
+                },
+                connectionHandler: { parameters, context, _ in
+                    try await context.claimLocalSession(parameters)
+                }
+            ).erase(),
+            AppIPCTypedMethodRegistration(
+                descriptorRepresentations: try inputs.descriptorRepresentations(
                     for: descriptors.systemAndAuth.authStatus),
                 correlation: .notRequired,
                 resolveTarget: { parameters, _, _ in
@@ -107,6 +118,13 @@ extension AppIPCBuiltInMethodRegistrations {
             ).erase(),
             AppIPCTypedMethodRegistration(
                 descriptorRepresentations: try inputs.descriptorRepresentations(
+                    for: descriptors.workspaceQueries.tabList),
+                correlation: .notRequired,
+                resolveTarget: { parameters, _, _ in AppIPCBuiltInRegistrationSupport.appTarget(parameters) },
+                connectionHandler: { _, _, _ in try await inputs.ports.queryPort.listTabs() }
+            ).erase(),
+            AppIPCTypedMethodRegistration(
+                descriptorRepresentations: try inputs.descriptorRepresentations(
                     for: descriptors.workspaceQueries.paneList),
                 correlation: .notRequired,
                 resolveTarget: { parameters, _, _ in AppIPCBuiltInRegistrationSupport.appTarget(parameters) },
@@ -143,7 +161,7 @@ extension AppIPCBuiltInMethodRegistrations {
                         throw AppIPCTypedMethodRegistrationError.targetKindNotAllowed
                     }
                     return try await Self.paneSnapshotResponse(
-                        paneId: paneId, inputs: inputs, principal: context.principal)
+                        paneId: paneId, inputs: inputs, context: context)
                 }
             ).erase(),
         ]

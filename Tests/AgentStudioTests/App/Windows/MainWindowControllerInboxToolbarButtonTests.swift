@@ -36,6 +36,7 @@ struct MainWindowControllerInboxToolbarButtonTests {
             let expectedItemIdentifiers = [
                 "worktreeSidebar",
                 "sidebarDivider",
+                "agentApprovals",
                 "watchFolder",
                 "managementLayer",
                 "arrangement",
@@ -48,6 +49,7 @@ struct MainWindowControllerInboxToolbarButtonTests {
             #expect(toolbar.items.map(\.itemIdentifier.rawValue) == expectedItemIdentifiers)
 
             let expectedFixedControlViews = [
+                "agentApprovals": "agentApprovalsToolbarControl",
                 "watchFolder": "watchFolderToolbarControl",
                 "managementLayer": "managementLayerToolbarControl",
                 "arrangement": "arrangementToolbarControl",
@@ -441,6 +443,8 @@ private func withMainWindowControllerHarness<T>(
         let windowController = MainWindowController(
             store: store,
             octiconLoader: makeTestOcticonLoader(),
+            agentApprovalToolbarActions: .init(
+                submitDecision: { _, _ in }, revokeGrant: { _ in }, dismissAllNotices: {}),
             workspaceActionExecutor: workspaceActionExecutor,
             runtimeCommandDispatcher: coordinator,
             commandDispatcher: commandDispatcher,

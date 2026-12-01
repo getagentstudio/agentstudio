@@ -19,6 +19,7 @@ extension NSToolbarItem.Identifier {
     package static let worktreeSidebar = NSToolbarItem.Identifier("worktreeSidebar")
     package static let inboxSidebar = NSToolbarItem.Identifier("inboxSidebar")
     package static let sidebarDivider = NSToolbarItem.Identifier("sidebarDivider")
+    package static let agentApprovals = NSToolbarItem.Identifier("agentApprovals")
     package static let managementLayer = NSToolbarItem.Identifier("managementLayer")
     package static let watchFolder = NSToolbarItem.Identifier("watchFolder")
     package static let arrangement = NSToolbarItem.Identifier("arrangement")

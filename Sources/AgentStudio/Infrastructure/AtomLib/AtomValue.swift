@@ -10,11 +10,11 @@ extension String: AtomValueTrivialScalar {}
 
 @MainActor
 @Observable
-final class AtomValue<Value> {
+package final class AtomValue<Value> {
     private let isContentEqual: (Value, Value) -> Bool
-    private(set) var value: Value
+    package private(set) var value: Value
 
-    init(
+    package init(
         initialValue: Value,
         isContentEqual: @escaping (Value, Value) -> Bool
     ) {
@@ -22,7 +22,7 @@ final class AtomValue<Value> {
         self.isContentEqual = isContentEqual
     }
 
-    func setValue(_ newValue: Value, mutation: AtomMutationContext) {
+    package func setValue(_ newValue: Value, mutation: AtomMutationContext) {
         mutation.assertMutable()
         guard !isContentEqual(value, newValue) else { return }
         value = newValue

@@ -312,6 +312,128 @@ struct CISwiftBuildInputsScriptTests {
             #expect(FileManager.default.fileExists(atPath: fixture.marker.path) == row.shouldWarm)
         }
     }
+
+    @Test("excluded non-SwiftPM AgentPackage files do not invalidate the Swift build seed")
+    func excludedAgentPackageFilesStayWarm() async throws {
+        let fixture = try SwiftInputFixture()
+        defer { fixture.remove() }
+        let seed = try await fixture.inventory("seed")
+
+        let providerDir = fixture.root.appendingPathComponent(
+            "Sources/AgentStudio/Resources/AgentPackage/providers/agy/hooks")
+        try FileManager.default.createDirectory(at: providerDir, withIntermediateDirectories: true)
+        try "#!/bin/sh\n".write(
+            to: providerDir.appendingPathComponent("agentstudio-agy-hook.sh"), atomically: true, encoding: .utf8)
+
+        let current = try await fixture.inventory("current")
+        let result = try await fixture.run("verify", seed.path.path, current.path.path)
+        #expect(result.hasPrefix("warm "), "Expected warm for excluded AgentPackage addition, got: \(result)")
+        #expect(FileManager.default.fileExists(atPath: fixture.marker.path))
+    }
+
+    @Test("provenance-verified cold wipe preserves SwiftPM checkouts and artifacts while untrusted wipes everything")
+    func selectiveColdWipeRespectsProvenance() async throws {
+        let verifiedFixture = try SwiftInputFixture()
+        defer { verifiedFixture.remove() }
+        let artifact = verifiedFixture.root.appendingPathComponent("build/artifacts/CLibGit2Local.xcframework")
+        let checkout = verifiedFixture.root.appendingPathComponent("build/checkouts/agentstudio-git/README.md")
+        try FileManager.default.createDirectory(
+            at: artifact.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: checkout.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "xcframework".write(to: artifact, atomically: true, encoding: .utf8)
+        try "checkout".write(to: checkout, atomically: true, encoding: .utf8)
+
+        let seed = try await verifiedFixture.inventory("seed")
+        try verifiedFixture.apply("source-deleted", seed: seed)
+        let current = try await verifiedFixture.inventory("current")
+        let result = try await verifiedFixture.run("verify", seed.path.path, current.path.path)
+        #expect(result.hasPrefix("cold "))
+        #expect(!FileManager.default.fileExists(atPath: verifiedFixture.marker.path))
+        #expect(FileManager.default.fileExists(atPath: artifact.path))
+        #expect(FileManager.default.fileExists(atPath: checkout.path))
+
+        let untrustedFixture = try SwiftInputFixture()
+        defer { untrustedFixture.remove() }
+        let untrustedArtifact = untrustedFixture.root.appendingPathComponent(
+            "build/artifacts/CLibGit2Local.xcframework")
+        try FileManager.default.createDirectory(
+            at: untrustedArtifact.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "untrusted".write(to: untrustedArtifact, atomically: true, encoding: .utf8)
+        let untrustedSeed = try await untrustedFixture.inventory(
+            "seed", extra: ["CI_SWIFT_PRODUCER_REF": "refs/heads/untrusted"])
+        let untrustedCurrent = try await untrustedFixture.inventory("current")
+        let untrustedResult = try await untrustedFixture.run(
+            "verify", untrustedSeed.path.path, untrustedCurrent.path.path)
+        #expect(untrustedResult.hasPrefix("cold "))
+        #expect(!FileManager.default.fileExists(atPath: untrustedFixture.marker.path))
+        #expect(!FileManager.default.fileExists(atPath: untrustedArtifact.path))
+    }
+
+    @Test("CI Swift package resolve helper retries transient download failures and respects sandbox and bounds")
+    func resolveHelperRetriesTransientFailures() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "ci-resolve-\(UUIDv7.generate().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let countFile = dir.appendingPathComponent("attempts")
+        let argsFile = dir.appendingPathComponent("args")
+        let fakeSwift = dir.appendingPathComponent("fake-swift")
+        let scriptBody = """
+            #!/usr/bin/env bash
+            printf '%s\n' "$*" > "\(argsFile.path)"
+            count=0
+            [ -f "\(countFile.path)" ] && count=$(cat "\(countFile.path)")
+            count=$((count + 1))
+            printf '%s' "$count" > "\(countFile.path)"
+            if (( count < ${FAKE_SWIFT_PASS_ON_ATTEMPT:-3} )); then
+              echo "error: failed downloading CLibGit2Local.xcframework.zip: badResponseStatusCode(618)" >&2
+              exit 42
+            fi
+            exit 0
+            """
+        try scriptBody.write(to: fakeSwift, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeSwift.path)
+
+        let syntax = try await runProcessToExit(
+            executableURL: URL(fileURLWithPath: "/bin/bash"),
+            arguments: ["-n", "scripts/ci-swift-resolve-packages.sh"])
+        #expect(syntax.terminationStatus == 0)
+
+        let buildPath = dir.appendingPathComponent("build").path
+        let sandboxPolicy = dir.appendingPathComponent("sandbox-policy.sh")
+        try "swift_package_sandbox_arguments() { printf '%s\\n' '--disable-sandbox'; }\n".write(
+            to: sandboxPolicy, atomically: true, encoding: .utf8)
+        let run = try await runProcessToExit(
+            executableURL: URL(fileURLWithPath: "/bin/bash"),
+            arguments: ["scripts/ci-swift-resolve-packages.sh"],
+            environment: testProcessEnvironmentWithoutLaneState(overrides: [
+                "SWIFT_BUILD_DIR": buildPath,
+                "CI_SWIFT_RESOLVE_SWIFT_BIN": fakeSwift.path,
+                "CI_SWIFT_RESOLVE_MAX_ATTEMPTS": "4",
+                "CI_SWIFT_RESOLVE_BACKOFF_SECONDS": "0 0 0",
+                "CI_SWIFT_SANDBOX_POLICY_PATH": sandboxPolicy.path,
+            ]))
+        #expect(run.terminationStatus == 0)
+        #expect(try String(contentsOf: countFile, encoding: .utf8) == "3")
+        let recordedArgs = try String(contentsOf: argsFile, encoding: .utf8)
+        #expect(recordedArgs.contains("package resolve --disable-sandbox --build-path \(buildPath)"))
+
+        try? FileManager.default.removeItem(at: countFile)
+        let exhausted = try await runProcessToExit(
+            executableURL: URL(fileURLWithPath: "/bin/bash"),
+            arguments: ["scripts/ci-swift-resolve-packages.sh"],
+            environment: testProcessEnvironmentWithoutLaneState(overrides: [
+                "SWIFT_BUILD_DIR": buildPath,
+                "CI_SWIFT_RESOLVE_SWIFT_BIN": fakeSwift.path,
+                "CI_SWIFT_RESOLVE_MAX_ATTEMPTS": "2",
+                "CI_SWIFT_RESOLVE_BACKOFF_SECONDS": "   ",
+                "FAKE_SWIFT_PASS_ON_ATTEMPT": "99",
+            ]))
+        #expect(exhausted.terminationStatus == 42)
+        #expect(try String(contentsOf: countFile, encoding: .utf8) == "2")
+    }
 }
 
 private struct TrustedIdentityScenario {

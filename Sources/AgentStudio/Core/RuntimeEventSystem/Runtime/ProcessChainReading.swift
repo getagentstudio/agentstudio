@@ -43,6 +43,17 @@ package enum ProcessChainObservation: Equatable, Sendable {
 
 package protocol ProcessChainReading: Sendable {
     func observe(peer: ProcessChainPeer?, provider: String) -> ProcessChainObservation
+    func codexOrigin(peer: ProcessChainPeer?) -> CodexIPCProcessOrigin
+    func codexRemoteClients(in leader: ZmxProcessIncarnation) -> [CodexRemoteClient]
+    func codexRemoteClientsObservation(in leader: ZmxProcessIncarnation) -> CodexRemoteClientsObservation
+}
+
+extension ProcessChainReading {
+    package func codexOrigin(peer _: ProcessChainPeer?) -> CodexIPCProcessOrigin { .ordinary }
+    package func codexRemoteClients(in _: ZmxProcessIncarnation) -> [CodexRemoteClient] { [] }
+    package func codexRemoteClientsObservation(in leader: ZmxProcessIncarnation) -> CodexRemoteClientsObservation {
+        .clients(codexRemoteClients(in: leader))
+    }
 }
 
 package struct ProcessChainProcessFacts: Equatable, Sendable {
@@ -92,6 +103,21 @@ package struct DarwinProcessChainReader: ProcessChainReading {
             return .unknown(error)
         }
     }
+
+    package func codexOrigin(peer: ProcessChainPeer?) -> CodexIPCProcessOrigin {
+        guard let peer else { return .unavailable }
+        var walk = ProcessChainWalk(facts: facts, remainingReads: AppPolicies.Sessions.remoteProcessReadLimit)
+        let clients = DarwinCodexRemoteClientReader(facts: facts)
+        return (try? walk.codexOrigin(peer: peer, arguments: clients.arguments(of:))) ?? .unavailable
+    }
+
+    package func codexRemoteClients(in leader: ZmxProcessIncarnation) -> [CodexRemoteClient] {
+        DarwinCodexRemoteClientReader(facts: facts).clients(in: leader)
+    }
+
+    package func codexRemoteClientsObservation(in leader: ZmxProcessIncarnation) -> CodexRemoteClientsObservation {
+        DarwinCodexRemoteClientReader(facts: facts).observeClients(in: leader)
+    }
 }
 
 /// CLI → optional hook-script shell → Cursor's zsh if applicable → first provider → shell → shell parent.
@@ -111,6 +137,7 @@ private struct ProcessChainWalk {
         case "claude-code": providerNames = ["claude"]
         case "codex": providerNames = ["codex"]
         case "cursor": providerNames = ["agent", "cursor-agent"]
+        case "agy": providerNames = ["agy", "antigravity"]
         default: throw .unsupportedProvider
         }
         try requirePeerVersion(peer)
@@ -136,6 +163,32 @@ private struct ProcessChainWalk {
         }
         try requirePeerVersion(peer)
         return .agentShell(shell: shell.incarnation, shellParent: parentKind)
+    }
+
+    mutating func codexOrigin(
+        peer: ProcessChainPeer, arguments: (ProcessChainProcessFacts) -> [String]?
+    ) throws(ChainUnknownReason) -> CodexIPCProcessOrigin {
+        try requirePeerVersion(peer)
+        var ancestor = try readProcess(peer.pid)
+        while ancestor.parentPID > 1 {
+            ancestor = try parent(of: ancestor.incarnation.pid, expected: ancestor)
+            guard DarwinCodexRemoteClientReader.isCodexName(ancestor.executableName) else { continue }
+            guard let argv = arguments(ancestor) else { return .unavailable }
+            let invocation = CodexProcessInvocation(argv)
+            if invocation.isAppServer {
+                try requirePeerVersion(peer)
+                let serverDirectory = DarwinCodexRemoteClientReader.directory(of: ancestor.incarnation.pid)
+                let endpoint = invocation.listenEndpoint.flatMap {
+                    CodexRemoteClient.normalizeEndpoint($0, processDirectory: serverDirectory)
+                }
+                return .sharedAppServer(endpoint: endpoint)
+            }
+            // A TUI belongs to its own pane even if an outer agent launched it.
+            try requirePeerVersion(peer)
+            return .ordinary
+        }
+        try requirePeerVersion(peer)
+        return .ordinary
     }
 
     mutating func parent(of pid: Int32, expected: ProcessChainProcessFacts?) throws(ChainUnknownReason)

@@ -8,9 +8,9 @@ import Testing
 @Suite("Cursor hook script process")
 struct CursorHookScriptProcessTests {
     @Test(
-        "the shipped Cursor script stays silent without a CLI or running app",
+        "the shipped Cursor script emits only the pass-through object when telemetry is unavailable",
         arguments: ["absent", "missing", "nonexecutable", "appDown"])
-    func scriptSilence(scenario: String) async throws {
+    func scriptPassThrough(scenario: String) async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "as-cursor-script-\(UUIDv7.generate())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -42,7 +42,7 @@ struct CursorHookScriptProcessTests {
             executableURL: URL(fileURLWithPath: "/bin/sh"), arguments: [script.path, "beforeSubmitPrompt"],
             environment: environment, standardInput: inputHandle)
         #expect(result.terminationStatus == 0)
-        #expect(result.standardOutput.isEmpty)
+        #expect(result.standardOutput == Data("{}\n".utf8))
         #expect(result.standardError.isEmpty)
     }
 }
