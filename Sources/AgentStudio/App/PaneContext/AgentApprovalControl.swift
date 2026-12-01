@@ -23,7 +23,11 @@ enum AgentApprovalControl: String {
     case revoke
 
     var presentation: PaneContextControlModel {
-        Self.presentation(rawValue, action: actionSpec)
+        if self == .toPane {
+            return PaneContextPopoverControlProjection.compactControl(
+                .goToMessagePane, identifier: "agent-approvals.\(rawValue)")
+        }
+        return Self.presentation(rawValue, action: actionSpec)
     }
 
     static func toolbarActionSpec() -> ActionSpec {

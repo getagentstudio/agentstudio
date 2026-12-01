@@ -72,6 +72,8 @@ struct AgentApprovalToolbarTests {
                     .approveOnce, .allowForWindow(durationSeconds: 300, scope: .workspace(workspaceId)),
                     .deny(reason: nil), .allowForWindow(durationSeconds: 300, scope: .workspace(workspaceId)),
                 ])
+            #expect(AgentApprovalControl.toPane.presentation.label == "To pane")
+            #expect(AgentApprovalControl.toPane.presentation.accessibilityLabel == "Go to pane")
             #expect(visitedPane == request.actions.first?.targetPaneId)
         }
     }
