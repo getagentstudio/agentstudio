@@ -553,6 +553,15 @@ package enum AppStyles {
             package static let formActionStrokeOpacity: CGFloat = 0.18
             package static let formTopSpacing: CGFloat = 10
             package static let reasonFieldMinimumHeight: CGFloat = 48
+            /// Recessed selected approval row; darker than the elevated review card inside it.
+            package static let selectedApprovalRowFillOpacity: Double = 0.24
+            /// Full-height leading accent strip clipped into the selected row's rounded corners.
+            package static let selectedApprovalRowAccentWidth: CGFloat = 3
+            /// Single-line compact input (approval reason) sized to match the Messages reply field.
+            package static let compactInputVerticalPadding: CGFloat = 6
+            package static let compactInputFillOpacity: Double = 0.28
+            /// Leading glyphs on icon-first approval metadata lines.
+            package static let metadataIconSize: CGFloat = 11
             package static let popoverMaximumHeight: CGFloat = 480
             package static let messagesPopoverMinimumHeight: CGFloat = 280
             package static let messagesPopoverWindowHeightRatio: CGFloat = 0.60

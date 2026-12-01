@@ -41,27 +41,123 @@ struct AgentApprovalToolbarTests {
         }
     }
 
-    @Test("The inline timed approval offers direct approve, deny and workspace grant")
+    @Test("The inline timed approval offers direct approve, deny, both grant scopes and the quiet To pane footer")
     func inlineDecisionButtonsSubmitReviewedScope() async throws {
         let request = makeRequest()
         let presentation = AgentApprovalPresentationAtom()
         presentation.apply(await model(requests: [request]))
         var submissions: [IPCApprovalDecision] = []
-        try await withToolbar(
-            presentation, actions: makeActions(submit: { _, decision in submissions.append(decision) })
-        ) { native in
+        var visitedPane: UUID?
+        var actions = makeActions(submit: { _, decision in submissions.append(decision) })
+        actions.paneExists = { _ in true }
+        actions.goToPane = { visitedPane = $0 }
+        try await withToolbar(presentation, actions: actions) { native in
             try native.press(toolbarId)
             native.layout()
             try native.press(control(.approveOnce, request))
             try native.press(control(.allowForWindow, request))
             try native.press(control(.deny, request))
-            guard case .workspace(let workspaceId) = request.defaultScope else { return }
+            try native.press(control(.allWorkspaces, request))
+            native.layout()
+            try native.press(control(.workspace, request))
+            native.layout()
+            try native.press(control(.allowForWindow, request))
+            try native.press(AgentApprovalControl.toPane.presentation.identifier)
+            guard case .workspace(let workspaceId) = request.defaultScope else {
+                Issue.record("makeRequest must default to a workspace scope")
+                return
+            }
             #expect(
                 submissions == [
                     .approveOnce, .allowForWindow(durationSeconds: 300, scope: .workspace(workspaceId)),
-                    .deny(reason: nil),
+                    .deny(reason: nil), .allowForWindow(durationSeconds: 300, scope: .workspace(workspaceId)),
                 ])
+            #expect(visitedPane == request.actions.first?.targetPaneId)
         }
+    }
+
+    @Test("Row metadata is split into icon-ready path, pane code, agent and PID off MainActor")
+    func preparedMetadataSplitsProseIntoIconFields() async {
+        let paneId = UUIDv7.generate()
+        let now = Date()
+        let pathRequest = SidebarPendingApprovalPresentation(
+            requestId: UUIDv7.generate(), requesterLabel: "Claimed codex · pid 87463",
+            defaultScope: .workspace(UUIDv7.generate()), offersWholeAppScope: true,
+            actions: [
+                .init(
+                    method: "terminal.send", destination: "Pane /Users/me/code/watch-fixture/agy · 8f40f16c",
+                    summary: IPCApprovalPreviewText.terminalInput("ls\n"), targetPaneId: paneId),
+                .init(
+                    method: "terminal.send", destination: "Build Logs",
+                    summary: IPCApprovalPreviewText.terminalInput("ls\n"), targetPaneId: paneId),
+                .init(
+                    method: "terminal.send", destination: "Build Logs (1234abcd)",
+                    summary: IPCApprovalPreviewText.terminalInput("ls\n"), targetPaneId: paneId),
+            ], createdAt: now, expiresAt: now.addingTimeInterval(120))
+        let unclaimedRequest = SidebarPendingApprovalPresentation(
+            requestId: UUIDv7.generate(), requesterLabel: "claude", defaultScope: .app, offersWholeAppScope: false,
+            actions: [
+                .init(
+                    method: "terminal.send", destination: "Build Logs",
+                    summary: IPCApprovalPreviewText.terminalInput("ls\n"), targetPaneId: nil)
+            ], createdAt: now, expiresAt: now.addingTimeInterval(120))
+        let workspaceGrant = SidebarActiveGrantPresentation(
+            grantId: UUIDv7.generate(), requesterLabel: "Claimed codex · pid 123",
+            scope: .workspace(UUIDv7.generate()), grantedAt: now, expiresAt: now.addingTimeInterval(300),
+            workspaceName: "Build Logs")
+        let appGrant = SidebarActiveGrantPresentation(
+            grantId: UUIDv7.generate(), requesterLabel: "Claimed claude · pid 9", scope: .app, grantedAt: now,
+            expiresAt: now.addingTimeInterval(300))
+        let notice = SidebarActionNotice(
+            id: UUIDv7.generate(), correlationId: UUIDv7.generate(), title: "Send terminal input", createdAt: now,
+            outcome: .approved, caller: "Claimed codex · pid 87465", target: "Pane /tmp/a/b/watch-fixture/claude",
+            targetPaneId: paneId)
+
+        let prepared = await model(
+            requests: [pathRequest, unclaimedRequest], grants: [workspaceGrant, appGrant], notices: [notice])
+
+        let paneCode = String(paneId.uuidString.suffix(8)).uppercased()
+        let pathActions = prepared.requests[0].actions
+        #expect(pathActions[0].targetPath == "…/watch-fixture/agy")
+        #expect(pathActions[0].targetPaneCode == "8F40F16C")
+        #expect(pathActions[0].target == "Pane /Users/me/code/watch-fixture/agy · 8f40f16c")
+        #expect(pathActions[1].targetPath == "Build Logs")
+        #expect(pathActions[1].targetPaneCode == paneCode)
+        #expect(pathActions[2].targetPath == "Build Logs")
+        #expect(pathActions[2].targetPaneCode == "1234ABCD")
+        #expect(prepared.requests[0].callerAgent == "codex")
+        #expect(prepared.requests[0].callerPid == "87463")
+        #expect(prepared.requests[0].caller == "Claimed codex · pid 87463")
+        #expect(prepared.requests[1].callerAgent == "claude")
+        #expect(prepared.requests[1].callerPid == nil)
+        #expect(prepared.requests[1].actions[0].targetPaneCode == nil)
+        #expect(prepared.grants[0].scopeShortLabel == "Build Logs")
+        #expect(!prepared.grants[0].isWholeAppScope)
+        #expect(prepared.grants[0].callerAgent == "codex")
+        #expect(prepared.grants[0].callerPid == "123")
+        #expect(prepared.grants[1].scopeShortLabel == "All")
+        #expect(prepared.grants[1].isWholeAppScope)
+        #expect(prepared.grants[1].callerPid == "9")
+        #expect(prepared.resolved[0].targetPath == "…/watch-fixture/claude")
+        #expect(prepared.resolved[0].targetPaneCode == paneCode)
+        #expect(prepared.resolved[0].callerAgent == "codex")
+    }
+
+    @Test("Row ages are compact beside the clock while the reading pane keeps the ago suffix")
+    func compactAgesDropAgoSuffix() async {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let recent = SidebarActionNotice(
+            id: UUIDv7.generate(), correlationId: UUIDv7.generate(), title: "Approval denied",
+            createdAt: now.addingTimeInterval(-9))
+        let older = SidebarActionNotice(
+            id: UUIDv7.generate(), correlationId: UUIDv7.generate(), title: "Approval denied",
+            createdAt: now.addingTimeInterval(-72))
+        let prepared = await model(notices: [recent, older])
+        var published: [ApprovalsTimeLabels] = []
+        await prepared.timing.publish(clock: TestPushClock(), wallNow: { now }, apply: { published.append($0) })
+        #expect(published.count == 1)
+        #expect(published.first?.compactAges == [recent.id: "9s", older.id: "1m 12s"])
+        #expect(published.first?.ages == [recent.id: "9s ago", older.id: "1m 12s ago"])
     }
 
     @Test("New resolved rows resize the open panel without erasing its reason, scope or detail state")
@@ -79,7 +175,13 @@ struct AgentApprovalToolbarTests {
         ) { native in
             try native.press(toolbarId)
             native.layout()
-            try native.typeText(placeholder: "", value: "Wait for review")
+            // Same native contract as PaneContextApprovalNativeTests: the reason field's identity is
+            // published through its AppKit `.label` bridge, and the real NSTextField is the single
+            // editable field carrying the catalog placeholder.
+            let reasonLabel = try #require(
+                native.find(control(.denialReason, request) + ".label") as? any NSAccessibilityProtocol)
+            #expect(reasonLabel.accessibilityLabel() == "Reason (optional)")
+            try native.typeText(placeholder: "Reason (optional)", value: "Wait for review")
             try native.press(control(.allWorkspaces, request))
             native.layout()
             let panel = try #require(native.find("agent-approvals.popover") as? NSView)

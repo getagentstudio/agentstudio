@@ -28,10 +28,10 @@ struct AgentApprovalToolbarControl: View {
     @State private var selectedItem: ApprovalsPopoverModel.Selection?
     @State private var isDetailDismissed = false
     @State private var drafts: [UUID: Draft] = [:]
-    @State private var labels = ApprovalsTimeLabels.empty
+    @State var labels = ApprovalsTimeLabels.empty
 
     private static let toolbarControl = AgentApprovalControl.toolbarPresentation()
-    private var model: ApprovalsPopoverModel { presentation.snapshot }
+    var model: ApprovalsPopoverModel { presentation.snapshot }
 
     private var effectiveSelection: ApprovalsPopoverModel.Selection? {
         if let selectedItem, model.orderedSelectionSet.contains(selectedItem) {
@@ -195,10 +195,14 @@ struct AgentApprovalToolbarControl: View {
                 scrollTarget: activeSelection.map(AnyHashable.init)
             ) {
                 HStack(spacing: AppStyles.General.Spacing.standard) {
-                    Text("Approvals").fontWeight(.bold)
-                    if model.badge != nil { Text(model.count, format: .number).foregroundStyle(.secondary) }
+                    Text("Approvals")
+                        .font(.system(size: AppStyles.General.Typography.textBase, weight: .semibold))
+                    if model.badge != nil {
+                        Text(model.count, format: .number)
+                            .font(.system(size: AppStyles.General.Typography.textBase))
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                .font(.system(size: AppStyles.General.Typography.textBase))
             } content: {
                 if !model.requests.isEmpty {
                     section("Needs you", count: model.requests.count, identifier: "agent-approvals.needs-you") {
@@ -268,14 +272,13 @@ struct AgentApprovalToolbarControl: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 if isSelected {
-                    RoundedRectangle(cornerRadius: AppStyles.General.CornerRadius.panel)
-                        .fill(Color.black.opacity(0.24))
-                        .overlay(alignment: .leading) {
-                            Capsule()
-                                .fill(AppStyles.General.Accent.primaryColor)
-                                .frame(width: 2.5)
-                                .padding(.vertical, AppStyles.General.Spacing.standard)
-                        }
+                    ZStack(alignment: .leading) {
+                        Color.black.opacity(AppStyles.Components.PaneContext.selectedApprovalRowFillOpacity)
+                        Rectangle()
+                            .fill(AppStyles.General.Accent.primaryColor)
+                            .frame(width: AppStyles.Components.PaneContext.selectedApprovalRowAccentWidth)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: AppStyles.General.CornerRadius.panel))
                 }
             }
             .contentShape(Rectangle())
@@ -292,8 +295,7 @@ struct AgentApprovalToolbarControl: View {
                     ForEach(request.actions) { action in
                         VStack(alignment: .leading, spacing: AppStyles.General.Spacing.tight) {
                             HStack(alignment: .top, spacing: AppStyles.General.Spacing.standard) {
-                                Text(action.title).fontWeight(.semibold)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                rowTitle(action.title)
                                 if action.id == request.actions.first?.id {
                                     PaneContextActionButton(
                                         AgentApprovalControl.dismissRequest.presentation,
@@ -303,8 +305,12 @@ struct AgentApprovalToolbarControl: View {
                                     .offset(y: -AppStyles.General.Spacing.tight)
                                 }
                             }
-                            Text("Target: \(action.target) · \(request.caller) · \(age(request.id))")
-                                .foregroundStyle(.secondary)
+                            targetLine(path: action.targetPath, paneCode: action.targetPaneCode)
+                            metadataLine {
+                                metadataItem(MetadataSymbol.agent, request.callerAgent)
+                                if let pid = request.callerPid { metadataItem(MetadataSymbol.process, pid) }
+                                metadataItem(MetadataSymbol.age, compactAge(request.id)).monospacedDigit()
+                            }
                         }
                         if let code = action.inlineCode {
                             PaneContextCodeBlock(
@@ -323,7 +329,7 @@ struct AgentApprovalToolbarControl: View {
         }
     }
 
-    private var liveDaemonWarning: some View {
+    var liveDaemonWarning: some View {
         Text("Stops a live terminal daemon").foregroundStyle(SidebarChip.Style.warning.foreground)
     }
 
@@ -334,7 +340,7 @@ struct AgentApprovalToolbarControl: View {
             denialReason: Binding(
                 get: { drafts[request.id]?.reason ?? "" },
                 set: { drafts[request.id, default: Draft()].reason = $0 }),
-            details: nil,
+            octiconLoader: octiconLoader, details: nil,
             onDecision: { submitSelection($0, request: request) },
             grantScope: { scopeControl(request) })
     }
@@ -358,7 +364,8 @@ struct AgentApprovalToolbarControl: View {
 
     private func scopeControl(_ request: ApprovalsPopoverModel.Request) -> some View {
         HStack(spacing: AppStyles.General.Spacing.standard) {
-            Text(AgentApprovalControl.grantScope.presentation.label).foregroundStyle(.secondary)
+            controlLabel(AgentApprovalControl.grantScope.presentation)
+            Spacer(minLength: AppStyles.General.Spacing.standard)
             switch request.scope {
             case .workspace where request.offersWholeAppScope:
                 SidebarToolbarSegmentedControl(
@@ -366,16 +373,40 @@ struct AgentApprovalToolbarControl: View {
                         scopeSegment(.workspace, value: false, requestId: request.id),
                         scopeSegment(.allWorkspaces, value: true, requestId: request.id),
                     ],
-                    selection: drafts[request.id]?.wholeApp ?? false, content: .labels,
-                    icon: { _ in EmptyView() },
+                    selection: drafts[request.id]?.wholeApp ?? false, content: .iconsAndLabels,
+                    icon: { wholeApp in
+                        controlIcon(
+                            (wholeApp ? AgentApprovalControl.allWorkspaces : .workspace).presentation,
+                            size: AppStyles.Components.PaneContext.metadataIconSize)
+                    },
                     onSelect: { wholeApp in drafts[request.id, default: Draft()].wholeApp = wholeApp }
                 )
                 .nativePressBridge()
             case .workspace:
-                Text(AgentApprovalControl.workspace.presentation.label)
+                controlLabel(AgentApprovalControl.workspace.presentation)
             case .app:
-                Text(AgentApprovalControl.allWorkspaces.presentation.label)
+                controlLabel(AgentApprovalControl.allWorkspaces.presentation)
             }
+        }
+        .font(.system(size: AppStyles.General.Typography.textXs))
+    }
+
+    /// Quiet, non-interactive spec icon + label (scope summary).
+    private func controlLabel(_ control: PaneContextControlModel) -> some View {
+        HStack(spacing: AppStyles.General.Spacing.tight) {
+            controlIcon(control, size: AppStyles.Components.PaneContext.metadataIconSize)
+            Text(control.label)
+        }
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+    }
+
+    @ViewBuilder private func controlIcon(_ control: PaneContextControlModel, size: CGFloat) -> some View {
+        switch control.icon {
+        case .system(let symbol):
+            Image(systemName: symbol).font(.system(size: size)).accessibilityHidden(true)
+        case .octicon(let name):
+            OcticonImage(name: name, size: size, loader: octiconLoader).accessibilityHidden(true)
         }
     }
 
@@ -409,16 +440,20 @@ struct AgentApprovalToolbarControl: View {
                     octiconLoader: octiconLoader)
                 VStack(alignment: .leading, spacing: AppStyles.General.Spacing.tight) {
                     HStack(alignment: .center, spacing: AppStyles.General.Spacing.standard) {
-                        Text(grant.title).fontWeight(.semibold)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        rowTitle(grant.title)
                         PaneContextActionButton(
                             AgentApprovalControl.revoke.presentation, role: .destructive, scope: grant.id.uuidString
                         ) { actions.revokeGrant(grant.id) }
                     }
-                    HStack(spacing: AppStyles.General.Spacing.standard) {
-                        Text(grant.caller).foregroundStyle(.secondary)
-                        Text("·").foregroundStyle(.secondary)
-                        Text("\(labels.remaining[grant.id] ?? "—") left")
+                    metadataLine {
+                        HStack(spacing: AppStyles.General.Spacing.tight) {
+                            controlIcon(
+                                (grant.isWholeAppScope ? AgentApprovalControl.allWorkspaces : .workspace).presentation,
+                                size: AppStyles.Components.PaneContext.metadataIconSize)
+                            Text(grant.scopeShortLabel)
+                        }
+                        metadataItem(MetadataSymbol.agent, grant.callerAgent)
+                        metadataItem(MetadataSymbol.age, labels.remaining[grant.id] ?? "—")
                             .monospacedDigit()
                             .foregroundStyle(SidebarChip.Style.success.foreground)
                     }
@@ -446,13 +481,11 @@ struct AgentApprovalToolbarControl: View {
                 PaneContextRowGlyph(
                     icon: glyph.control.presentation.icon, style: glyph.style, octiconLoader: octiconLoader)
                 VStack(alignment: .leading, spacing: AppStyles.General.Spacing.tight) {
-                    HStack(alignment: .top, spacing: AppStyles.General.Spacing.standard) {
-                        Text(item.title).fontWeight(.semibold).foregroundStyle(.primary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Text(age(item.id)).foregroundStyle(.secondary).monospacedDigit()
-                    }
-                    if let subtitle = item.targetSubtitle {
-                        Text(subtitle).foregroundStyle(.secondary)
+                    rowTitle(item.title)
+                    metadataLine {
+                        if let path = item.targetPath { worktreePath(path) }
+                        Spacer(minLength: AppStyles.General.Spacing.standard)
+                        metadataItem(MetadataSymbol.age, age(item.id)).monospacedDigit().fixedSize()
                     }
                     if let code = item.inlineCode {
                         PaneContextCodeBlock(
@@ -460,8 +493,8 @@ struct AgentApprovalToolbarControl: View {
                     }
                     if let outcomeText = item.outcomeText {
                         Text(outcomeText)
-                            .foregroundStyle(
-                                item.outcome == .other ? .secondary : glyph.style.foreground)
+                            .font(.system(size: AppStyles.General.Typography.textXs))
+                            .foregroundStyle(.secondary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -483,7 +516,7 @@ struct AgentApprovalToolbarControl: View {
                 }
                 Spacer(minLength: 0)
                 if let target, actions.paneExists(target) {
-                    PaneContextActionButton(AgentApprovalControl.toPane.presentation, role: .alternative) {
+                    PaneContextActionButton(AgentApprovalControl.toPane.presentation, role: .utility(octiconLoader)) {
                         actions.goToPane(target)
                         isPopoverPresented = false
                     }
@@ -492,89 +525,6 @@ struct AgentApprovalToolbarControl: View {
         }
     }
 
-    @ViewBuilder private func detailContent(for selection: ApprovalsPopoverModel.Selection?) -> some View {
-        switch selection {
-        case .request(let id):
-            if let request = model.requestByID[id] {
-                ForEach(request.actions) { approvalDetails($0, request: request) }
-            }
-        case .grant(let id):
-            if let grant = model.grantByID[id] {
-                grantDetails(grant)
-            }
-        case .resolved(let id):
-            if let item = model.resolvedByID[id] {
-                resolvedDetails(item)
-            }
-        case nil:
-            EmptyView()
-        }
-    }
-
-    private func approvalDetails(_ action: ApprovalsPopoverModel.Action, request: ApprovalsPopoverModel.Request)
-        -> some View
-    {
-        VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
-            if let code = action.code {
-                PaneContextCodeBlock(code: code)
-                    .background {
-                        AccessibilityLabelBridge(
-                            identifier: "agent-approvals.full-preview.\(action.id)",
-                            label: action.fullPreviewLabel ?? "", role: .staticText)
-                    }
-            }
-            if let explanation = action.explanation { Text(explanation).textSelection(.enabled) }
-            if action.stopsLiveDaemon { liveDaemonWarning }
-            Grid(alignment: .leading, horizontalSpacing: AppStyles.General.Spacing.loose) {
-                metadata("Action", value: action.method)
-                metadata("Caller", value: request.caller)
-                metadata("Target pane", value: action.target)
-                metadata(
-                    "Wait timeout",
-                    value: "\(request.waitLabel) (expires in \(labels.remaining[request.id] ?? "—"))")
-            }
-        }
-        .font(.system(size: AppStyles.General.Typography.textSm))
-    }
-
-    private func grantDetails(_ grant: ApprovalsPopoverModel.Grant) -> some View {
-        VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
-            Grid(alignment: .leading, horizontalSpacing: AppStyles.General.Spacing.loose) {
-                metadata("Scope", value: grant.scopeLabel)
-                metadata("Caller", value: grant.caller)
-                metadata("Remaining", value: "\(labels.remaining[grant.id] ?? "—") left")
-            }
-        }
-        .font(.system(size: AppStyles.General.Typography.textSm))
-    }
-
-    private func resolvedDetails(_ item: ApprovalsPopoverModel.ResolvedItem) -> some View {
-        VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
-            if let code = item.code {
-                PaneContextCodeBlock(code: code)
-                    .background {
-                        AccessibilityLabelBridge(
-                            identifier: "agent-approvals.resolved-preview.\(item.id.uuidString)",
-                            label: item.fullPreviewLabel ?? "", role: .staticText)
-                    }
-            }
-            Grid(alignment: .leading, horizontalSpacing: AppStyles.General.Spacing.loose) {
-                if let method = item.method { metadata("Action", value: method) }
-                if let caller = item.caller { metadata("Caller", value: caller) }
-                if let target = item.target { metadata("Target pane", value: target) }
-                if let outcomeText = item.outcomeText { metadata("Outcome", value: outcomeText) }
-                metadata("Resolved", value: age(item.id))
-            }
-        }
-        .font(.system(size: AppStyles.General.Typography.textSm))
-    }
-
-    private func metadata(_ label: String, value: String) -> some View {
-        GridRow {
-            Text(label).foregroundStyle(.secondary)
-            Text(value).textSelection(.enabled)
-        }
-    }
-
-    private func age(_ id: UUID) -> String { labels.ages[id] ?? "—" }
+    func age(_ id: UUID) -> String { labels.ages[id] ?? "—" }
+    func compactAge(_ id: UUID) -> String { labels.compactAges[id] ?? "—" }
 }

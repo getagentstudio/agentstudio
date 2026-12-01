@@ -13,6 +13,10 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
         package let id: Int
         package let title: String
         package let target: String
+        /// Compact row label for `target`: no `Pane ` prefix or pane-code suffix, long paths as `…/<parent>/<leaf>`.
+        package let targetPath: String
+        /// Uppercase 8-character pane code shown beside the terminal glyph, when the target names a pane.
+        package let targetPaneCode: String?
         package let targetPaneId: UUID?
         package let method: String
         package let explanation: String?
@@ -25,6 +29,9 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
     package struct Request: Sendable, Equatable, Identifiable {
         package let id: UUID
         package let caller: String
+        /// Agent name from `caller` without the `Claimed ` prefix or `· pid` suffix.
+        package let callerAgent: String
+        package let callerPid: String?
         package let scope: SidebarApprovalScope
         package let offersWholeAppScope: Bool
         package let actions: [Action]
@@ -35,7 +42,11 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
         package let id: UUID
         package let title: String
         package let scopeLabel: String
+        package let scopeShortLabel: String
+        package let isWholeAppScope: Bool
         package let caller: String
+        package let callerAgent: String
+        package let callerPid: String?
     }
 
     package struct ResolvedItem: Sendable, Equatable, Identifiable {
@@ -43,8 +54,10 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
         package let title: String
         package let outcome: SidebarActionNotice.Outcome
         package let caller: String?
+        package let callerAgent: String?
         package let target: String?
-        package let targetSubtitle: String?
+        package let targetPath: String?
+        package let targetPaneCode: String?
         package let method: String?
         package let targetPaneId: UUID?
         package let entries: [String]
@@ -70,9 +83,10 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
                 let elapsed = schedule.offset().components
                 let now = baseDate.addingTimeInterval(
                     Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18)
+                let compactAges = ages.mapValues { Self.duration(now.timeIntervalSince($0)) }
                 let labels = ApprovalsTimeLabels(
                     remaining: deadlines.mapValues { Self.duration($0.timeIntervalSince(now)) },
-                    ages: ages.mapValues { Self.duration(now.timeIntervalSince($0)) + " ago" })
+                    ages: compactAges.mapValues { $0 + " ago" }, compactAges: compactAges)
                 if previous != labels {
                     previous = labels
                     await apply(labels)
@@ -123,8 +137,10 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
         let requests: [Request] = snapshot.pendingApprovals.map { request in
             deadlines[request.requestId] = request.expiresAt
             ages[request.requestId] = request.createdAt
+            let caller = callerLabels(request.requesterLabel)
             return Request(
-                id: request.requestId, caller: request.requesterLabel, scope: request.defaultScope,
+                id: request.requestId, caller: request.requesterLabel, callerAgent: caller.agent,
+                callerPid: caller.pid, scope: request.defaultScope,
                 offersWholeAppScope: request.offersWholeAppScope,
                 actions: request.actions.enumerated().map { prepareAction($0.element, index: $0.offset) },
                 waitLabel: "\(Int(request.expiresAt.timeIntervalSince(request.createdAt).rounded()))s")
@@ -132,8 +148,21 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
         let grants: [Grant] = snapshot.activeGrants.map { grant in
             deadlines[grant.grantId] = grant.expiresAt
             let scope = scopeLabel(grant)
+            let caller = callerLabels(grant.requesterLabel)
+            let isWholeAppScope: Bool
+            let scopeShortLabel: String
+            switch grant.scope {
+            case .app:
+                isWholeAppScope = true
+                scopeShortLabel = "All"
+            case .workspace:
+                isWholeAppScope = false
+                scopeShortLabel = grant.workspaceName ?? "Workspace"
+            }
             return Grant(
-                id: grant.grantId, title: "5-min grant · \(scope)", scopeLabel: scope, caller: grant.requesterLabel)
+                id: grant.grantId, title: "5-min grant · \(scope)", scopeLabel: scope,
+                scopeShortLabel: scopeShortLabel, isWholeAppScope: isWholeAppScope, caller: grant.requesterLabel,
+                callerAgent: caller.agent, callerPid: caller.pid)
         }
         let resolved: [ResolvedItem] = snapshot.recentNotices.map { notice in
             ages[notice.id] = notice.createdAt
@@ -178,17 +207,12 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
 
     private static func prepareResolved(_ notice: SidebarActionNotice) -> ResolvedItem {
         let extracted = extractCode(method: notice.method, summary: notice.commandSummary)
-        let targetSubtitle: String?
-        if let target = notice.target {
-            let callerSuffix = notice.caller.map { " · \($0)" } ?? ""
-            targetSubtitle = "Target: \(target)\(callerSuffix)"
-        } else {
-            targetSubtitle = notice.caller
-        }
+        let target = notice.target.map { targetLabels($0, targetPaneId: notice.targetPaneId) }
         let outcomeText = notice.entries.isEmpty ? nil : notice.entries.joined(separator: " · ")
         return ResolvedItem(
-            id: notice.id, title: notice.title, outcome: notice.outcome, caller: notice.caller, target: notice.target,
-            targetSubtitle: targetSubtitle, method: extracted.method ?? notice.method,
+            id: notice.id, title: notice.title, outcome: notice.outcome, caller: notice.caller,
+            callerAgent: notice.caller.map { callerLabels($0).agent }, target: notice.target,
+            targetPath: target?.path, targetPaneCode: target?.paneCode, method: extracted.method ?? notice.method,
             targetPaneId: notice.targetPaneId,
             entries: notice.entries, outcomeText: outcomeText, code: extracted.code,
             inlineCode: extracted.code.map(inlinePreview),
@@ -239,10 +263,50 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
         default:
             break
         }
+        let target = targetLabels(preview.destination, targetPaneId: preview.targetPaneId)
         return Action(
-            id: index, title: title, target: preview.destination, targetPaneId: preview.targetPaneId,
+            id: index, title: title, target: preview.destination, targetPath: target.path,
+            targetPaneCode: target.paneCode, targetPaneId: preview.targetPaneId,
             method: method, explanation: explanation, code: code, inlineCode: code.map(inlinePreview),
             fullPreviewLabel: code.map { String($0.characters) }, stopsLiveDaemon: preview.stopsLiveDaemon)
+    }
+
+    /// Splits a destination such as `Pane /Users/me/code/app · 8f40f16c` into a compact row path
+    /// (`…/code/app`) and its uppercase pane code. Short non-path labels stay intact.
+    private static func targetLabels(_ destination: String, targetPaneId: UUID?) -> (path: String, paneCode: String?) {
+        var label = destination
+        if label.hasPrefix("Pane ") { label.removeFirst("Pane ".count) }
+        var paneCode: String?
+        if let separator = label.range(of: " · ", options: .backwards) {
+            let suffix = label[separator.upperBound...]
+            if suffix.count == 8, suffix.allSatisfy(\.isHexDigit) {
+                paneCode = suffix.uppercased()
+                label = String(label[..<separator.lowerBound])
+            }
+        } else if label.hasSuffix(")"), let openParen = label.range(of: " (", options: .backwards) {
+            let inner = label[openParen.upperBound..<label.index(before: label.endIndex)]
+            if inner.count == 8, inner.allSatisfy(\.isHexDigit) {
+                paneCode = inner.uppercased()
+                label = String(label[..<openParen.lowerBound])
+            }
+        }
+        let components = label.split(separator: "/", omittingEmptySubsequences: true)
+        let path =
+            components.count > 2 ? "…/\(components[components.count - 2])/\(components[components.count - 1])" : label
+        return (path, paneCode ?? targetPaneId.map { String($0.uuidString.suffix(8)).uppercased() })
+    }
+
+    /// Splits a requester label such as `Claimed codex · pid 87463` into agent name and PID.
+    private static func callerLabels(_ requesterLabel: String) -> (agent: String, pid: String?) {
+        var agent = Substring(requesterLabel)
+        if agent.hasPrefix("Claimed ") { agent = agent.dropFirst("Claimed ".count) }
+        if let pidSeparator = agent.range(of: " · pid ") { agent = agent[..<pidSeparator.lowerBound] }
+        var pid: String?
+        if let pidLabel = requesterLabel.range(of: "pid ") {
+            let digits = requesterLabel[pidLabel.upperBound...].prefix(while: \.isNumber)
+            if !digits.isEmpty { pid = String(digits) }
+        }
+        return (String(agent), pid)
     }
 
     private static func inlinePreview(_ code: AttributedString) -> AttributedString {
@@ -257,8 +321,11 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
 
 package struct ApprovalsTimeLabels: Sendable, Equatable {
     package let remaining: [UUID: String]
+    /// Reading-pane ages (`"9s ago"`).
     package let ages: [UUID: String]
-    package static let empty = Self(remaining: [:], ages: [:])
+    /// Row ages beside the clock glyph (`"9s"`).
+    package let compactAges: [UUID: String]
+    package static let empty = Self(remaining: [:], ages: [:], compactAges: [:])
 }
 
 /// Projects an injected clock's concrete instant into a relative offset. The

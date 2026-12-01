@@ -1,0 +1,153 @@
+import AgentStudioCore
+import AgentStudioInfrastructure
+import AgentStudioSharedComponents
+import Foundation
+import SwiftUI
+
+extension AgentApprovalToolbarControl {
+    @ViewBuilder func detailContent(for selection: ApprovalsPopoverModel.Selection?) -> some View {
+        switch selection {
+        case .request(let id):
+            if let request = model.requestByID[id] {
+                ForEach(request.actions) { approvalDetails($0, request: request) }
+            }
+        case .grant(let id):
+            if let grant = model.grantByID[id] {
+                grantDetails(grant)
+            }
+        case .resolved(let id):
+            if let item = model.resolvedByID[id] {
+                resolvedDetails(item)
+            }
+        case nil:
+            EmptyView()
+        }
+    }
+
+    private func approvalDetails(_ action: ApprovalsPopoverModel.Action, request: ApprovalsPopoverModel.Request)
+        -> some View
+    {
+        VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
+            if let code = action.code {
+                PaneContextCodeBlock(code: code)
+                    .background {
+                        AccessibilityLabelBridge(
+                            identifier: "agent-approvals.full-preview.\(action.id)",
+                            label: action.fullPreviewLabel ?? "", role: .staticText)
+                    }
+            }
+            if let explanation = action.explanation { Text(explanation).textSelection(.enabled) }
+            if action.stopsLiveDaemon { liveDaemonWarning }
+            Grid(alignment: .leading, horizontalSpacing: AppStyles.General.Spacing.loose) {
+                metadata("Action", value: action.method)
+                metadata("Caller", value: request.caller)
+                metadata("Target pane", value: action.target)
+                metadata(
+                    "Wait timeout",
+                    value: "\(request.waitLabel) (expires in \(labels.remaining[request.id] ?? "—"))")
+            }
+        }
+        .font(.system(size: AppStyles.General.Typography.textSm))
+    }
+
+    private func grantDetails(_ grant: ApprovalsPopoverModel.Grant) -> some View {
+        VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
+            Grid(alignment: .leading, horizontalSpacing: AppStyles.General.Spacing.loose) {
+                metadata("Scope", value: grant.scopeLabel)
+                metadata("Caller", value: grant.caller)
+                metadata("Remaining", value: "\(labels.remaining[grant.id] ?? "—") left")
+            }
+        }
+        .font(.system(size: AppStyles.General.Typography.textSm))
+    }
+
+    private func resolvedDetails(_ item: ApprovalsPopoverModel.ResolvedItem) -> some View {
+        VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
+            if let code = item.code {
+                PaneContextCodeBlock(code: code)
+                    .background {
+                        AccessibilityLabelBridge(
+                            identifier: "agent-approvals.resolved-preview.\(item.id.uuidString)",
+                            label: item.fullPreviewLabel ?? "", role: .staticText)
+                    }
+            }
+            Grid(alignment: .leading, horizontalSpacing: AppStyles.General.Spacing.loose) {
+                if let method = item.method { metadata("Action", value: method) }
+                if let caller = item.caller { metadata("Caller", value: caller) }
+                if let target = item.target { metadata("Target pane", value: target) }
+                if let outcomeText = item.outcomeText { metadata("Outcome", value: outcomeText) }
+                metadata("Resolved", value: age(item.id))
+            }
+        }
+        .font(.system(size: AppStyles.General.Typography.textSm))
+    }
+
+    private func metadata(_ label: String, value: String) -> some View {
+        GridRow {
+            Text(label).foregroundStyle(.secondary)
+            Text(value).textSelection(.enabled)
+        }
+    }
+
+    // MARK: - Icon-first row metadata (non-interactive glyphs; full prose stays in the reading pane)
+
+    enum MetadataSymbol {
+        static let worktreeOcticon = "octicon-git-worktree"
+        static let pane = "terminal"
+        static let agent = "sparkles"
+        static let process = "cpu"
+        static let age = "clock"
+    }
+
+    func rowTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: AppStyles.General.Typography.textBase, weight: .medium))
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    func metadataLine<Items: View>(@ViewBuilder items: () -> Items) -> some View {
+        HStack(spacing: AppStyles.General.Spacing.loose) { items() }
+            .font(.system(size: AppStyles.General.Typography.textXs))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+    }
+
+    func metadataItem(_ symbol: String, _ text: String) -> some View {
+        HStack(spacing: AppStyles.General.Spacing.tight) {
+            Image(systemName: symbol)
+                .font(.system(size: AppStyles.Components.PaneContext.metadataIconSize))
+                .accessibilityHidden(true)
+            Text(text)
+        }
+    }
+
+    func worktreePath(_ path: String) -> some View {
+        HStack(spacing: AppStyles.General.Spacing.tight) {
+            OcticonImage(
+                name: MetadataSymbol.worktreeOcticon, size: AppStyles.Components.PaneContext.metadataIconSize,
+                loader: octiconLoader
+            )
+            .accessibilityHidden(true)
+            Text(path).truncationMode(.middle)
+        }
+    }
+
+    func targetLine(path: String, paneCode: String?) -> some View {
+        metadataLine {
+            worktreePath(path)
+            Spacer(minLength: AppStyles.General.Spacing.standard)
+            if let paneCode {
+                HStack(spacing: AppStyles.General.Spacing.tight) {
+                    Image(systemName: MetadataSymbol.pane)
+                        .font(.system(size: AppStyles.Components.PaneContext.metadataIconSize))
+                        .accessibilityHidden(true)
+                    Text(paneCode)
+                        .font(.system(size: AppStyles.General.Typography.textXxs, design: .monospaced))
+                }
+                .foregroundStyle(.tertiary)
+                .fixedSize()
+            }
+        }
+    }
+}

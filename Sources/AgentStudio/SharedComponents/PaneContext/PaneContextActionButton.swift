@@ -9,6 +9,10 @@ package struct PaneContextActionButton: View {
         case commit
         case destructive
         case details(OcticonLoader)
+        /// Outlined alternative with the control's spec icon leading the label in a semantic tint.
+        case iconAlternative(iconTint: Color, OcticonLoader)
+        /// Filled commit with the control's spec icon leading the label in the commit foreground.
+        case iconCommit(OcticonLoader)
     }
 
     private let control: PaneContextControlModel
@@ -49,7 +53,21 @@ package struct PaneContextActionButton: View {
             formButton(style: .alternative) {
                 HStack(spacing: AppStyles.General.Spacing.tight) {
                     Text(control.label)
-                    detailsIcon(loader).accessibilityHidden(true)
+                    controlIcon(loader).accessibilityHidden(true)
+                }
+            }
+        case .iconAlternative(let iconTint, let loader):
+            formButton(style: .alternative) {
+                HStack(spacing: AppStyles.General.Spacing.tight) {
+                    controlIcon(loader).foregroundStyle(iconTint).accessibilityHidden(true)
+                    Text(control.label)
+                }
+            }
+        case .iconCommit(let loader):
+            formButton(style: .commit) {
+                HStack(spacing: AppStyles.General.Spacing.tight) {
+                    controlIcon(loader).accessibilityHidden(true)
+                    Text(control.label)
                 }
             }
         }
@@ -69,7 +87,7 @@ package struct PaneContextActionButton: View {
             accessibilityHelp: control.accessibilityHelp)
     }
 
-    @ViewBuilder private func detailsIcon(_ loader: OcticonLoader) -> some View {
+    @ViewBuilder private func controlIcon(_ loader: OcticonLoader) -> some View {
         switch control.icon {
         case .system(let symbol): Image(systemName: symbol)
         case .octicon(let symbol):

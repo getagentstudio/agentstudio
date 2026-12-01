@@ -79,21 +79,19 @@ enum AgentApprovalControl: String {
                 label: "Approve once", helpText: "Allow only the actions on this card", icon: .system(.checkmark))
         case .allowForWindow:
             ActionSpec(
-                label: "Allow 5 min", helpText: "Allow this agent session to act within the selected scope",
+                label: "Approve 5 min", helpText: "Allow this agent session to act within the selected scope",
                 icon: .system(.clock))
         case .deny:
             ActionSpec(label: "Deny", helpText: "Deny this approval request", icon: .system(.xmark))
         case .denialReason:
             ActionSpec(label: "Reason (optional)", helpText: "Explain the denial", icon: .system(.docText))
         case .grantScope:
-            ActionSpec(label: "5-min scope:", helpText: "Choose where the timed grant applies", icon: .system(.scope))
+            ActionSpec(label: "5m", helpText: "Choose where the 5-minute grant applies", icon: .system(.clock))
         case .workspace:
             ActionSpec(
-                label: "This workspace", helpText: "Keep the timed grant in the target workspace",
-                icon: .system(.folder))
+                label: "Workspace", helpText: "Keep the timed grant in the target workspace", icon: .system(.folder))
         case .allWorkspaces:
-            ActionSpec(
-                label: "All workspaces", helpText: "Apply the timed grant across workspaces", icon: .system(.globe))
+            ActionSpec(label: "All", helpText: "Apply the timed grant across workspaces", icon: .system(.globe))
         case .revoke:
             ActionSpec(label: "Revoke", helpText: "End this timed grant", icon: .system(.xmarkCircle))
         }

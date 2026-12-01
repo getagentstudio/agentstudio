@@ -54,30 +54,60 @@ package struct AskAnswerForm: View {
 
     package static func approvalReview<ScopeContent: View>(
         _ form: AskFormModel.TimedApprovalReview,
-        scope: String, denialReason: Binding<String>, details: DetailsAction? = nil,
+        scope: String, denialReason: Binding<String>, octiconLoader: OcticonLoader, details: DetailsAction? = nil,
         onDecision: @escaping @MainActor (AskFormModel.TimedApprovalSelection) -> Void,
         @ViewBuilder grantScope: () -> ScopeContent
     ) -> some View {
         formSurface(
             VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
-                messageReason(
-                    form.reason, text: denialReason, identifier: form.reason.identifier(in: scope),
-                    labelIdentifier: form.reason.identifier(in: scope) + ".label")
+                compactReason(form.reason, text: denialReason, identifier: form.reason.identifier(in: scope))
                 grantScope()
                 HStack(spacing: AppStyles.General.Spacing.standard) {
-                    PaneContextActionButton(form.approveOnce, role: .commit, scope: scope) { onDecision(.approveOnce) }
-                    PaneContextActionButton(form.allowForWindow, role: .alternative, scope: scope) {
-                        onDecision(.allowForWindow)
-                    }
-                    PaneContextActionButton(form.deny, role: .alternative, scope: scope) { onDecision(.deny) }
                     if let details {
-                        Spacer(minLength: 0)
                         PaneContextActionButton(
                             details.control, role: .details(details.octiconLoader), scope: details.scope,
                             isSelected: details.isSelected, action: details.perform)
                     }
+                    Spacer(minLength: 0)
+                    PaneContextActionButton(
+                        form.deny,
+                        role: .iconAlternative(iconTint: AppStyles.Shell.Sidebar.chipDangerColor, octiconLoader),
+                        scope: scope
+                    ) { onDecision(.deny) }
+                    PaneContextActionButton(
+                        form.approveOnce,
+                        role: .iconAlternative(iconTint: AppStyles.General.Accent.primaryColor, octiconLoader),
+                        scope: scope
+                    ) { onDecision(.approveOnce) }
+                    PaneContextActionButton(form.allowForWindow, role: .iconCommit(octiconLoader), scope: scope) {
+                        onDecision(.allowForWindow)
+                    }
                 }
             })
+    }
+
+    /// Single-line recessed input that grows to four lines; the label doubles as its placeholder and is
+    /// also published through the same `.label` bridge the full-height reason field exposed.
+    private static func compactReason(
+        _ reason: PaneContextControlModel, text: Binding<String>, identifier: String
+    ) -> some View {
+        TextField(reason.label, text: text, axis: .vertical)
+            .accessibilityLabel(reason.label)
+            .accessibilityIdentifier(identifier)
+            .lineLimit(1...4)
+            .textFieldStyle(.plain)
+            .padding(.horizontal, AppStyles.General.Spacing.loose)
+            .padding(.vertical, AppStyles.Components.PaneContext.compactInputVerticalPadding)
+            .background {
+                RoundedRectangle(cornerRadius: AppStyles.Components.PaneContext.formControlCornerRadius)
+                    .fill(Color.black.opacity(AppStyles.Components.PaneContext.compactInputFillOpacity))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: AppStyles.Components.PaneContext.formControlCornerRadius)
+                            .stroke(Color.white.opacity(AppStyles.General.Stroke.muted))
+                    }
+                AccessibilityLabelBridge(identifier: identifier + ".label", label: reason.label, role: .staticText)
+            }
+            .controlHelp(reason.tooltip)
     }
 
     private static func formSurface(_ content: some View) -> some View {
