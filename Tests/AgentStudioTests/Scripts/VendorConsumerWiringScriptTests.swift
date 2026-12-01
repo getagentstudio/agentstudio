@@ -298,7 +298,6 @@ struct VendorConsumerWiringScriptTests {
         ]
         let sourcedOnlyHelpers: Set<String> = [
             "scripts/swift-test-helpers.sh",
-            "scripts/swift-package-sandbox.sh",
             "scripts/swift-compilation-policy.sh",
         ]
         // These observe the existing command pipeline; they never build a
@@ -534,13 +533,17 @@ struct VendorConsumerWiringScriptTests {
     /// `swift package` or `swift run`, with `\` continuations joined.
     private func swiftCommands(in source: String) -> [String] {
         let commandPrefixes = [
-            "swift build", "swift test", "swift package", "swift run", "swift_compilation_policy_build_arguments",
+            "swift build", "swift test", "swift package", "swift run",
+            "\"$SWIFT_BIN\" build", "\"$SWIFT_BIN\" test", "\"$SWIFT_BIN\" package", "\"$SWIFT_BIN\" run",
+            "swift_compilation_policy_build_arguments",
         ]
         let logicalLines = source.replacingOccurrences(of: "\\\n", with: " ")
             .split(separator: "\n")
             .map(String.init)
         return logicalLines.filter { line in
-            commandPrefixes.contains { line.contains($0) }
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.hasPrefix("#") else { return false }
+            return commandPrefixes.contains { trimmed.contains($0) }
         }
     }
 

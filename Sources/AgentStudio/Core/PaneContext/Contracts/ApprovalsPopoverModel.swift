@@ -283,7 +283,8 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
                 paneCode = suffix.uppercased()
                 label = String(label[..<separator.lowerBound])
             }
-        } else if label.hasSuffix(")"), let openParen = label.range(of: " (", options: .backwards) {
+        }
+        if paneCode == nil, label.hasSuffix(")"), let openParen = label.range(of: " (", options: .backwards) {
             let inner = label[openParen.upperBound..<label.index(before: label.endIndex)]
             if inner.count == 8, inner.allSatisfy(\.isHexDigit) {
                 paneCode = inner.uppercased()
@@ -300,10 +301,13 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
     private static func callerLabels(_ requesterLabel: String) -> (agent: String, pid: String?) {
         var agent = Substring(requesterLabel)
         if agent.hasPrefix("Claimed ") { agent = agent.dropFirst("Claimed ".count) }
-        if let pidSeparator = agent.range(of: " · pid ") { agent = agent[..<pidSeparator.lowerBound] }
         var pid: String?
-        if let pidLabel = requesterLabel.range(of: "pid ") {
-            let digits = requesterLabel[pidLabel.upperBound...].prefix(while: \.isNumber)
+        if let pidSeparator = agent.range(of: " · pid ") {
+            let digits = agent[pidSeparator.upperBound...].prefix(while: \.isNumber)
+            if !digits.isEmpty { pid = String(digits) }
+            agent = agent[..<pidSeparator.lowerBound]
+        } else if agent.hasPrefix("pid ") {
+            let digits = agent.dropFirst("pid ".count).prefix(while: \.isNumber)
             if !digits.isEmpty { pid = String(digits) }
         }
         return (String(agent), pid)

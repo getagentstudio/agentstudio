@@ -95,9 +95,12 @@ struct AgentApprovalToolbarTests {
                 .init(
                     method: "terminal.send", destination: "Build Logs (1234abcd)",
                     summary: IPCApprovalPreviewText.terminalInput("ls\n"), targetPaneId: paneId),
+                .init(
+                    method: "terminal.send", destination: "Repo · Build Logs (1234abcd)",
+                    summary: IPCApprovalPreviewText.terminalInput("ls\n"), targetPaneId: paneId),
             ], createdAt: now, expiresAt: now.addingTimeInterval(120))
         let unclaimedRequest = SidebarPendingApprovalPresentation(
-            requestId: UUIDv7.generate(), requesterLabel: "claude", defaultScope: .app, offersWholeAppScope: false,
+            requestId: UUIDv7.generate(), requesterLabel: "rapid 99", defaultScope: .app, offersWholeAppScope: false,
             actions: [
                 .init(
                     method: "terminal.send", destination: "Build Logs",
@@ -127,10 +130,12 @@ struct AgentApprovalToolbarTests {
         #expect(pathActions[1].targetPaneCode == paneCode)
         #expect(pathActions[2].targetPath == "Build Logs")
         #expect(pathActions[2].targetPaneCode == "1234ABCD")
+        #expect(pathActions[3].targetPath == "Repo · Build Logs")
+        #expect(pathActions[3].targetPaneCode == "1234ABCD")
         #expect(prepared.requests[0].callerAgent == "codex")
         #expect(prepared.requests[0].callerPid == "87463")
         #expect(prepared.requests[0].caller == "Claimed codex · pid 87463")
-        #expect(prepared.requests[1].callerAgent == "claude")
+        #expect(prepared.requests[1].callerAgent == "rapid 99")
         #expect(prepared.requests[1].callerPid == nil)
         #expect(prepared.requests[1].actions[0].targetPaneCode == nil)
         #expect(prepared.grants[0].scopeShortLabel == "Build Logs")

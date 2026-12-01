@@ -370,7 +370,7 @@ struct CISwiftBuildInputsScriptTests {
         #expect(!FileManager.default.fileExists(atPath: untrustedArtifact.path))
     }
 
-    @Test("CI Swift package resolve helper retries transient download failures and succeeds within bound")
+    @Test("CI Swift package resolve helper retries transient download failures and respects sandbox and bounds")
     func resolveHelperRetriesTransientFailures() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(
             "ci-resolve-\(UUIDv7.generate().uuidString)")
@@ -378,16 +378,18 @@ struct CISwiftBuildInputsScriptTests {
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let countFile = dir.appendingPathComponent("attempts")
+        let argsFile = dir.appendingPathComponent("args")
         let fakeSwift = dir.appendingPathComponent("fake-swift")
         let scriptBody = """
             #!/usr/bin/env bash
+            printf '%s\n' "$*" > "\(argsFile.path)"
             count=0
             [ -f "\(countFile.path)" ] && count=$(cat "\(countFile.path)")
             count=$((count + 1))
             printf '%s' "$count" > "\(countFile.path)"
-            if (( count < 3 )); then
+            if (( count < ${FAKE_SWIFT_PASS_ON_ATTEMPT:-3} )); then
               echo "error: failed downloading CLibGit2Local.xcframework.zip: badResponseStatusCode(618)" >&2
-              exit 1
+              exit 42
             fi
             exit 0
             """
@@ -399,17 +401,38 @@ struct CISwiftBuildInputsScriptTests {
             arguments: ["-n", "scripts/ci-swift-resolve-packages.sh"])
         #expect(syntax.terminationStatus == 0)
 
+        let buildPath = dir.appendingPathComponent("build").path
+        let sandboxPolicy = dir.appendingPathComponent("sandbox-policy.sh")
+        try "swift_package_sandbox_arguments() { printf '%s\\n' '--disable-sandbox'; }\n".write(
+            to: sandboxPolicy, atomically: true, encoding: .utf8)
         let run = try await runProcessToExit(
             executableURL: URL(fileURLWithPath: "/bin/bash"),
             arguments: ["scripts/ci-swift-resolve-packages.sh"],
             environment: testProcessEnvironmentWithoutLaneState(overrides: [
-                "SWIFT_BUILD_DIR": dir.appendingPathComponent("build").path,
+                "SWIFT_BUILD_DIR": buildPath,
                 "CI_SWIFT_RESOLVE_SWIFT_BIN": fakeSwift.path,
                 "CI_SWIFT_RESOLVE_MAX_ATTEMPTS": "4",
                 "CI_SWIFT_RESOLVE_BACKOFF_SECONDS": "0 0 0",
+                "CI_SWIFT_SANDBOX_POLICY_PATH": sandboxPolicy.path,
             ]))
         #expect(run.terminationStatus == 0)
         #expect(try String(contentsOf: countFile, encoding: .utf8) == "3")
+        let recordedArgs = try String(contentsOf: argsFile, encoding: .utf8)
+        #expect(recordedArgs.contains("package resolve --disable-sandbox --build-path \(buildPath)"))
+
+        try? FileManager.default.removeItem(at: countFile)
+        let exhausted = try await runProcessToExit(
+            executableURL: URL(fileURLWithPath: "/bin/bash"),
+            arguments: ["scripts/ci-swift-resolve-packages.sh"],
+            environment: testProcessEnvironmentWithoutLaneState(overrides: [
+                "SWIFT_BUILD_DIR": buildPath,
+                "CI_SWIFT_RESOLVE_SWIFT_BIN": fakeSwift.path,
+                "CI_SWIFT_RESOLVE_MAX_ATTEMPTS": "2",
+                "CI_SWIFT_RESOLVE_BACKOFF_SECONDS": "   ",
+                "FAKE_SWIFT_PASS_ON_ATTEMPT": "99",
+            ]))
+        #expect(exhausted.terminationStatus == 42)
+        #expect(try String(contentsOf: countFile, encoding: .utf8) == "2")
     }
 }
 

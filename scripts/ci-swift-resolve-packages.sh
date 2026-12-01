@@ -37,7 +37,9 @@ while true; do
     exit "$status"
   fi
   delay_index=$(( attempt - 1 ))
-  if (( delay_index >= ${#backoff_schedule[@]} )); then
+  if (( ${#backoff_schedule[@]} == 0 )); then
+    delay=0
+  elif (( delay_index >= ${#backoff_schedule[@]} )); then
     delay="${backoff_schedule[${#backoff_schedule[@]}-1]}"
   else
     delay="${backoff_schedule[$delay_index]}"
