@@ -41,7 +41,7 @@ struct ProviderIntegrationInstallerTests {
         #expect(
             try String(
                 contentsOf: script.deletingLastPathComponent().appending(path: "integration-version"), encoding: .utf8)
-                == (provider == "cursor" ? "3\n" : "1\n"))
+                == (provider == "cursor" ? "3\n" : provider == "agy" ? "2\n" : "1\n"))
         let hookFile = fixture.codexHome.appending(path: provider == "claude" ? "settings.json" : "hooks.json")
         let text = try String(contentsOf: hookFile, encoding: .utf8)
         #expect(text.contains(script.path))

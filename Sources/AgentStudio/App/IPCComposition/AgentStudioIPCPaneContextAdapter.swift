@@ -271,7 +271,7 @@ struct AgentStudioIPCPaneContextAdapter: AppIPCPaneContextPort {
     private func resolveWriter(_ claim: IPCPaneWriterClaim?, paneId: UUID, handle: String = "self") async throws
         -> PaneContextIPCWriterResolution
     {
-        if UUID(uuidString: handle) == paneId, codexRemoteAttribution != nil {
+        if claim == nil, UUID(uuidString: handle) == paneId, codexRemoteAttribution != nil {
             // The explicitly admitted remote pane owns the effect. Use its real
             // live generation for asks, even when the shell has no writer hint.
             if case .live(let summary) = try? await ingestion.readSessionStatus(paneId: paneId),
