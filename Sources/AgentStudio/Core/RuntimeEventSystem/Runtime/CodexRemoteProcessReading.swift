@@ -4,37 +4,56 @@ import Foundation
 
 package enum CodexIPCProcessOrigin: Sendable, Equatable {
     case ordinary
-    case sharedAppServer
+    case sharedAppServer(endpoint: String?)
     case unavailable
+}
+
+package enum CodexRemoteClientsObservation: Sendable, Equatable {
+    case clients([CodexRemoteClient])
+    case incomplete
 }
 
 package struct CodexRemoteClient: Sendable, Equatable {
     package let conversationId: String?
     package let cwd: String?
+    package let remoteEndpoint: String?
 
-    package init(conversationId: String?, cwd: String?) {
+    package init(conversationId: String?, cwd: String?, remoteEndpoint: String? = nil) {
         self.conversationId = conversationId
         self.cwd = cwd
+        self.remoteEndpoint = remoteEndpoint.flatMap(Self.normalizeEndpoint)
     }
 
     package static func parse(arguments: [String], processDirectory: String?) -> Self? {
         let options = CodexProcessInvocation(arguments)
-        guard let endpoint = options.remoteEndpoint, !endpoint.isEmpty else { return nil }
+        guard let endpoint = options.remoteEndpoint.flatMap(Self.normalizeEndpoint) else { return nil }
         let directory = options.directory.flatMap { $0.hasPrefix("/") ? $0 : nil } ?? processDirectory
-        return .init(conversationId: options.resumedConversation, cwd: directory)
+        return .init(conversationId: options.resumedConversation, cwd: directory, remoteEndpoint: endpoint)
     }
 
+    package static func normalizeEndpoint(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.hasPrefix("unix://") {
+            let path = String(trimmed.dropFirst("unix://".count))
+            guard !path.isEmpty else { return nil }
+            let standardized = path.hasPrefix("/") ? (path as NSString).standardizingPath : path
+            return "unix://\(standardized)"
+        }
+        return trimmed
+    }
 }
 
 /// Recognizes command positions before prompt text or the explicit argument separator.
 struct CodexProcessInvocation {
     private static let optionsWithValues: Set<String> = [
-        "--remote", "--profile", "-p", "--config", "-c", "--cd", "-C", "--model", "-m",
+        "--remote", "--listen", "--profile", "-p", "--config", "-c", "--cd", "-C", "--model", "-m",
         "--provider", "--local-provider", "--sandbox", "-s", "--ask-for-approval", "-a",
         "--add-dir", "--enable", "--disable", "--oss-provider", "--remote-auth-token-env",
     ]
 
     var remoteEndpoint: String?
+    var listenEndpoint: String?
     var directory: String?
     var isAppServer = false
     var resumedConversation: String?
@@ -46,34 +65,63 @@ struct CodexProcessInvocation {
             let name = optionParts.first.map(String.init) ?? ""
             if Self.optionsWithValues.contains(name) {
                 let value = optionParts.count == 2 ? String(optionParts[1]) : arguments.popFirst()
-                switch name {
-                case "--remote": remoteEndpoint = value
-                case "--cd", "-C": directory = value
-                default: break
-                }
+                applyOption(name: name, value: value)
                 continue
             }
             if argument.hasPrefix("-") { continue }
-            isAppServer = argument == "app-server"
+            if argument == "app-server" {
+                isAppServer = true
+                parseSubcommandOptions(arguments, captureResumeSession: false)
+                break
+            }
             if argument == "resume" {
-                resumedConversation = Self.resumeSession(arguments)
+                parseSubcommandOptions(arguments, captureResumeSession: true)
+                break
             }
             break
         }
     }
 
-    private static func resumeSession(_ argv: ArraySlice<String>) -> String? {
+    private mutating func applyOption(name: String, value: String?) {
+        switch name {
+        case "--remote": remoteEndpoint = value
+        case "--listen": listenEndpoint = value
+        case "--cd", "-C": directory = value
+        default: break
+        }
+    }
+
+    private mutating func parseSubcommandOptions(_ argv: ArraySlice<String>, captureResumeSession: Bool) {
         var arguments = argv
+        var seenLastFlag = false
         while let argument = arguments.popFirst() {
-            if argument == "--last" { return nil }
-            if argument == "--" { return arguments.first.flatMap { UUID(uuidString: $0) == nil ? nil : $0 } }
-            if argument.hasPrefix("-") {
-                if Self.optionsWithValues.contains(argument) { _ = arguments.popFirst() }
+            if argument == "--" {
+                if captureResumeSession, !seenLastFlag, resumedConversation == nil,
+                    let positional = arguments.first, UUID(uuidString: positional) != nil
+                {
+                    resumedConversation = positional
+                }
+                break
+            }
+            if argument == "--last" {
+                seenLastFlag = true
+                resumedConversation = nil
                 continue
             }
-            return UUID(uuidString: argument) == nil ? nil : argument
+            let optionParts = argument.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            let name = optionParts.first.map(String.init) ?? ""
+            if Self.optionsWithValues.contains(name) {
+                let value = optionParts.count == 2 ? String(optionParts[1]) : arguments.popFirst()
+                applyOption(name: name, value: value)
+                continue
+            }
+            if argument.hasPrefix("-") { continue }
+            if captureResumeSession, !seenLastFlag, resumedConversation == nil, UUID(uuidString: argument) != nil {
+                resumedConversation = argument
+                continue
+            }
+            break
         }
-        return nil
     }
 }
 
@@ -96,25 +144,34 @@ struct DarwinCodexRemoteClientReader {
         return argv
     }
 
-    func clients(in leader: ZmxProcessIncarnation) -> [CodexRemoteClient] {
-        guard let root = facts.bsdInfo(of: leader.pid), root.incarnation == leader else { return [] }
+    func observeClients(in leader: ZmxProcessIncarnation) -> CodexRemoteClientsObservation {
+        guard let root = facts.bsdInfo(of: leader.pid), root.incarnation == leader else { return .incomplete }
         var pending = [root]
         var clients: [CodexRemoteClient] = []
         var remaining = AppPolicies.Sessions.remoteProcessReadLimit
         while let process = pending.popLast() {
-            guard remaining > 0, facts.bsdInfo(of: process.incarnation.pid) == process else { return [] }
+            guard remaining > 0, facts.bsdInfo(of: process.incarnation.pid) == process else { return .incomplete }
             remaining -= 1
-            if Self.isCodexName(process.executableName), Self.isForeground(process), let argv = arguments(of: process),
-                let client = CodexRemoteClient.parse(
+            if Self.isCodexName(process.executableName), Self.isForeground(process) {
+                guard let argv = arguments(of: process) else { return .incomplete }
+                if let client = CodexRemoteClient.parse(
                     arguments: argv, processDirectory: Self.directory(of: process.incarnation.pid)),
-                Self.isForeground(process)
-            {
-                clients.append(client)
+                    Self.isForeground(process)
+                {
+                    clients.append(client)
+                }
             }
-            guard let children = children(of: process, limit: remaining) else { return [] }
+            guard let children = children(of: process, limit: remaining) else { return .incomplete }
             pending.append(contentsOf: children)
         }
-        return facts.bsdInfo(of: leader.pid)?.incarnation == leader ? clients : []
+        return facts.bsdInfo(of: leader.pid)?.incarnation == leader ? .clients(clients) : .incomplete
+    }
+
+    func clients(in leader: ZmxProcessIncarnation) -> [CodexRemoteClient] {
+        switch observeClients(in: leader) {
+        case .clients(let list): list
+        case .incomplete: []
+        }
     }
 
     private func children(of process: ProcessChainProcessFacts, limit: Int) -> [ProcessChainProcessFacts]? {

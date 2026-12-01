@@ -15,6 +15,14 @@ package enum CodexHookTrustHash {
         return (154...170).contains(minor)
     }
 
+    package static func hooksEnabledByDefault(version: String) -> Bool {
+        let components = version.split(separator: ".")
+        guard components.count == 3, components[0] == "0", let minor = Int(components[1]),
+            Int(components[2]) != nil
+        else { return false }
+        return minor >= 170
+    }
+
     package static func eventKey(_ event: String) -> String {
         var result = ""
         for character in event {

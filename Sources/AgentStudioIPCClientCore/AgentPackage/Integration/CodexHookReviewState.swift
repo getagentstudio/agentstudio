@@ -19,8 +19,14 @@ package struct CodexHookReviewState: Equatable, Sendable {
 }
 
 package struct CodexHookReviewDocument: Equatable, Sendable {
-    package let hooksEnabled: Bool
+    package let hooksEnabledExplicit: Bool?
     package let states: [String: CodexHookReviewState]
+
+    package var hooksEnabled: Bool { hooksEnabledExplicit ?? false }
+
+    package func hooksEnabled(defaultWhenOmitted: Bool) -> Bool {
+        hooksEnabledExplicit ?? defaultWhenOmitted
+    }
 }
 
 /// Read-only projection of Codex's own positional review records. Unsupported
@@ -35,7 +41,7 @@ package enum CodexHookReviewStateReader {
         var table: [String]? = []
         var tables: Set<[String]> = []
         var fields: Set<[String]> = []
-        var enabled = false
+        var enabled: Bool?
         var states: [String: CodexHookReviewState] = [:]
         for line in scanner.lines where line.isStatement {
             let visible = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -73,7 +79,7 @@ package enum CodexHookReviewStateReader {
                 }
             }
         }
-        return .init(hooksEnabled: enabled, states: states)
+        return .init(hooksEnabledExplicit: enabled, states: states)
     }
 
     private static func assign(

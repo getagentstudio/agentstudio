@@ -45,11 +45,15 @@ package protocol ProcessChainReading: Sendable {
     func observe(peer: ProcessChainPeer?, provider: String) -> ProcessChainObservation
     func codexOrigin(peer: ProcessChainPeer?) -> CodexIPCProcessOrigin
     func codexRemoteClients(in leader: ZmxProcessIncarnation) -> [CodexRemoteClient]
+    func codexRemoteClientsObservation(in leader: ZmxProcessIncarnation) -> CodexRemoteClientsObservation
 }
 
 extension ProcessChainReading {
     package func codexOrigin(peer _: ProcessChainPeer?) -> CodexIPCProcessOrigin { .ordinary }
     package func codexRemoteClients(in _: ZmxProcessIncarnation) -> [CodexRemoteClient] { [] }
+    package func codexRemoteClientsObservation(in leader: ZmxProcessIncarnation) -> CodexRemoteClientsObservation {
+        .clients(codexRemoteClients(in: leader))
+    }
 }
 
 package struct ProcessChainProcessFacts: Equatable, Sendable {
@@ -110,6 +114,10 @@ package struct DarwinProcessChainReader: ProcessChainReading {
     package func codexRemoteClients(in leader: ZmxProcessIncarnation) -> [CodexRemoteClient] {
         DarwinCodexRemoteClientReader(facts: facts).clients(in: leader)
     }
+
+    package func codexRemoteClientsObservation(in leader: ZmxProcessIncarnation) -> CodexRemoteClientsObservation {
+        DarwinCodexRemoteClientReader(facts: facts).observeClients(in: leader)
+    }
 }
 
 /// CLI → optional hook-script shell → Cursor's zsh if applicable → first provider → shell → shell parent.
@@ -166,9 +174,11 @@ private struct ProcessChainWalk {
             ancestor = try parent(of: ancestor.incarnation.pid, expected: ancestor)
             guard DarwinCodexRemoteClientReader.isCodexName(ancestor.executableName) else { continue }
             guard let argv = arguments(ancestor) else { return .unavailable }
-            if CodexProcessInvocation(argv).isAppServer {
+            let invocation = CodexProcessInvocation(argv)
+            if invocation.isAppServer {
                 try requirePeerVersion(peer)
-                return .sharedAppServer
+                let endpoint = invocation.listenEndpoint.flatMap(CodexRemoteClient.normalizeEndpoint)
+                return .sharedAppServer(endpoint: endpoint)
             }
             // A TUI belongs to its own pane even if an outer agent launched it.
             try requirePeerVersion(peer)

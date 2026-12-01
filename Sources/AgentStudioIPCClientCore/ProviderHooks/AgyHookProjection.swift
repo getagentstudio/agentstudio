@@ -25,12 +25,13 @@ package struct AgyHookPayload: Decodable, Sendable {
     let cwd: String?
     let modelName: String?
     let invocationNum: InvocationNumber?
+    let stepIdx: InvocationNumber?
     let toolCall: ToolCall?
     let error: String?
     let terminationReason: String?
     let fullyIdle: Bool?
 
-    // ProtoJSON may use a JSON string for a 64-bit invocation number.
+    // ProtoJSON may use a JSON string for a 64-bit invocation or step number.
     struct InvocationNumber: Decodable, Sendable {
         let identifier: String
         init(from decoder: any Decoder) throws {
@@ -61,14 +62,31 @@ package enum AgyHookProjection {
         case .preInvocation: (name, toolId) = (.turnStart, nil)
         case .postInvocation: return nil
         case .preToolUse, .postToolUse:
-            guard let identifier = payload.toolCall?.id, !identifier.isEmpty else { return nil }
+            let identifier: String?
+            if let explicit = payload.toolCall?.id, !explicit.isEmpty {
+                identifier = explicit
+            } else if let step = payload.stepIdx?.identifier, !step.isEmpty {
+                identifier = "step-\(step)"
+            } else {
+                identifier = nil
+            }
+            guard let identifier else { return nil }
             name = eventName == .preToolUse ? .toolActivity : (failed ? .toolFailed : .toolCompleted)
             toolId = identifier
         case .stop:
-            switch payload.terminationReason {
-            case "USER_CANCELED": name = .turnAbort
-            case "ERROR": name = .turnFailed
-            default: name = failed ? .turnFailed : .turnDone
+            switch payload.terminationReason?.uppercased() {
+            case "USER_CANCELED", "CANCELED", "CANCELLED":
+                name = .turnAbort
+            case "ERROR":
+                name = .turnFailed
+            default:
+                if failed {
+                    name = .turnFailed
+                } else if payload.fullyIdle == false {
+                    return nil
+                } else {
+                    name = .turnDone
+                }
             }
             toolId = nil
         }

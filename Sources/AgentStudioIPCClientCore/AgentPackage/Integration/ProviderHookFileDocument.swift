@@ -67,6 +67,7 @@ package struct ProviderHookFileDocument: Equatable, Sendable {
     package let provider: AgentPackageProvider
     package private(set) var eventOrder: [String]
     package var groupsByEvent: [String: [ProviderHookGroup]]
+    private var packMetadata: [ProviderHookJSONValue.Member]
     private var root: ProviderHookJSONValue
 
     package init(provider: AgentPackageProvider, data: Data?, path: String) throws {
@@ -78,10 +79,16 @@ package struct ProviderHookFileDocument: Equatable, Sendable {
             guard root.members != nil else { throw CocoaError(.propertyListReadCorrupt) }
             let hooks = root[Self.hookKey(provider)] ?? .object([])
             guard let events = hooks.members else { throw CocoaError(.propertyListReadCorrupt) }
-            eventOrder = events.map(\.name)
+            var order: [String] = []
+            var metadata: [ProviderHookJSONValue.Member] = []
             groupsByEvent = [:]
             for event in events {
+                if provider == .agy, event.name == "enabled" {
+                    metadata.append(event)
+                    continue
+                }
                 guard let entries = event.value.elements else { throw CocoaError(.propertyListReadCorrupt) }
+                order.append(event.name)
                 groupsByEvent[event.name] = try entries.map { entry in
                     if Self.isFlat(provider: provider, event: event.name) {
                         return ProviderHookGroup(
@@ -100,6 +107,8 @@ package struct ProviderHookFileDocument: Equatable, Sendable {
                         }, preserved: entry)
                 }
             }
+            eventOrder = order
+            packMetadata = metadata
         } catch {
             throw AgentPackageInstallationError.configurationUnreadable(path)
         }
@@ -122,7 +131,7 @@ package struct ProviderHookFileDocument: Equatable, Sendable {
         }
         let key = Self.hookKey(provider)
         if provider == .agy {
-            result.set(key, to: events.isEmpty ? nil : .object(events))
+            result.set(key, to: events.isEmpty ? nil : .object(packMetadata + events))
         } else if !events.isEmpty || root[key] != nil {
             result.set(key, to: .object(events))
         }

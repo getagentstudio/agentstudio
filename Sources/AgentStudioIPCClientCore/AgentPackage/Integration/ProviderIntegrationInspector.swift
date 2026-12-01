@@ -135,10 +135,31 @@ package enum ProviderIntegrationInspector {
                 throw CocoaError(.fileReadInapplicableStringEncoding)
             }
             review = try CodexHookReviewStateReader.read(text)
-            if !review.hooksEnabled { problems.append(.codexHooksFeatureOff(path: config.path)) }
         } catch {
             problems.append(.codexTrustUnknown(reason: .stateUnreadable(path: config.path)))
             return
+        }
+        var cachedVersion: String??
+        func resolveVersion() -> String? {
+            if let cached = cachedVersion { return cached }
+            let resolved: String?
+            if let reader = props.codexVersion {
+                resolved = reader()
+            } else {
+                resolved = CodexVersionProbe.read(environment: props.environment)
+            }
+            cachedVersion = .some(resolved)
+            return resolved
+        }
+        let hooksEnabled: Bool
+        if let explicit = review.hooksEnabledExplicit {
+            hooksEnabled = explicit
+        } else {
+            let defaultEnabled = resolveVersion().map(CodexHookTrustHash.hooksEnabledByDefault(version:)) ?? false
+            hooksEnabled = review.hooksEnabled(defaultWhenOmitted: defaultEnabled)
+        }
+        if !hooksEnabled {
+            problems.append(.codexHooksFeatureOff(path: config.path))
         }
         guard let document else { return }
         let owned = document.eventOrder.flatMap { event in
@@ -154,13 +175,7 @@ package enum ProviderIntegrationInspector {
             }
         }
         guard !owned.isEmpty else { return }
-        let observedVersion: String?
-        if let reader = props.codexVersion {
-            observedVersion = reader()
-        } else {
-            observedVersion = CodexVersionProbe.read(environment: props.environment)
-        }
-        guard let version = observedVersion else {
+        guard let version = resolveVersion() else {
             problems.append(.codexTrustUnknown(reason: .versionUnavailable))
             return
         }

@@ -43,9 +43,11 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
         package let outcome: SidebarActionNotice.Outcome
         package let caller: String?
         package let target: String?
+        package let targetSubtitle: String?
         package let method: String?
         package let targetPaneId: UUID?
         package let entries: [String]
+        package let outcomeText: String?
         package let code: AttributedString?
         package let inlineCode: AttributedString?
         package let fullPreviewLabel: String?
@@ -100,13 +102,16 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
     package let resolved: [ResolvedItem]
     package let resolvedByID: [UUID: ResolvedItem]
     package let orderedSelections: [Selection]
+    package let orderedSelectionSet: Set<Selection>
+    package let hasContent: Bool
     package let badge: String?
     package let count: Int
     package let timing: Timing
 
     package static let empty = Self(
         requests: [], requestByID: [:], firstTargetPaneId: nil, grants: [], grantByID: [:], resolved: [],
-        resolvedByID: [:], orderedSelections: [], badge: nil, count: 0, timing: .init(deadlines: [:], ages: [:]))
+        resolvedByID: [:], orderedSelections: [], orderedSelectionSet: [], hasContent: false, badge: nil, count: 0,
+        timing: .init(deadlines: [:], ages: [:]))
 
     @concurrent
     package nonisolated static func prepare(_ snapshot: SidebarApprovalAttentionSnapshot) async -> Self {
@@ -141,7 +146,9 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
             firstTargetPaneId: firstPane, grants: grants,
             grantByID: Dictionary(uniqueKeysWithValues: grants.map { ($0.id, $0) }), resolved: resolved,
             resolvedByID: Dictionary(uniqueKeysWithValues: resolved.map { ($0.id, $0) }),
-            orderedSelections: selections, badge: badge, count: count, timing: .init(deadlines: deadlines, ages: ages))
+            orderedSelections: selections, orderedSelectionSet: Set(selections),
+            hasContent: !selections.isEmpty, badge: badge, count: count, timing: .init(deadlines: deadlines, ages: ages)
+        )
     }
 
     private static func scopeLabel(_ grant: SidebarActiveGrantPresentation) -> String {
@@ -167,10 +174,20 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
 
     private static func prepareResolved(_ notice: SidebarActionNotice) -> ResolvedItem {
         let extracted = extractCode(method: notice.method, summary: notice.commandSummary)
+        let targetSubtitle: String?
+        if let target = notice.target {
+            let callerSuffix = notice.caller.map { " · \($0)" } ?? ""
+            targetSubtitle = "Target: \(target)\(callerSuffix)"
+        } else {
+            targetSubtitle = notice.caller
+        }
+        let outcomeText = notice.entries.isEmpty ? nil : notice.entries.joined(separator: " · ")
         return ResolvedItem(
             id: notice.id, title: notice.title, outcome: notice.outcome, caller: notice.caller, target: notice.target,
-            method: extracted.method ?? notice.method, targetPaneId: notice.targetPaneId, entries: notice.entries,
-            code: extracted.code, inlineCode: extracted.code.map(inlinePreview),
+            targetSubtitle: targetSubtitle, method: extracted.method ?? notice.method,
+            targetPaneId: notice.targetPaneId,
+            entries: notice.entries, outcomeText: outcomeText, code: extracted.code,
+            inlineCode: extracted.code.map(inlinePreview),
             fullPreviewLabel: extracted.code.map { String($0.characters) })
     }
 

@@ -1,5 +1,4 @@
 import AgentStudioAppIPC
-import AgentStudioCore
 import AgentStudioIPCTransport
 import AgentStudioInfrastructure
 import AgentStudioProgrammaticControl
@@ -9,6 +8,7 @@ import Synchronization
 import Testing
 
 @testable import AgentStudio
+@testable import AgentStudioCore
 
 @MainActor
 @Suite("Remote Codex pane attribution", .serialized)
@@ -21,7 +21,9 @@ struct CodexRemotePaneAttributionTests {
             let targetId = harness.sparePaneId
             let conversation = UUIDv7.generate().uuidString
             let cwd = "/tmp/model-workspace"
-            let client = CodexRemoteClient(conversationId: route == .exact ? conversation : nil, cwd: cwd)
+            let client = CodexRemoteClient(
+                conversationId: route == .exact ? conversation : nil, cwd: cwd,
+                remoteEndpoint: RemoteCodexProcessFixture.defaultEndpoint)
             source.set([client], on: targetId)
             if route == .ambiguous {
                 let extra = harness.commandHarness.store.createPane(title: "Second remote client")
@@ -59,7 +61,12 @@ struct CodexRemotePaneAttributionTests {
         try await withFixture { harness, source in
             let conversation = UUIDv7.generate().uuidString
             let target = harness.sparePaneId
-            source.set([.init(conversationId: conversation, cwd: nil)], on: target)
+            source.set(
+                [
+                    .init(
+                        conversationId: conversation, cwd: nil,
+                        remoteEndpoint: RemoteCodexProcessFixture.defaultEndpoint)
+                ], on: target)
             let noticeId = UUIDv7.generate()
             let notice = IPCPaneMessageSendParams(
                 handle: target.uuidString, messageId: noticeId, writer: nil,
@@ -120,12 +127,89 @@ struct CodexRemotePaneAttributionTests {
         ]
         #expect(
             CodexRemoteClient.parse(arguments: invocation, processDirectory: "/tmp/other")
-                == .init(conversationId: thread, cwd: "/tmp/project"))
+                == .init(conversationId: thread, cwd: "/tmp/project", remoteEndpoint: "unix:///tmp/fixture.sock"))
+        let resumeWithTrailingFlags = [
+            "codex", "resume", "--remote", "unix:///tmp/fixture.sock", "-C", "/tmp/project", thread,
+        ]
+        #expect(
+            CodexRemoteClient.parse(arguments: resumeWithTrailingFlags, processDirectory: "/tmp/other")
+                == .init(conversationId: thread, cwd: "/tmp/project", remoteEndpoint: "unix:///tmp/fixture.sock"))
+        let resumePromptSpoof = [
+            "codex", "resume", "describe", "--remote", "unix:///tmp/fixture.sock",
+        ]
+        #expect(CodexRemoteClient.parse(arguments: resumePromptSpoof, processDirectory: "/tmp/other") == nil)
+        let appServer = CodexProcessInvocation(["codex", "app-server", "--listen", "unix:///tmp/fixture.sock"])
+        #expect(appServer.isAppServer)
+        #expect(appServer.listenEndpoint == "unix:///tmp/fixture.sock")
         #expect(
             CodexRemoteClient.parse(
                 arguments: ["codex", "prompt", "--remote", "unix:///tmp/fixture.sock"], processDirectory: "/tmp/project"
             )
                 == nil)
+    }
+
+    @Test("Clients connected to a different app-server endpoint are rejected")
+    func rejectsCrossEndpointRemoteClient() async throws {
+        try await withFixture { harness, source in
+            let conversation = UUIDv7.generate().uuidString
+            let target = harness.sparePaneId
+            source.set(
+                [.init(conversationId: conversation, cwd: "/tmp/work", remoteEndpoint: "unix:///tmp/other.sock")],
+                on: target)
+            let result = try await harness.sessionEvent(
+                paneId: harness.boundPaneId,
+                provider: .init(identifier: "codex", version: "0.170.0", mode: "cli"), name: "sessionStart",
+                conversationId: conversation)
+            #expect(result.disposition == .ignored)
+            let ask = IPCPaneMessageSendParams(
+                handle: target.uuidString, messageId: UUIDv7.generate(), writer: nil,
+                sourceOccurredAt: .now, importance: .info, body: "Wrong server", actions: [],
+                shape: .notice, correlationId: UUIDv7.generate())
+            let writeResponse = try await harness.response(
+                method: "pane.message.send",
+                params: JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(ask)),
+                authentication: .boundPane)
+            #expect(writeResponse.error?.message.contains("--pane <pane-id>") == true)
+        }
+    }
+
+    @Test("Incomplete remote process inspection fails closed")
+    func incompleteObservationFailsClosed() async throws {
+        try await withFixture { harness, source in
+            let conversation = UUIDv7.generate().uuidString
+            let target = harness.sparePaneId
+            source.set(
+                [
+                    .init(
+                        conversationId: conversation, cwd: "/tmp/work",
+                        remoteEndpoint: RemoteCodexProcessFixture.defaultEndpoint)
+                ],
+                on: target)
+            let extra = harness.commandHarness.store.createPane(title: "Incomplete pane")
+            harness.commandHarness.store.appendTab(Tab(paneId: extra.id))
+            source.markIncomplete(pane: extra.id)
+            let result = try await harness.sessionEvent(
+                paneId: harness.boundPaneId,
+                provider: .init(identifier: "codex", version: "0.170.0", mode: "cli"), name: "sessionStart",
+                conversationId: conversation)
+            #expect(result.disposition == .ignored)
+        }
+    }
+
+    @Test("Unavailable process origin fails closed instead of writing to the credential pane")
+    func unavailableOriginRejectsSelfWrite() async throws {
+        try await withFixture { harness, source in
+            source.setOrigin(.unavailable)
+            let notice = IPCPaneMessageSendParams(
+                handle: "self", messageId: UUIDv7.generate(), writer: nil,
+                sourceOccurredAt: .now, importance: .info, body: "Unverified origin", actions: [],
+                shape: .notice, correlationId: UUIDv7.generate())
+            let response = try await harness.response(
+                method: "pane.message.send",
+                params: JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(notice)),
+                authentication: .boundPane)
+            #expect(response.error?.message.contains("--pane <pane-id>") == true)
+        }
     }
 
     private func withFixture(_ operation: (SessionsVerticalHarness, RemoteCodexProcessFixture) async throws -> Void)
@@ -144,27 +228,51 @@ struct CodexRemotePaneAttributionTests {
 }
 
 private final class RemoteCodexProcessFixture: ProcessChainReading, PaneTerminalLeaderReading {
+    static let defaultEndpoint = "unix:///tmp/fixture.sock"
+
     private struct Entry {
         let session: ZmxSessionID
         let leader: ZmxProcessIncarnation
-        let clients: [CodexRemoteClient]
+        let observation: CodexRemoteClientsObservation
     }
 
     private let entries = Mutex<[UUID: Entry]>([:])
+    private let origin = Mutex<CodexIPCProcessOrigin>(.sharedAppServer(endpoint: defaultEndpoint))
+
+    func setOrigin(_ value: CodexIPCProcessOrigin) {
+        origin.withLock { $0 = value }
+    }
 
     func set(_ clients: [CodexRemoteClient], on pane: UUID) {
         entries.withLock {
             $0[pane] = Entry(
                 session: .generateUUIDv7(),
-                leader: .init(pid: Int32($0.count + 100), startSeconds: 10, startMicroseconds: 0), clients: clients)
+                leader: .init(pid: Int32($0.count + 100), startSeconds: 10, startMicroseconds: 0),
+                observation: .clients(clients))
+        }
+    }
+
+    func markIncomplete(pane: UUID) {
+        entries.withLock {
+            $0[pane] = Entry(
+                session: .generateUUIDv7(),
+                leader: .init(pid: Int32($0.count + 100), startSeconds: 10, startMicroseconds: 0),
+                observation: .incomplete)
         }
     }
 
     func observe(peer: ProcessChainPeer?, provider: String) -> ProcessChainObservation { .unknown(.unrecognizedChain) }
-    func codexOrigin(peer: ProcessChainPeer?) -> CodexIPCProcessOrigin { .sharedAppServer }
+    func codexOrigin(peer: ProcessChainPeer?) -> CodexIPCProcessOrigin { origin.withLock { $0 } }
 
     func codexRemoteClients(in leader: ZmxProcessIncarnation) -> [CodexRemoteClient] {
-        entries.withLock { $0.values.first(where: { $0.leader == leader })?.clients ?? [] }
+        switch codexRemoteClientsObservation(in: leader) {
+        case .clients(let list): list
+        case .incomplete: []
+        }
+    }
+
+    func codexRemoteClientsObservation(in leader: ZmxProcessIncarnation) -> CodexRemoteClientsObservation {
+        entries.withLock { $0.values.first(where: { $0.leader == leader })?.observation ?? .clients([]) }
     }
 
     func terminalSessionID(for paneId: UUID) async -> ZmxSessionID? { entries.withLock { $0[paneId]?.session } }

@@ -79,6 +79,7 @@ package struct SelectablePopoverKeyboardBridge<ItemID: Hashable>: NSViewRepresen
         view.onHighlight = onHighlight
         view.onDismiss = onDismiss
         view.matchesAdditionalDismissShortcut = matchesAdditionalDismissShortcut
+        view.capturesFirstResponder = capturesFirstResponder
     }
 }
 
@@ -90,6 +91,7 @@ package final class SelectablePopoverFocusCapturingView<ItemID: Hashable>: NSVie
     var onHighlight: ((ItemID) -> Void)?
     var onDismiss: (() -> Void)?
     var matchesAdditionalDismissShortcut: ((NSEvent) -> Bool)?
+    var capturesFirstResponder = true
     private var localMonitor: Any?
 
     package override var acceptsFirstResponder: Bool { true }
@@ -113,7 +115,7 @@ package final class SelectablePopoverFocusCapturingView<ItemID: Hashable>: NSVie
     }
 
     package override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if apply(event) {
+        if !shouldDeferToTextResponder(event), apply(event) {
             return true
         }
 
@@ -171,6 +173,9 @@ package final class SelectablePopoverFocusCapturingView<ItemID: Hashable>: NSVie
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             guard self.eventBelongsToThisPopover(event) else { return event }
+            if self.shouldDeferToTextResponder(event) {
+                return event
+            }
             return self.apply(event) ? nil : event
         }
     }
@@ -178,6 +183,10 @@ package final class SelectablePopoverFocusCapturingView<ItemID: Hashable>: NSVie
     // AppKit removes the view from its window before teardown, which gives us
     // a main-actor cleanup point. Do not move this into deinit; the monitor
     // token is non-Sendable under Swift 6 strict concurrency.
+    private func shouldDeferToTextResponder(_ event: NSEvent) -> Bool {
+        !capturesFirstResponder && (window?.firstResponder is NSText) && event.keyCode != 53
+    }
+
     private func teardownMonitor() {
         guard let localMonitor else { return }
         NSEvent.removeMonitor(localMonitor)

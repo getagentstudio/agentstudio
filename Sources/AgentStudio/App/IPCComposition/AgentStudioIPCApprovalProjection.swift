@@ -43,21 +43,48 @@ enum AgentStudioIPCApprovalProjection {
     private static func renderedReceipt(_ receipt: ActionApprovalBroker.Receipt) -> SidebarActionNotice {
         let title: String
         let renderedEntries: [String]
+        let outcome: SidebarActionNotice.Outcome
         let data = try? JSONEncoder().encode(receipt.result)
         let decoder = JSONDecoder()
         if let data, let start = try? decoder.decode(IPCPaneStartResult.self, from: data) {
             title = startTitle(start)
             renderedEntries = []
+            switch start {
+            case .started: outcome = .approved
+            case .refused, .failed: outcome = .failed
+            case .uncertain: outcome = .other
+            }
         } else if let data, let entries = try? decoder.decode([IPCActionEntryOutcome].self, from: data) {
             title = entries.isEmpty ? "No actions ran" : "\(entries.count) action results"
             renderedEntries = entries.enumerated().map { "Step \($0.offset + 1) · \(describe($0.element))" }
+            outcome = outcomeForEntries(entries)
         } else {
             title = "Action completed"
             renderedEntries = []
+            outcome = .approved
         }
         return .init(
             id: receipt.requestId, correlationId: receipt.correlationId,
-            title: shorteningIdentifiers(in: title), entries: renderedEntries.map(shorteningIdentifiers(in:)))
+            title: shorteningIdentifiers(in: title), entries: renderedEntries.map(shorteningIdentifiers(in:)),
+            outcome: outcome)
+    }
+
+    private static func outcomeForEntries(_ entries: [IPCActionEntryOutcome]) -> SidebarActionNotice.Outcome {
+        guard !entries.isEmpty else { return .other }
+        let anyFailed = entries.contains {
+            switch $0 {
+            case .refused, .failed: true
+            default: false
+            }
+        }
+        if anyFailed { return .failed }
+        let anySucceeded = entries.contains {
+            switch $0 {
+            case .applied, .restored, .restarted, .alreadyHealthy: true
+            default: false
+            }
+        }
+        return anySucceeded ? .approved : .other
     }
 
     private static func shorteningIdentifiers(in text: String) -> String {

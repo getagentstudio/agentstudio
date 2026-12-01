@@ -137,6 +137,29 @@ struct AgentApprovalToolbarTests {
         #expect(prepared.resolved.first?.fullPreviewLabel == "printf 'ok'\\n")
     }
 
+    @Test("Resolved notices alone keep Spot 1 clickable so users can reopen settlement notices")
+    func resolvedOnlyNoticesKeepSpotOneEnabled() async throws {
+        let presentation = AgentApprovalPresentationAtom()
+        let notice = SidebarActionNotice(
+            id: UUIDv7.generate(), correlationId: UUIDv7.generate(), title: "Restored Build Logs",
+            entries: ["Approved once"], createdAt: .now, outcome: .approved)
+        let prepared = await model(notices: [notice])
+        #expect(prepared.hasContent)
+        #expect(prepared.badge == nil)
+        presentation.apply(prepared)
+        var cleared = false
+        try await withToolbar(presentation, actions: makeActions(clear: { cleared = true })) { native in
+            let flag = try #require(native.find(toolbarId) as? AccessibilityPressBridgeView)
+            #expect(flag.accessibilityValue() == nil)
+            #expect(flag.isAccessibilityEnabled())
+            try native.press(toolbarId)
+            native.layout()
+            #expect(native.find("agent-approvals.popover") != nil)
+            try native.press(AgentApprovalControl.dismissAllNotices.presentation.identifier)
+            #expect(cleared)
+        }
+    }
+
     @Test("A grant alone enables Spot 1 and Revoke reaches the matching grant")
     func activeGrantUsesFlagAndNativeRevoke() async throws {
         let presentation = AgentApprovalPresentationAtom()

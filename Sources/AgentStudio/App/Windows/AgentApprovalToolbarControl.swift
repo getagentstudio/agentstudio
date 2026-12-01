@@ -29,19 +29,16 @@ struct AgentApprovalToolbarControl: View {
     @State private var isDetailDismissed = false
     @State private var drafts: [UUID: Draft] = [:]
     @State private var labels = ApprovalsTimeLabels.empty
+    @State private var cachedKeyboardItems: [SelectablePopoverKeyboardItem<ApprovalsPopoverModel.Selection>] = []
 
     private static let toolbarControl = AgentApprovalControl.toolbarPresentation()
     private var model: ApprovalsPopoverModel { presentation.snapshot }
 
     private var effectiveSelection: ApprovalsPopoverModel.Selection? {
-        if let selectedItem, model.orderedSelections.contains(selectedItem) {
+        if let selectedItem, model.orderedSelectionSet.contains(selectedItem) {
             return selectedItem
         }
         return model.orderedSelections.first
-    }
-
-    private var keyboardItems: [SelectablePopoverKeyboardItem<ApprovalsPopoverModel.Selection>] {
-        model.orderedSelections.map { SelectablePopoverKeyboardItem(id: $0) }
     }
 
     var body: some View {
@@ -50,7 +47,7 @@ struct AgentApprovalToolbarControl: View {
                 approvalPanel
                     .background(
                         SelectablePopoverKeyboardBridge(
-                            items: keyboardItems,
+                            items: cachedKeyboardItems,
                             selectedItemId: effectiveSelection,
                             auxiliaryAction: nil,
                             onSelect: { item in
@@ -87,13 +84,14 @@ struct AgentApprovalToolbarControl: View {
     }
 
     private func syncSelection() {
-        if let selectedItem, model.orderedSelections.contains(selectedItem) { return }
+        cachedKeyboardItems = model.orderedSelections.map { SelectablePopoverKeyboardItem(id: $0) }
+        if let selectedItem, model.orderedSelectionSet.contains(selectedItem) { return }
         selectedItem = model.orderedSelections.first
         if selectedItem != nil { isDetailDismissed = false }
     }
 
     private var trigger: some View {
-        let enabled = model.badge != nil
+        let enabled = model.hasContent
         let control = Self.toolbarControl
         return Group {
             if enabled {
@@ -117,32 +115,42 @@ struct AgentApprovalToolbarControl: View {
     }
 
     private var flagChip: some View {
-        let active = model.badge != nil
+        let hasBadge = model.badge != nil
+        let enabled = model.hasContent
         let buttonSize = AppStyles.Shell.Chrome.ToolbarButton.size
         return HStack(spacing: AppStyles.General.Spacing.tight) {
-            Image(systemName: SystemSymbol.flag.rawValue)
-                .font(.system(size: AppStyles.Shell.Chrome.ToolbarButton.iconSize, weight: .medium))
-                .foregroundStyle(active ? SidebarChip.Style.warning.foreground : .secondary)
+            toolbarIconView
+                .foregroundStyle(hasBadge ? SidebarChip.Style.warning.foreground : (enabled ? .primary : .secondary))
             if let badge = model.badge {
                 Text(badge)
                     .font(.system(size: AppStyles.General.Typography.textBase, weight: .medium))
                     .monospacedDigit()
-                    .foregroundStyle(active ? .primary : .secondary)
+                    .foregroundStyle(.primary)
             }
         }
         .frame(width: AppStyles.Components.PaneContext.approvalToolbarWidth, height: buttonSize)
         .background(
             ChromeToolbarCapsuleBackground(
                 isSelected: isPopoverPresented,
-                isHovered: active && isHovered
+                isHovered: enabled && isHovered
             )
         )
-        .opacity(active ? 1 : AppStyles.Components.PaneContext.excludedFilterOpacity)
+        .opacity(enabled ? 1 : AppStyles.Components.PaneContext.excludedFilterOpacity)
         .contentShape(Capsule())
     }
 
+    @ViewBuilder private var toolbarIconView: some View {
+        switch Self.toolbarControl.icon {
+        case .system(let symbol):
+            Image(systemName: symbol)
+                .font(.system(size: AppStyles.Shell.Chrome.ToolbarButton.iconSize, weight: .medium))
+        case .octicon(let name):
+            OcticonImage(name: name, size: AppStyles.Shell.Chrome.ToolbarButton.iconSize, loader: octiconLoader)
+        }
+    }
+
     private func togglePopover() {
-        guard model.badge != nil else { return }
+        guard model.hasContent else { return }
         isPopoverPresented.toggle()
     }
 
@@ -192,19 +200,38 @@ struct AgentApprovalToolbarControl: View {
                 }
                 .font(.system(size: AppStyles.General.Typography.textBase))
             } content: {
-                if !model.requests.isEmpty {
-                    section("Needs you", count: model.requests.count, identifier: "agent-approvals.needs-you") {
-                        ForEach(model.requests) { requestRow($0, isSelected: activeSelection == .request($0.id)) }
+                ScrollViewReader { proxy in
+                    VStack(alignment: .leading, spacing: AppStyles.Components.PaneContext.messageSectionSpacing) {
+                        if !model.requests.isEmpty {
+                            section("Needs you", count: model.requests.count, identifier: "agent-approvals.needs-you") {
+                                ForEach(model.requests) {
+                                    requestRow($0, isSelected: activeSelection == .request($0.id))
+                                        .id(ApprovalsPopoverModel.Selection.request($0.id))
+                                }
+                            }
+                        }
+                        if !model.grants.isEmpty {
+                            section(
+                                "Active grants", count: model.grants.count, identifier: "agent-approvals.active-grants"
+                            ) {
+                                ForEach(model.grants) {
+                                    grantRow($0, isSelected: activeSelection == .grant($0.id))
+                                        .id(ApprovalsPopoverModel.Selection.grant($0.id))
+                                }
+                            }
+                        }
+                        if !model.resolved.isEmpty {
+                            section("Resolved", count: nil, identifier: "agent-approvals.resolved") {
+                                ForEach(model.resolved) {
+                                    resolvedRow($0, isSelected: activeSelection == .resolved($0.id))
+                                        .id(ApprovalsPopoverModel.Selection.resolved($0.id))
+                                }
+                            }
+                        }
                     }
-                }
-                if !model.grants.isEmpty {
-                    section("Active grants", count: model.grants.count, identifier: "agent-approvals.active-grants") {
-                        ForEach(model.grants) { grantRow($0, isSelected: activeSelection == .grant($0.id)) }
-                    }
-                }
-                if !model.resolved.isEmpty {
-                    section("Resolved", count: nil, identifier: "agent-approvals.resolved") {
-                        ForEach(model.resolved) { resolvedRow($0, isSelected: activeSelection == .resolved($0.id)) }
+                    .onChange(of: activeSelection) { _, target in
+                        guard let target else { return }
+                        proxy.scrollTo(target)
                     }
                 }
             } footer: {
@@ -432,18 +459,15 @@ struct AgentApprovalToolbarControl: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Text(age(item.id)).foregroundStyle(.secondary).monospacedDigit()
                     }
-                    if let target = item.target {
-                        let callerSuffix = item.caller.map { " · \($0)" } ?? ""
-                        Text("Target: \(target)\(callerSuffix)").foregroundStyle(.secondary)
-                    } else if let caller = item.caller {
-                        Text(caller).foregroundStyle(.secondary)
+                    if let subtitle = item.targetSubtitle {
+                        Text(subtitle).foregroundStyle(.secondary)
                     }
                     if let code = item.inlineCode {
                         PaneContextCodeBlock(
                             code: code, lineLimit: AppPolicies.PaneContext.approvalInlineCodeLines)
                     }
-                    if !item.entries.isEmpty {
-                        Text(item.entries.joined(separator: " · "))
+                    if let outcomeText = item.outcomeText {
+                        Text(outcomeText)
                             .foregroundStyle(
                                 item.outcome == .other ? .secondary : glyph.style.foreground)
                     }
@@ -462,7 +486,7 @@ struct AgentApprovalToolbarControl: View {
                         AgentApprovalControl.dismissAllNotices.presentation, role: .utility(octiconLoader)
                     ) {
                         actions.dismissAllNotices()
-                        if model.badge == nil { isPopoverPresented = false }
+                        if model.requests.isEmpty && model.grants.isEmpty { isPopoverPresented = false }
                     }
                 }
                 Spacer(minLength: 0)
@@ -546,7 +570,7 @@ struct AgentApprovalToolbarControl: View {
                 if let method = item.method { metadata("Action", value: method) }
                 if let caller = item.caller { metadata("Caller", value: caller) }
                 if let target = item.target { metadata("Target pane", value: target) }
-                if !item.entries.isEmpty { metadata("Outcome", value: item.entries.joined(separator: " · ")) }
+                if let outcomeText = item.outcomeText { metadata("Outcome", value: outcomeText) }
                 metadata("Resolved", value: age(item.id))
             }
         }

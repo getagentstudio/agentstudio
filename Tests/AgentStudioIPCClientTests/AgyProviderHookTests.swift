@@ -89,6 +89,54 @@ struct AgyProviderHookTests {
         #expect(event.turnId == "2")
     }
 
+    @Test("AGY tool hooks fall back to stepIdx when toolCall.id is omitted")
+    func toolHookFallsBackToStepIdx() throws {
+        let payload = try JSONDecoder().decode(
+            AgyHookPayload.self,
+            from: Data(#"{"conversationId":"session","stepIdx":4,"toolCall":{"name":"run_command"}}"#.utf8))
+        let pre = try #require(
+            AgyHookProjection.project(eventName: .preToolUse, payload: payload, occurrenceId: UUIDv7.generate()))
+        #expect(pre.event.name == .toolActivity)
+        #expect(pre.event.toolId == "step-4")
+        #expect(pre.event.toolName == "run_command")
+    }
+
+    @Test("AGY Stop suppresses turnDone when fullyIdle is false and normalizes lowercase termination reasons")
+    func stopRespectsFullyIdleAndCaseInsensitiveReasons() throws {
+        let notIdle = try JSONDecoder().decode(
+            AgyHookPayload.self,
+            from: Data(#"{"conversationId":"session","fullyIdle":false}"#.utf8))
+        #expect(AgyHookProjection.project(eventName: .stop, payload: notIdle, occurrenceId: UUIDv7.generate()) == nil)
+
+        let lowerError = try JSONDecoder().decode(
+            AgyHookPayload.self,
+            from: Data(#"{"conversationId":"session","terminationReason":"error"}"#.utf8))
+        let errorEvent = try #require(
+            AgyHookProjection.project(eventName: .stop, payload: lowerError, occurrenceId: UUIDv7.generate())?.event)
+        #expect(errorEvent.name == .turnFailed)
+
+        let lowerCanceled = try JSONDecoder().decode(
+            AgyHookPayload.self,
+            from: Data(#"{"conversationId":"session","terminationReason":"canceled"}"#.utf8))
+        let cancelEvent = try #require(
+            AgyHookProjection.project(eventName: .stop, payload: lowerCanceled, occurrenceId: UUIDv7.generate())?.event)
+        #expect(cancelEvent.name == .turnAbort)
+    }
+
+    @Test("AGY pack-level enabled flag is preserved across install merge")
+    func preservesPackEnabledFlag() throws {
+        let fixture = try CodexHomeFixture()
+        defer { fixture.tearDown() }
+        let layout = ProviderIntegrationLayout(provider: .agy, home: fixture.codexHome)
+        let resource = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "Sources/AgentStudio/Resources/AgentPackage")
+        try Data(#"{"agentstudio":{"enabled":false}}"#.utf8).write(to: layout.hookFileURL)
+        _ = try ProviderIntegrationInstaller.install(.init(layout: layout, locator: .init(packageRoot: resource)))
+        let installed = try ProviderHookJSONValue.parse(Data(contentsOf: layout.hookFileURL))
+        #expect(installed["agentstudio"]?["enabled"] == .scalar("false"))
+    }
+
     @Test("AGY tool failures carry an ID and a normalized failure category")
     func postToolFailure() throws {
         let payload = try JSONDecoder().decode(

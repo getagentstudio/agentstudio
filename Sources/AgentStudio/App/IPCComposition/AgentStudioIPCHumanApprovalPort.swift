@@ -192,11 +192,11 @@ final class ApprovalPresentationUpdates: Sendable {
             if title != resolution { entries.insert(resolution, at: 0) }
             let noticeOutcome: SidebarActionNotice.Outcome =
                 switch outcome {
-                case .receipt: .approved
+                case .receipt: notice.outcome == .other ? .approved : notice.outcome
                 case .denied: .denied
                 case .cancelled: .cancelled
                 case .failed: .failed
-                case .other: .other
+                case .other: notice.outcome
                 }
             state.append(
                 .init(
