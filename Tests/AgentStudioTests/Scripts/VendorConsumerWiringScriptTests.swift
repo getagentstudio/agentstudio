@@ -313,9 +313,10 @@ struct VendorConsumerWiringScriptTests {
             "scripts/lint-swift.sh",
             "Tools/AgentStudioArchitectureLint/check-ledger-ratchet.sh",
         ]
-        // CI builds swift-format from its pinned source without consuming vendors.
+        // CI builds swift-format or resolves SwiftPM dependencies without building a vendor consumer.
         let independentToolchainScripts: Set<String> = [
-            "scripts/install-ci-lint-tools.sh"
+            "scripts/install-ci-lint-tools.sh",
+            "scripts/ci-swift-resolve-packages.sh",
         ]
         let fileManager = FileManager.default
         let scripts =
