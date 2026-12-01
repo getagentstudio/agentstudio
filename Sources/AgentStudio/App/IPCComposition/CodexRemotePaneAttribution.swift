@@ -165,13 +165,18 @@ struct CodexRemotePaneAttribution: Sendable {
             }
             let clients = Self.matchingClients(rawClients, serverEndpoint: serverEndpoint)
             guard !clients.isEmpty else { continue }
-            let binding =
-                if let conversationId, clients.contains(where: { $0.conversationId == nil }) {
-                    try? await ingestion.bindingForProviderConversation(
+            let binding: SessionsBindingRecord?
+            if let conversationId, clients.contains(where: { $0.conversationId == nil }) {
+                do {
+                    binding = try await ingestion.bindingForProviderConversation(
                         paneId: paneId, providerIdentifier: "codex", providerConversationId: conversationId)
-                } else {
-                    Optional<SessionsBindingRecord>.none
+                } catch {
+                    incomplete = true
+                    continue
                 }
+            } else {
+                binding = nil
+            }
             result.append(
                 .init(paneId: paneId, leader: leader, clients: clients, hasLiveBinding: binding?.status == .active))
         }

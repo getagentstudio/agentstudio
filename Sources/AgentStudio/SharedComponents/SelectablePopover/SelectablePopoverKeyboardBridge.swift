@@ -190,8 +190,9 @@ package final class SelectablePopoverFocusCapturingView<ItemID: Hashable>: NSVie
     // a main-actor cleanup point. Do not move this into deinit; the monitor
     // token is non-Sendable under Swift 6 strict concurrency.
     private func shouldDeferToFocusedControl(_ event: NSEvent) -> Bool {
-        defersToFocusedControl && event.keyCode != 53
-            && (window?.firstResponder is NSText || window?.firstResponder is NSControl)
+        guard defersToFocusedControl, event.keyCode != 53 else { return false }
+        let responder = event.window?.firstResponder ?? window?.firstResponder
+        return responder is NSText || responder is NSControl
     }
 
     private func teardownMonitor() {

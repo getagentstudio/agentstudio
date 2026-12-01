@@ -46,15 +46,30 @@ package struct CodexRemoteClient: Sendable, Equatable {
         if raw.hasPrefix("unix://") {
             let path = String(raw.dropFirst("unix://".count))
             guard !path.isEmpty, !path.hasPrefix("~") else { return nil }
+            let combined: String
             if path.hasPrefix("/") {
-                return "unix://\((path as NSString).standardizingPath)"
+                combined = path
+            } else {
+                guard let processDirectory, processDirectory.hasPrefix("/") else { return nil }
+                combined = processDirectory.hasSuffix("/") ? processDirectory + path : processDirectory + "/" + path
             }
-            guard let processDirectory, processDirectory.hasPrefix("/") else { return nil }
-            let resolved = (processDirectory as NSString).appendingPathComponent(path)
-            return "unix://\((resolved as NSString).standardizingPath)"
+            return "unix://\(lexicalNormalizeAbsolutePath(combined))"
         }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func lexicalNormalizeAbsolutePath(_ path: String) -> String {
+        var components: [Substring] = []
+        for segment in path.split(separator: "/", omittingEmptySubsequences: true) {
+            if segment == "." { continue }
+            if segment == ".." {
+                if !components.isEmpty { components.removeLast() }
+            } else {
+                components.append(segment)
+            }
+        }
+        return "/" + components.joined(separator: "/")
     }
 }
 
