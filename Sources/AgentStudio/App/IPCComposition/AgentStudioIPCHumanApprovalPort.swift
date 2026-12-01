@@ -192,7 +192,7 @@ final class ApprovalPresentationUpdates: Sendable {
             if title != resolution { entries.insert(resolution, at: 0) }
             let noticeOutcome: SidebarActionNotice.Outcome =
                 switch outcome {
-                case .receipt: notice.outcome == .other ? .approved : notice.outcome
+                case .receipt: notice.outcome
                 case .denied: .denied
                 case .cancelled: .cancelled
                 case .failed: .failed
@@ -215,6 +215,10 @@ final class ApprovalPresentationUpdates: Sendable {
         case (.deny(let reason), .denied): return reason.map { "Denied · \($0)" } ?? "Denied"
         default: return nil
         }
+    }
+
+    var currentSnapshot: SidebarApprovalAttentionSnapshot {
+        state.withLock { $0.snapshot }
     }
 
     func clearNotices() {

@@ -142,6 +142,14 @@ struct CodexRemotePaneAttributionTests {
         #expect(appServer.isAppServer)
         #expect(appServer.listenEndpoint == "unix:///tmp/fixture.sock")
         #expect(
+            CodexRemoteClient.normalizeEndpoint("unix://codex.sock", processDirectory: "/tmp/dir-a")
+                == "unix:///tmp/dir-a/codex.sock")
+        #expect(
+            CodexRemoteClient.normalizeEndpoint("unix://codex.sock", processDirectory: "/tmp/dir-b")
+                == "unix:///tmp/dir-b/codex.sock")
+        #expect(CodexRemoteClient.normalizeEndpoint("unix://codex.sock", processDirectory: nil) == nil)
+        #expect(CodexRemoteClient.normalizeEndpoint("unix://", processDirectory: "/tmp/dir-a") == nil)
+        #expect(
             CodexRemoteClient.parse(
                 arguments: ["codex", "prompt", "--remote", "unix:///tmp/fixture.sock"], processDirectory: "/tmp/project"
             )
@@ -196,6 +204,29 @@ struct CodexRemotePaneAttributionTests {
         }
     }
 
+    @Test("Unreadable terminal session or leader observation fails closed")
+    func unreadableTerminalLeaderFailsClosed() async throws {
+        try await withFixture { harness, source in
+            let conversation = UUIDv7.generate().uuidString
+            let target = harness.sparePaneId
+            source.set(
+                [
+                    .init(
+                        conversationId: conversation, cwd: "/tmp/work",
+                        remoteEndpoint: RemoteCodexProcessFixture.defaultEndpoint)
+                ],
+                on: target)
+            let extra = harness.commandHarness.store.createPane(title: "Unreadable leader pane")
+            harness.commandHarness.store.appendTab(Tab(paneId: extra.id))
+            source.markUnreadableLeader(pane: extra.id)
+            let result = try await harness.sessionEvent(
+                paneId: harness.boundPaneId,
+                provider: .init(identifier: "codex", version: "0.170.0", mode: "cli"), name: "sessionStart",
+                conversationId: conversation)
+            #expect(result.disposition == .ignored)
+        }
+    }
+
     @Test("Unavailable process origin fails closed instead of writing to the credential pane")
     func unavailableOriginRejectsSelfWrite() async throws {
         try await withFixture { harness, source in
@@ -234,6 +265,7 @@ private final class RemoteCodexProcessFixture: ProcessChainReading, PaneTerminal
         let session: ZmxSessionID
         let leader: ZmxProcessIncarnation
         let observation: CodexRemoteClientsObservation
+        let unreadableLeader: Bool
     }
 
     private let entries = Mutex<[UUID: Entry]>([:])
@@ -248,7 +280,7 @@ private final class RemoteCodexProcessFixture: ProcessChainReading, PaneTerminal
             $0[pane] = Entry(
                 session: .generateUUIDv7(),
                 leader: .init(pid: Int32($0.count + 100), startSeconds: 10, startMicroseconds: 0),
-                observation: .clients(clients))
+                observation: .clients(clients), unreadableLeader: false)
         }
     }
 
@@ -257,7 +289,16 @@ private final class RemoteCodexProcessFixture: ProcessChainReading, PaneTerminal
             $0[pane] = Entry(
                 session: .generateUUIDv7(),
                 leader: .init(pid: Int32($0.count + 100), startSeconds: 10, startMicroseconds: 0),
-                observation: .incomplete)
+                observation: .incomplete, unreadableLeader: false)
+        }
+    }
+
+    func markUnreadableLeader(pane: UUID) {
+        entries.withLock {
+            $0[pane] = Entry(
+                session: .generateUUIDv7(),
+                leader: .init(pid: Int32($0.count + 100), startSeconds: 10, startMicroseconds: 0),
+                observation: .clients([]), unreadableLeader: true)
         }
     }
 
@@ -279,5 +320,12 @@ private final class RemoteCodexProcessFixture: ProcessChainReading, PaneTerminal
 
     func terminalLeader(for sessionID: ZmxSessionID) async -> ZmxProcessIncarnation? {
         entries.withLock { $0.values.first(where: { $0.session == sessionID })?.leader }
+    }
+
+    func observeTerminalLeader(for sessionID: ZmxSessionID) async -> PaneTerminalObservation<ZmxProcessIncarnation> {
+        entries.withLock { map in
+            guard let entry = map.values.first(where: { $0.session == sessionID }) else { return .absent }
+            return entry.unreadableLeader ? .unreadable : .found(entry.leader)
+        }
     }
 }

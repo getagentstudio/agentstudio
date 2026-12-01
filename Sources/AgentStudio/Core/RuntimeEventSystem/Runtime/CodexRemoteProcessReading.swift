@@ -18,27 +18,41 @@ package struct CodexRemoteClient: Sendable, Equatable {
     package let cwd: String?
     package let remoteEndpoint: String?
 
-    package init(conversationId: String?, cwd: String?, remoteEndpoint: String? = nil) {
+    package init(
+        conversationId: String?, cwd: String?, remoteEndpoint: String? = nil, processDirectory: String? = nil
+    ) {
         self.conversationId = conversationId
         self.cwd = cwd
-        self.remoteEndpoint = remoteEndpoint.flatMap(Self.normalizeEndpoint)
+        self.remoteEndpoint = remoteEndpoint.flatMap {
+            Self.normalizeEndpoint($0, processDirectory: processDirectory ?? cwd)
+        }
     }
 
     package static func parse(arguments: [String], processDirectory: String?) -> Self? {
         let options = CodexProcessInvocation(arguments)
-        guard let endpoint = options.remoteEndpoint.flatMap(Self.normalizeEndpoint) else { return nil }
+        guard
+            let endpoint = options.remoteEndpoint.flatMap({
+                Self.normalizeEndpoint($0, processDirectory: processDirectory)
+            })
+        else { return nil }
         let directory = options.directory.flatMap { $0.hasPrefix("/") ? $0 : nil } ?? processDirectory
-        return .init(conversationId: options.resumedConversation, cwd: directory, remoteEndpoint: endpoint)
+        return .init(
+            conversationId: options.resumedConversation, cwd: directory, remoteEndpoint: endpoint,
+            processDirectory: processDirectory)
     }
 
-    package static func normalizeEndpoint(_ raw: String) -> String? {
+    package static func normalizeEndpoint(_ raw: String, processDirectory: String? = nil) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         if trimmed.hasPrefix("unix://") {
             let path = String(trimmed.dropFirst("unix://".count))
             guard !path.isEmpty else { return nil }
-            let standardized = path.hasPrefix("/") ? (path as NSString).standardizingPath : path
-            return "unix://\(standardized)"
+            if path.hasPrefix("/") {
+                return "unix://\((path as NSString).standardizingPath)"
+            }
+            guard let processDirectory, processDirectory.hasPrefix("/") else { return nil }
+            let resolved = (processDirectory as NSString).appendingPathComponent(path)
+            return "unix://\((resolved as NSString).standardizingPath)"
         }
         return trimmed
     }
@@ -152,13 +166,16 @@ struct DarwinCodexRemoteClientReader {
         while let process = pending.popLast() {
             guard remaining > 0, facts.bsdInfo(of: process.incarnation.pid) == process else { return .incomplete }
             remaining -= 1
-            if Self.isCodexName(process.executableName), Self.isForeground(process) {
-                guard let argv = arguments(of: process) else { return .incomplete }
-                if let client = CodexRemoteClient.parse(
-                    arguments: argv, processDirectory: Self.directory(of: process.incarnation.pid)),
-                    Self.isForeground(process)
-                {
-                    clients.append(client)
+            if Self.isCodexName(process.executableName) {
+                guard let foregroundBefore = Self.isForeground(process) else { return .incomplete }
+                if foregroundBefore {
+                    guard let argv = arguments(of: process) else { return .incomplete }
+                    if let client = CodexRemoteClient.parse(
+                        arguments: argv, processDirectory: Self.directory(of: process.incarnation.pid))
+                    {
+                        guard let foregroundAfter = Self.isForeground(process) else { return .incomplete }
+                        if foregroundAfter { clients.append(client) }
+                    }
                 }
             }
             guard let children = children(of: process, limit: remaining) else { return .incomplete }
@@ -192,18 +209,18 @@ struct DarwinCodexRemoteClientReader {
 
     static func isCodexName(_ name: String) -> Bool { name == "codex" || name.hasPrefix("codex-") }
 
-    private static func isForeground(_ process: ProcessChainProcessFacts) -> Bool {
+    private static func isForeground(_ process: ProcessChainProcessFacts) -> Bool? {
         let incarnation = process.incarnation
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
         guard proc_pidinfo(incarnation.pid, PROC_PIDTBSDINFO, 0, &info, size) == size,
             info.pbi_start_tvsec == incarnation.startSeconds,
             info.pbi_start_tvusec == incarnation.startMicroseconds
-        else { return false }
+        else { return nil }
         return info.e_tpgid > 0 && info.pbi_pgid == info.e_tpgid
     }
 
-    private static func directory(of pid: Int32) -> String? {
+    static func directory(of pid: Int32) -> String? {
         var information = proc_vnodepathinfo()
         let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
         guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &information, size) == size else { return nil }

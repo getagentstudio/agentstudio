@@ -68,6 +68,9 @@ package struct ProviderHookFileDocument: Equatable, Sendable {
     package private(set) var eventOrder: [String]
     package var groupsByEvent: [String: [ProviderHookGroup]]
     private var packMetadata: [ProviderHookJSONValue.Member]
+    package var isPackDisabled: Bool {
+        provider == .agy && packMetadata.contains { $0.name == "enabled" && $0.value == .scalar("false") }
+    }
     private var root: ProviderHookJSONValue
 
     package init(provider: AgentPackageProvider, data: Data?, path: String) throws {

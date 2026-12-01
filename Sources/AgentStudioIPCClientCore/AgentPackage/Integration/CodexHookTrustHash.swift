@@ -16,11 +16,7 @@ package enum CodexHookTrustHash {
     }
 
     package static func hooksEnabledByDefault(version: String) -> Bool {
-        let components = version.split(separator: ".")
-        guard components.count == 3, components[0] == "0", let minor = Int(components[1]),
-            Int(components[2]) != nil
-        else { return false }
-        return minor >= 170
+        supports(version: version)
     }
 
     package static func eventKey(_ event: String) -> String {

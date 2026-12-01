@@ -1,4 +1,5 @@
 import AgentStudioInfrastructure
+import AgentStudioSharedComponents
 import Foundation
 
 package struct ApprovalsPopoverModel: Sendable, Equatable {
@@ -103,6 +104,7 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
     package let resolvedByID: [UUID: ResolvedItem]
     package let orderedSelections: [Selection]
     package let orderedSelectionSet: Set<Selection>
+    package let keyboardItems: [SelectablePopoverKeyboardItem<Selection>]
     package let hasContent: Bool
     package let badge: String?
     package let count: Int
@@ -110,7 +112,8 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
 
     package static let empty = Self(
         requests: [], requestByID: [:], firstTargetPaneId: nil, grants: [], grantByID: [:], resolved: [],
-        resolvedByID: [:], orderedSelections: [], orderedSelectionSet: [], hasContent: false, badge: nil, count: 0,
+        resolvedByID: [:], orderedSelections: [], orderedSelectionSet: [], keyboardItems: [], hasContent: false,
+        badge: nil, count: 0,
         timing: .init(deadlines: [:], ages: [:]))
 
     @concurrent
@@ -147,6 +150,7 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
             grantByID: Dictionary(uniqueKeysWithValues: grants.map { ($0.id, $0) }), resolved: resolved,
             resolvedByID: Dictionary(uniqueKeysWithValues: resolved.map { ($0.id, $0) }),
             orderedSelections: selections, orderedSelectionSet: Set(selections),
+            keyboardItems: selections.map { SelectablePopoverKeyboardItem(id: $0) },
             hasContent: !selections.isEmpty, badge: badge, count: count, timing: .init(deadlines: deadlines, ages: ages)
         )
     }

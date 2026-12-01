@@ -43,5 +43,17 @@ struct ApprovalNoticeProjectionTests {
                     requestId: UUIDv7.generate(), correlationId: UUIDv7.generate(), result: entriesPayload,
                     grantExpiresAt: nil, sessionGrantToken: nil)))
         #expect(entriesNotice.outcome == .failed)
+
+        let uncertainPayload = try JSONDecoder().decode(
+            JSONValue.self, from: JSONEncoder().encode(IPCPaneStartResult.uncertain(paneId: UUIDv7.generate())))
+        let uncertainNotice = AgentStudioIPCApprovalProjection.notice(
+            .receipt(
+                .init(
+                    requestId: UUIDv7.generate(), correlationId: UUIDv7.generate(), result: uncertainPayload,
+                    grantExpiresAt: nil, sessionGrantToken: nil)))
+        #expect(uncertainNotice.outcome == .other)
+        let updates = ApprovalPresentationUpdates()
+        updates.settle(uncertainNotice, outcome: .receipt)
+        #expect(updates.currentSnapshot.recentNotices.first?.outcome == .other)
     }
 }

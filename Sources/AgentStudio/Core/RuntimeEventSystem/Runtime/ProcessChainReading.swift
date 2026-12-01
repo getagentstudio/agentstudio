@@ -177,7 +177,10 @@ private struct ProcessChainWalk {
             let invocation = CodexProcessInvocation(argv)
             if invocation.isAppServer {
                 try requirePeerVersion(peer)
-                let endpoint = invocation.listenEndpoint.flatMap(CodexRemoteClient.normalizeEndpoint)
+                let serverDirectory = DarwinCodexRemoteClientReader.directory(of: ancestor.incarnation.pid)
+                let endpoint = invocation.listenEndpoint.flatMap {
+                    CodexRemoteClient.normalizeEndpoint($0, processDirectory: serverDirectory)
+                }
                 return .sharedAppServer(endpoint: endpoint)
             }
             // A TUI belongs to its own pane even if an outer agent launched it.

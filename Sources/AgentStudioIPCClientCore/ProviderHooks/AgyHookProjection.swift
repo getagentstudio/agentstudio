@@ -29,11 +29,16 @@ package struct AgyHookPayload: Decodable, Sendable {
     let toolCall: ToolCall?
     let error: String?
     let terminationReason: String?
+    let termination: String?
     let fullyIdle: Bool?
 
     // ProtoJSON may use a JSON string for a 64-bit invocation or step number.
     struct InvocationNumber: Decodable, Sendable {
         let identifier: String
+        var decimalIdentifier: String? {
+            guard !identifier.isEmpty, identifier.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+            return identifier
+        }
         init(from decoder: any Decoder) throws {
             let value = try decoder.singleValueContainer()
             if let number = try? value.decode(UInt64.self) {
@@ -65,7 +70,7 @@ package enum AgyHookProjection {
             let identifier: String?
             if let explicit = payload.toolCall?.id, !explicit.isEmpty {
                 identifier = explicit
-            } else if let step = payload.stepIdx?.identifier, !step.isEmpty {
+            } else if let step = payload.stepIdx?.decimalIdentifier {
                 identifier = "step-\(step)"
             } else {
                 identifier = nil
@@ -74,7 +79,7 @@ package enum AgyHookProjection {
             name = eventName == .preToolUse ? .toolActivity : (failed ? .toolFailed : .toolCompleted)
             toolId = identifier
         case .stop:
-            switch payload.terminationReason?.uppercased() {
+            switch (payload.terminationReason ?? payload.termination)?.uppercased() {
             case "USER_CANCELED", "CANCELED", "CANCELLED":
                 name = .turnAbort
             case "ERROR":

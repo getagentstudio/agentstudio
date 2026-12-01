@@ -83,6 +83,9 @@ package enum ProviderIntegrationInspector {
         _ document: ProviderHookFileDocument, layout: ProviderIntegrationLayout,
         problems: inout [ProviderIntegrationProblem]
     ) {
+        if document.isPackDisabled {
+            problems.append(.packDisabled(path: layout.hookFileURL.path))
+        }
         let expectedEntries = ProviderExpectedEntries.entries(layout: layout)
         let eventOrder = document.eventOrder + expectedEntries.map(\.event).filter { !document.eventOrder.contains($0) }
         for event in eventOrder {

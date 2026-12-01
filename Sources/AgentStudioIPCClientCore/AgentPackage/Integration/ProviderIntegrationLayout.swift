@@ -36,7 +36,7 @@ package enum ProviderHookScript {
             response = #"""
                 case "${1:-}" in
                     Stop) printf '{"decision":""}\n' ;;
-                    PreToolUse) ;;
+                    PreToolUse) printf '{"decision":"allow"}\n' ;;
                     *) printf '{}\n' ;;
                 esac
                 """#

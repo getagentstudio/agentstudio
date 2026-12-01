@@ -91,8 +91,8 @@ struct CodexRemotePaneAttribution: Sendable {
     @concurrent
     nonisolated func matchesForegroundConversation(paneId: UUID, conversationId: String) async -> Bool {
         guard directory.contains(paneID: paneId, inWorkspace: workspaceId),
-            let session = await terminalLeaders.terminalSessionID(for: paneId),
-            let leader = await terminalLeaders.terminalLeader(for: session),
+            case .found(let session) = await terminalLeaders.observeTerminalSessionID(for: paneId),
+            case .found(let leader) = await terminalLeaders.observeTerminalLeader(for: session),
             case .clients(let clients) = processes.codexRemoteClientsObservation(in: leader)
         else { return false }
         let matches = clients.contains { $0.conversationId?.lowercased() == conversationId.lowercased() }
@@ -138,10 +138,23 @@ struct CodexRemotePaneAttribution: Sendable {
         var result: [Candidate] = []
         var incomplete = false
         for paneId in paneIds where paneId != credentialPaneId {
-            guard directory.contains(paneID: paneId, inWorkspace: workspaceId),
-                let session = await terminalLeaders.terminalSessionID(for: paneId),
-                let leader = await terminalLeaders.terminalLeader(for: session)
-            else { continue }
+            guard directory.contains(paneID: paneId, inWorkspace: workspaceId) else { continue }
+            let session: ZmxSessionID
+            switch await terminalLeaders.observeTerminalSessionID(for: paneId) {
+            case .found(let value): session = value
+            case .absent: continue
+            case .unreadable:
+                incomplete = true
+                continue
+            }
+            let leader: ZmxProcessIncarnation
+            switch await terminalLeaders.observeTerminalLeader(for: session) {
+            case .found(let value): leader = value
+            case .absent: continue
+            case .unreadable:
+                incomplete = true
+                continue
+            }
             let rawClients: [CodexRemoteClient]
             switch processes.codexRemoteClientsObservation(in: leader) {
             case .clients(let observed):
@@ -167,8 +180,9 @@ struct CodexRemotePaneAttribution: Sendable {
 
     private func isCurrent(_ candidate: Candidate, serverEndpoint: String?) async -> Bool {
         guard directory.contains(paneID: candidate.paneId, inWorkspace: workspaceId),
-            let session = await terminalLeaders.terminalSessionID(for: candidate.paneId),
-            await terminalLeaders.terminalLeader(for: session) == candidate.leader,
+            case .found(let session) = await terminalLeaders.observeTerminalSessionID(for: candidate.paneId),
+            case .found(let leader) = await terminalLeaders.observeTerminalLeader(for: session),
+            leader == candidate.leader,
             case .clients(let rawClients) = processes.codexRemoteClientsObservation(in: candidate.leader)
         else { return false }
         return directory.contains(paneID: candidate.paneId, inWorkspace: workspaceId)

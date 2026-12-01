@@ -2,7 +2,7 @@
 # Agent Studio hook for agy, integration version 1. Installed by `agentstudio package install`.
 case "${1:-}" in
     Stop) printf '{"decision":""}\n' ;;
-    PreToolUse) ;;
+    PreToolUse) printf '{"decision":"allow"}\n' ;;
     *) printf '{}\n' ;;
 esac
 [ -x "${AGENTSTUDIO_CLI:-}" ] || exit 0

@@ -29,7 +29,6 @@ struct AgentApprovalToolbarControl: View {
     @State private var isDetailDismissed = false
     @State private var drafts: [UUID: Draft] = [:]
     @State private var labels = ApprovalsTimeLabels.empty
-    @State private var cachedKeyboardItems: [SelectablePopoverKeyboardItem<ApprovalsPopoverModel.Selection>] = []
 
     private static let toolbarControl = AgentApprovalControl.toolbarPresentation()
     private var model: ApprovalsPopoverModel { presentation.snapshot }
@@ -47,7 +46,7 @@ struct AgentApprovalToolbarControl: View {
                 approvalPanel
                     .background(
                         SelectablePopoverKeyboardBridge(
-                            items: cachedKeyboardItems,
+                            items: model.keyboardItems,
                             selectedItemId: effectiveSelection,
                             auxiliaryAction: nil,
                             onSelect: { item in
@@ -60,7 +59,8 @@ struct AgentApprovalToolbarControl: View {
                             },
                             onDismiss: { isPopoverPresented = false },
                             matchesAdditionalDismissShortcut: { _ in false },
-                            capturesFirstResponder: false
+                            capturesFirstResponder: false,
+                            defersToTextResponder: true
                         )
                         .frame(width: 0, height: 0)
                     )
@@ -84,7 +84,6 @@ struct AgentApprovalToolbarControl: View {
     }
 
     private func syncSelection() {
-        cachedKeyboardItems = model.orderedSelections.map { SelectablePopoverKeyboardItem(id: $0) }
         if let selectedItem, model.orderedSelectionSet.contains(selectedItem) { return }
         selectedItem = model.orderedSelections.first
         if selectedItem != nil { isDetailDismissed = false }
@@ -192,7 +191,8 @@ struct AgentApprovalToolbarControl: View {
                 height: .contentSized(maximumHeight: AppStyles.Components.PaneContext.popoverMaximumHeight),
                 contentSpacing: AppStyles.Components.PaneContext.messageSectionSpacing,
                 separatesFooter: !model.resolved.isEmpty || selectedTargetPaneId != nil,
-                identifier: "agent-approvals.popover", tracksContentHeight: true
+                identifier: "agent-approvals.popover", tracksContentHeight: true,
+                scrollTarget: activeSelection.map(AnyHashable.init)
             ) {
                 HStack(spacing: AppStyles.General.Spacing.standard) {
                     Text("Approvals").fontWeight(.bold)
@@ -200,38 +200,30 @@ struct AgentApprovalToolbarControl: View {
                 }
                 .font(.system(size: AppStyles.General.Typography.textBase))
             } content: {
-                ScrollViewReader { proxy in
-                    VStack(alignment: .leading, spacing: AppStyles.Components.PaneContext.messageSectionSpacing) {
-                        if !model.requests.isEmpty {
-                            section("Needs you", count: model.requests.count, identifier: "agent-approvals.needs-you") {
-                                ForEach(model.requests) {
-                                    requestRow($0, isSelected: activeSelection == .request($0.id))
-                                        .id(ApprovalsPopoverModel.Selection.request($0.id))
-                                }
-                            }
-                        }
-                        if !model.grants.isEmpty {
-                            section(
-                                "Active grants", count: model.grants.count, identifier: "agent-approvals.active-grants"
-                            ) {
-                                ForEach(model.grants) {
-                                    grantRow($0, isSelected: activeSelection == .grant($0.id))
-                                        .id(ApprovalsPopoverModel.Selection.grant($0.id))
-                                }
-                            }
-                        }
-                        if !model.resolved.isEmpty {
-                            section("Resolved", count: nil, identifier: "agent-approvals.resolved") {
-                                ForEach(model.resolved) {
-                                    resolvedRow($0, isSelected: activeSelection == .resolved($0.id))
-                                        .id(ApprovalsPopoverModel.Selection.resolved($0.id))
-                                }
-                            }
+                if !model.requests.isEmpty {
+                    section("Needs you", count: model.requests.count, identifier: "agent-approvals.needs-you") {
+                        ForEach(model.requests) {
+                            requestRow($0, isSelected: activeSelection == .request($0.id))
+                                .id(AnyHashable(ApprovalsPopoverModel.Selection.request($0.id)))
                         }
                     }
-                    .onChange(of: activeSelection) { _, target in
-                        guard let target else { return }
-                        proxy.scrollTo(target)
+                }
+                if !model.grants.isEmpty {
+                    section(
+                        "Active grants", count: model.grants.count, identifier: "agent-approvals.active-grants"
+                    ) {
+                        ForEach(model.grants) {
+                            grantRow($0, isSelected: activeSelection == .grant($0.id))
+                                .id(AnyHashable(ApprovalsPopoverModel.Selection.grant($0.id)))
+                        }
+                    }
+                }
+                if !model.resolved.isEmpty {
+                    section("Resolved", count: nil, identifier: "agent-approvals.resolved") {
+                        ForEach(model.resolved) {
+                            resolvedRow($0, isSelected: activeSelection == .resolved($0.id))
+                                .id(AnyHashable(ApprovalsPopoverModel.Selection.resolved($0.id)))
+                        }
                     }
                 }
             } footer: {

@@ -99,6 +99,11 @@ struct AgyProviderHookTests {
         #expect(pre.event.name == .toolActivity)
         #expect(pre.event.toolId == "step-4")
         #expect(pre.event.toolName == "run_command")
+        let bogus = try JSONDecoder().decode(
+            AgyHookPayload.self,
+            from: Data(#"{"conversationId":"session","stepIdx":"bogus","toolCall":{"name":"run_command"}}"#.utf8))
+        #expect(
+            AgyHookProjection.project(eventName: .preToolUse, payload: bogus, occurrenceId: UUIDv7.generate()) == nil)
     }
 
     @Test("AGY Stop suppresses turnDone when fullyIdle is false and normalizes lowercase termination reasons")
@@ -121,6 +126,14 @@ struct AgyProviderHookTests {
         let cancelEvent = try #require(
             AgyHookProjection.project(eventName: .stop, payload: lowerCanceled, occurrenceId: UUIDv7.generate())?.event)
         #expect(cancelEvent.name == .turnAbort)
+
+        let terminationAlias = try JSONDecoder().decode(
+            AgyHookPayload.self,
+            from: Data(#"{"conversationId":"session","termination":"error","fullyIdle":true}"#.utf8))
+        let aliasEvent = try #require(
+            AgyHookProjection.project(eventName: .stop, payload: terminationAlias, occurrenceId: UUIDv7.generate())?
+                .event)
+        #expect(aliasEvent.name == .turnFailed)
     }
 
     @Test("AGY pack-level enabled flag is preserved across install merge")
@@ -135,6 +148,9 @@ struct AgyProviderHookTests {
         _ = try ProviderIntegrationInstaller.install(.init(layout: layout, locator: .init(packageRoot: resource)))
         let installed = try ProviderHookJSONValue.parse(Data(contentsOf: layout.hookFileURL))
         #expect(installed["agentstudio"]?["enabled"] == .scalar("false"))
+        let status = ProviderIntegrationInspector.inspect(.init(layout: layout, environment: [:]))
+        #expect(status.verdict != .current)
+        #expect(status.problems.contains(.packDisabled(path: layout.hookFileURL.path)))
     }
 
     @Test("AGY tool failures carry an ID and a normalized failure category")
@@ -158,7 +174,7 @@ struct AgyProviderHookTests {
         let hookEvent = provider == .cursor ? "stop" : event
         let expected =
             switch event {
-            case "PreToolUse": ""
+            case "PreToolUse": "{\"decision\":\"allow\"}\n"
             case "Stop": "{\"decision\":\"\"}\n"
             default: "{}\n"
             }

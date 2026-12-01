@@ -19,6 +19,7 @@ package struct PopoverPanel<Content: View, Header: View, Footer: View>: View {
     private let openingContentIsReady: Bool
     private let separatesFooter: Bool
     private let identifier: String?
+    private let scrollTarget: AnyHashable?
     private let onHeightWrite: (@MainActor (PaneContextPopoverHeightWrite) -> Void)?
     @State private var rowsGeometry: RegionGeometry?
     @State private var headerGeometry: RegionGeometry?
@@ -37,7 +38,8 @@ package struct PopoverPanel<Content: View, Header: View, Footer: View>: View {
         content: Content, header: Header?, footer: Footer?, width: CGFloat?, height: PopoverPanelHeight,
         contentSpacing: CGFloat, separatesFooter: Bool, identifier: String?,
         onHeightWrite: (@MainActor (PaneContextPopoverHeightWrite) -> Void)?,
-        openingContentIsReady: Bool = true, centersContent: Bool = false, tracksContentHeight: Bool = false
+        openingContentIsReady: Bool = true, centersContent: Bool = false, tracksContentHeight: Bool = false,
+        scrollTarget: AnyHashable? = nil
     ) {
         self.content = content
         self.header = header
@@ -50,6 +52,7 @@ package struct PopoverPanel<Content: View, Header: View, Footer: View>: View {
         self.openingContentIsReady = openingContentIsReady
         self.separatesFooter = separatesFooter
         self.identifier = identifier
+        self.scrollTarget = scrollTarget
         self.onHeightWrite = onHeightWrite
     }
 
@@ -59,6 +62,7 @@ package struct PopoverPanel<Content: View, Header: View, Footer: View>: View {
         separatesFooter: Bool = true, identifier: String? = nil,
         onHeightWrite: (@MainActor (PaneContextPopoverHeightWrite) -> Void)? = nil,
         openingContentIsReady: Bool = true, centersContent: Bool = false, tracksContentHeight: Bool = false,
+        scrollTarget: AnyHashable? = nil,
         @ViewBuilder header: () -> Header, @ViewBuilder content: () -> Content, @ViewBuilder footer: () -> Footer
     ) {
         self.init(
@@ -66,7 +70,7 @@ package struct PopoverPanel<Content: View, Header: View, Footer: View>: View {
             contentSpacing: contentSpacing, separatesFooter: separatesFooter, identifier: identifier,
             onHeightWrite: onHeightWrite,
             openingContentIsReady: openingContentIsReady, centersContent: centersContent,
-            tracksContentHeight: tracksContentHeight)
+            tracksContentHeight: tracksContentHeight, scrollTarget: scrollTarget)
     }
 
     package var body: some View {
@@ -102,40 +106,48 @@ package struct PopoverPanel<Content: View, Header: View, Footer: View>: View {
                     if previous != capture.height { onHeightWrite?(.init(region: .header, height: capture.height)) }
                 }
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: contentSpacing) { content }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, AppStyles.Components.PopoverPanel.contentPadding)
-                    .padding(.top, topContentInset)
-                    .padding(.bottom, bottomContentInset)
-                    .frame(minHeight: centersContent ? visibleRowsHeight(maximumHeight: maximumHeight) : nil)
-                    .offset(y: centersContent ? emptyCenterOffset : 0)
-                    .onGeometryChange(for: RegionGeometry.self) {
-                        .init(
-                            height: $0.size.height, opening: openingSequence,
-                            openingContentIsReady: openingContentIsReady)
-                    } action: { capture in
-                        // Once latched, content height no longer participates in viewport sizing.
-                        guard capture.opening == openingSequence, openingHeight == nil else { return }
-                        let previous = rowsGeometry?.height
-                        rowsGeometry = capture
-                        captureOpeningHeight(maximumHeight: maximumHeight)
-                        if previous != capture.height { onHeightWrite?(.init(region: .rows, height: capture.height)) }
-                    }
-                    .background { PopoverScrollConfiguration().frame(width: 0, height: 0) }
-            }
-            .frame(height: visibleRowsHeight(maximumHeight: maximumHeight))
-            .onScrollGeometryChange(for: Bool.self) {
-                $0.contentOffset.y > 0
-            } action: { _, scrolled in
-                rowsAreScrolled = scrolled
-            }
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                // The visible clip includes the native insets on both sides of
-                // the document. Balance unequal insets without sizing the rows.
-                (geometry.contentInsets.bottom - geometry.contentInsets.top) / 2
-            } action: { _, offset in
-                emptyCenterOffset = offset
+            ScrollViewReader { scrollProxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: contentSpacing) { content }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, AppStyles.Components.PopoverPanel.contentPadding)
+                        .padding(.top, topContentInset)
+                        .padding(.bottom, bottomContentInset)
+                        .frame(minHeight: centersContent ? visibleRowsHeight(maximumHeight: maximumHeight) : nil)
+                        .offset(y: centersContent ? emptyCenterOffset : 0)
+                        .onGeometryChange(for: RegionGeometry.self) {
+                            .init(
+                                height: $0.size.height, opening: openingSequence,
+                                openingContentIsReady: openingContentIsReady)
+                        } action: { capture in
+                            // Once latched, content height no longer participates in viewport sizing.
+                            guard capture.opening == openingSequence, openingHeight == nil else { return }
+                            let previous = rowsGeometry?.height
+                            rowsGeometry = capture
+                            captureOpeningHeight(maximumHeight: maximumHeight)
+                            if previous != capture.height {
+                                onHeightWrite?(.init(region: .rows, height: capture.height))
+                            }
+                        }
+                        .background { PopoverScrollConfiguration().frame(width: 0, height: 0) }
+                }
+                .frame(height: visibleRowsHeight(maximumHeight: maximumHeight))
+                .onScrollGeometryChange(for: Bool.self) {
+                    $0.contentOffset.y > 0
+                } action: { _, scrolled in
+                    rowsAreScrolled = scrolled
+                }
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    // The visible clip includes the native insets on both sides of
+                    // the document. Balance unequal insets without sizing the rows.
+                    (geometry.contentInsets.bottom - geometry.contentInsets.top) / 2
+                } action: { _, offset in
+                    emptyCenterOffset = offset
+                }
+                .onChange(of: scrollTarget) { _, target in
+                    guard let target else { return }
+                    scrollProxy.scrollTo(target)
+                }
             }
             if let footer {
                 VStack(spacing: 0) {

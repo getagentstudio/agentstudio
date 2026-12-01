@@ -120,7 +120,10 @@ struct CodexHookTrustHashTests {
         }
         #expect(CodexHookTrustHash.hooksEnabledByDefault(version: "0.170.0"))
         #expect(CodexHookTrustHash.hooksEnabledByDefault(version: "0.170.4"))
-        #expect(!CodexHookTrustHash.hooksEnabledByDefault(version: "0.163.0"))
+        #expect(CodexHookTrustHash.hooksEnabledByDefault(version: "0.154.0"))
+        #expect(CodexHookTrustHash.hooksEnabledByDefault(version: "0.163.0"))
+        #expect(!CodexHookTrustHash.hooksEnabledByDefault(version: "0.153.0"))
+        #expect(!CodexHookTrustHash.hooksEnabledByDefault(version: "0.171.0"))
         #expect(CodexHookReviewDocument(hooksEnabledExplicit: nil, states: [:]).hooksEnabled(defaultWhenOmitted: true))
         #expect(
             !CodexHookReviewDocument(hooksEnabledExplicit: false, states: [:]).hooksEnabled(defaultWhenOmitted: true))
