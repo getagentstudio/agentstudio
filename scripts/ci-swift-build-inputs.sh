@@ -31,6 +31,16 @@ RESOURCE_ROOTS = (
 )
 FRAMEWORK_ROOT = "Frameworks/GhosttyKit.xcframework"
 STRICT_TREE_ROOTS = RESOURCE_ROOTS + (FRAMEWORK_ROOT,)
+# Excluded from SwiftPM compilation in Package.swift (copied only during app bundle assembly).
+EXCLUDED_INPUT_ROOTS = (
+    "Sources/AgentStudio/Resources/AgentPackage",
+)
+SPM_PRESERVED_ENTRIES = frozenset((
+    "checkouts",
+    "repositories",
+    "artifacts",
+    "workspace-state.json",
+))
 
 
 def digest_bytes(data):
@@ -121,6 +131,10 @@ def is_strict_tree_input(path):
         path == root or path.startswith(root + "/") for root in STRICT_TREE_ROOTS)
 
 
+def is_excluded_input(path):
+    return any(path == root or path.startswith(root + "/") for root in EXCLUDED_INPUT_ROOTS)
+
+
 def admitted_paths():
     names = set()
     if os.environ.get("CI_SWIFT_ALL_FILES") == "1":
@@ -145,6 +159,7 @@ def admitted_paths():
                     relative = Path(current).relative_to(ROOT).as_posix()
                     names.add(relative)
                     names.update((Path(relative) / name).as_posix() for name in directories + files)
+    names = {name for name in names if not is_excluded_input(name)}
     for name in list(names):
         parent = Path(name).parent
         while str(parent) != ".":
@@ -234,7 +249,7 @@ def validated_manifest(path):
     return value
 
 
-def compare(seed, current):
+def verify_seed_provenance(seed, current):
     prefix_pattern = re.compile(r"^" + re.escape(CACHE_NAMESPACE) + r"[^-]+-[^-]+-[a-f0-9]{64}-$")
     if not seed.get("producer_commit") or not str(seed.get("producer_run", "")).isdigit() or \
             seed.get("producer_ref") != TRUSTED_PRODUCER_REF or \
@@ -243,6 +258,10 @@ def compare(seed, current):
             seed.get("prefix") != current.get("prefix") or \
             seed.get("fingerprint") != current.get("fingerprint"):
         raise ValueError("seed provenance or prefix mismatch")
+
+
+def compare(seed, current):
+    verify_seed_provenance(seed, current)
     previous = {item["path"]: item for item in seed["records"]}
     fresh = {item["path"]: item for item in current["records"]}
     stamps = []
@@ -274,9 +293,18 @@ def compare(seed, current):
     return stamps
 
 
-def cold(reason):
+def cold(reason, preserve_spm=False):
     if BUILD.exists():
-        shutil.rmtree(BUILD)
+        if preserve_spm and BUILD.is_dir() and not BUILD.is_symlink():
+            for child in list(BUILD.iterdir()):
+                if child.name in SPM_PRESERVED_ENTRIES:
+                    continue
+                if child.is_dir() and not child.is_symlink():
+                    shutil.rmtree(child)
+                else:
+                    child.unlink()
+        else:
+            shutil.rmtree(BUILD)
     print("cold " + reason)
 
 
@@ -306,9 +334,12 @@ def main():
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(inventory(), sort_keys=True, indent=2) + "\n")
     elif action in ("verify", "restamp") and len(sys.argv) == 4:
+        provenance_verified = False
         try:
             seed = validated_manifest(sys.argv[2])
             current = validated_manifest(sys.argv[3])
+            verify_seed_provenance(seed, current)
+            provenance_verified = True
             stamps = compare(seed, current)
             if action == "restamp":
                 for name, stamp in sorted(stamps, key=lambda item: item[0].count("/"), reverse=True):
@@ -320,7 +351,7 @@ def main():
             print("warm " + seed["producer_commit"] + " r" + str(seed["producer_run"]) +
                   " " + seed["manifest_digest"])
         except (OSError, ValueError, OverflowError, KeyError, TypeError, json.JSONDecodeError) as error:
-            cold(str(error))
+            cold(str(error), preserve_spm=provenance_verified)
     else:
         raise ValueError("invalid arguments")
 

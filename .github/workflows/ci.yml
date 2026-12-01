@@ -409,6 +409,9 @@ jobs:
           echo "lane-report swift_cache_disposition=$disposition"
           echo "swift-cache $disposition restore=${restore_seconds}s"
 
+      - name: Resolve Swift packages with retry
+        run: /bin/bash scripts/ci-swift-resolve-packages.sh
+
       - name: Build BridgeWeb Swift development backend
         id: bridge-swift-build
         run: |
@@ -602,6 +605,9 @@ jobs:
         run: |
           test "${{ steps.swift-cache-inventory-before.outputs.valid }}" = true
           test ! -e .build-ci
+
+      - name: Resolve Swift packages with retry
+        run: /bin/bash scripts/ci-swift-resolve-packages.sh
 
       - name: Start Swift prebuild timer
         id: swift-prebuild-start
