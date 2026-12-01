@@ -313,10 +313,13 @@ struct VendorConsumerWiringScriptTests {
             "scripts/lint-swift.sh",
             "Tools/AgentStudioArchitectureLint/check-ledger-ratchet.sh",
         ]
-        // CI builds swift-format or resolves SwiftPM dependencies without building a vendor consumer.
+        // CI builds swift-format from its pinned source without consuming vendors.
         let independentToolchainScripts: Set<String> = [
-            "scripts/install-ci-lint-tools.sh",
-            "scripts/ci-swift-resolve-packages.sh",
+            "scripts/install-ci-lint-tools.sh"
+        ]
+        // CI resolves SwiftPM dependencies before build without compiling any vendor consumer.
+        let independentPackageResolutionScripts: Set<String> = [
+            "scripts/ci-swift-resolve-packages.sh"
         ]
         let fileManager = FileManager.default
         let scripts =
@@ -338,7 +341,7 @@ struct VendorConsumerWiringScriptTests {
         #expect(
             swiftCommandScripts
                 == expectedScripts.union(sourcedOnlyHelpers).union(independentToolPackageScripts)
-                .union(independentToolchainScripts),
+                .union(independentToolchainScripts).union(independentPackageResolutionScripts),
             """
             Classify every script containing a Swift command as a verified entry point, a sourced-only helper, \
             an independent tool-package script, or an independent toolchain installer
@@ -365,6 +368,13 @@ struct VendorConsumerWiringScriptTests {
             let commands = swiftCommands(in: source)
             #expect(commands.count == 1)
             #expect(commands.first?.contains("--package-path \"$format_source\"") == true)
+            #expect(vendorVerificationOffset(in: source) == nil)
+        }
+        for path in independentPackageResolutionScripts {
+            let source = try String(contentsOfFile: path, encoding: .utf8)
+            let commands = swiftCommands(in: source)
+            #expect(commands.count == 1)
+            #expect(commands.first?.contains("package resolve") == true)
             #expect(vendorVerificationOffset(in: source) == nil)
         }
         for path in expectedScripts {
