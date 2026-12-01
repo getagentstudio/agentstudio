@@ -42,11 +42,10 @@ package struct CodexRemoteClient: Sendable, Equatable {
     }
 
     package static func normalizeEndpoint(_ raw: String, processDirectory: String? = nil) -> String? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        if trimmed.hasPrefix("unix://") {
-            let path = String(trimmed.dropFirst("unix://".count))
-            guard !path.isEmpty else { return nil }
+        guard !raw.isEmpty else { return nil }
+        if raw.hasPrefix("unix://") {
+            let path = String(raw.dropFirst("unix://".count))
+            guard !path.isEmpty, !path.hasPrefix("~") else { return nil }
             if path.hasPrefix("/") {
                 return "unix://\((path as NSString).standardizingPath)"
             }
@@ -54,7 +53,8 @@ package struct CodexRemoteClient: Sendable, Equatable {
             let resolved = (processDirectory as NSString).appendingPathComponent(path)
             return "unix://\((resolved as NSString).standardizingPath)"
         }
-        return trimmed
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 }
 
@@ -170,9 +170,12 @@ struct DarwinCodexRemoteClientReader {
                 guard let foregroundBefore = Self.isForeground(process) else { return .incomplete }
                 if foregroundBefore {
                     guard let argv = arguments(of: process) else { return .incomplete }
-                    if let client = CodexRemoteClient.parse(
-                        arguments: argv, processDirectory: Self.directory(of: process.incarnation.pid))
-                    {
+                    let invocation = CodexProcessInvocation(argv)
+                    if invocation.remoteEndpoint != nil {
+                        guard
+                            let client = CodexRemoteClient.parse(
+                                arguments: argv, processDirectory: Self.directory(of: process.incarnation.pid))
+                        else { return .incomplete }
                         guard let foregroundAfter = Self.isForeground(process) else { return .incomplete }
                         if foregroundAfter { clients.append(client) }
                     }

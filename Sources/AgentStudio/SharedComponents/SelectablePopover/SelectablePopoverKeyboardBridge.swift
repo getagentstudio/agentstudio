@@ -28,8 +28,8 @@ package struct SelectablePopoverKeyboardBridge<ItemID: Hashable>: NSViewRepresen
     /// False when another view, such as a search field, keeps focus. The key
     /// monitor still routes keys while focus is elsewhere in the popover.
     let capturesFirstResponder: Bool
-    /// When true, non-Escape key events pass through while an NSText responder owns focus.
-    let defersToTextResponder: Bool
+    /// When true, non-Escape key events pass through while an interactive text or control responder owns focus.
+    let defersToFocusedControl: Bool
 
     package init(
         items: [SelectablePopoverKeyboardItem<ItemID>],
@@ -40,7 +40,7 @@ package struct SelectablePopoverKeyboardBridge<ItemID: Hashable>: NSViewRepresen
         onDismiss: @escaping () -> Void,
         matchesAdditionalDismissShortcut: @escaping (NSEvent) -> Bool,
         capturesFirstResponder: Bool = true,
-        defersToTextResponder: Bool = false
+        defersToFocusedControl: Bool = false
     ) {
         self.items = items
         self.selectedItemId = selectedItemId
@@ -50,7 +50,7 @@ package struct SelectablePopoverKeyboardBridge<ItemID: Hashable>: NSViewRepresen
         self.onDismiss = onDismiss
         self.matchesAdditionalDismissShortcut = matchesAdditionalDismissShortcut
         self.capturesFirstResponder = capturesFirstResponder
-        self.defersToTextResponder = defersToTextResponder
+        self.defersToFocusedControl = defersToFocusedControl
     }
 
     package func makeNSView(context _: Context) -> SelectablePopoverFocusCapturingView<ItemID> {
@@ -84,7 +84,7 @@ package struct SelectablePopoverKeyboardBridge<ItemID: Hashable>: NSViewRepresen
         view.onDismiss = onDismiss
         view.matchesAdditionalDismissShortcut = matchesAdditionalDismissShortcut
         view.capturesFirstResponder = capturesFirstResponder
-        view.defersToTextResponder = defersToTextResponder
+        view.defersToFocusedControl = defersToFocusedControl
     }
 }
 
@@ -97,7 +97,7 @@ package final class SelectablePopoverFocusCapturingView<ItemID: Hashable>: NSVie
     var onDismiss: (() -> Void)?
     var matchesAdditionalDismissShortcut: ((NSEvent) -> Bool)?
     var capturesFirstResponder = true
-    var defersToTextResponder = false
+    var defersToFocusedControl = false
     private var localMonitor: Any?
 
     package override var acceptsFirstResponder: Bool { true }
@@ -121,7 +121,7 @@ package final class SelectablePopoverFocusCapturingView<ItemID: Hashable>: NSVie
     }
 
     package override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if !shouldDeferToTextResponder(event), apply(event) {
+        if !shouldDeferToFocusedControl(event), apply(event) {
             return true
         }
 
@@ -179,7 +179,7 @@ package final class SelectablePopoverFocusCapturingView<ItemID: Hashable>: NSVie
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             guard self.eventBelongsToThisPopover(event) else { return event }
-            if self.shouldDeferToTextResponder(event) {
+            if self.shouldDeferToFocusedControl(event) {
                 return event
             }
             return self.apply(event) ? nil : event
@@ -189,8 +189,9 @@ package final class SelectablePopoverFocusCapturingView<ItemID: Hashable>: NSVie
     // AppKit removes the view from its window before teardown, which gives us
     // a main-actor cleanup point. Do not move this into deinit; the monitor
     // token is non-Sendable under Swift 6 strict concurrency.
-    private func shouldDeferToTextResponder(_ event: NSEvent) -> Bool {
-        defersToTextResponder && (window?.firstResponder is NSText) && event.keyCode != 53
+    private func shouldDeferToFocusedControl(_ event: NSEvent) -> Bool {
+        defersToFocusedControl && event.keyCode != 53
+            && (window?.firstResponder is NSText || window?.firstResponder is NSControl)
     }
 
     private func teardownMonitor() {

@@ -60,7 +60,7 @@ struct AgentApprovalToolbarControl: View {
                             onDismiss: { isPopoverPresented = false },
                             matchesAdditionalDismissShortcut: { _ in false },
                             capturesFirstResponder: false,
-                            defersToTextResponder: true
+                            defersToFocusedControl: true
                         )
                         .frame(width: 0, height: 0)
                     )

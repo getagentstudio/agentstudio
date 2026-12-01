@@ -151,6 +151,12 @@ struct AgyProviderHookTests {
         let status = ProviderIntegrationInspector.inspect(.init(layout: layout, environment: [:]))
         #expect(status.verdict != .current)
         #expect(status.problems.contains(.packDisabled(path: layout.hookFileURL.path)))
+        let presentation = ProviderIntegrationProblem.packDisabled(path: layout.hookFileURL.path)
+            .presentation(provider: .agy)
+        #expect(!presentation.recovery.contains("package install"))
+        try Data("1\n".utf8).write(to: layout.versionURL)
+        let outdated = ProviderIntegrationInspector.inspect(.init(layout: layout, environment: [:]))
+        #expect(outdated.problems.contains(.scriptOutdated(path: layout.scriptURL.path, installed: 1, expected: 2)))
     }
 
     @Test("AGY tool failures carry an ID and a normalized failure category")

@@ -1,6 +1,7 @@
 import AgentStudioCore
 import AgentStudioInfrastructure
 import AgentStudioSessions
+import Darwin
 import Foundation
 
 struct AppPaneTerminalLeaderReader: PaneTerminalLeaderReading {
@@ -35,7 +36,11 @@ struct AppPaneTerminalLeaderReader: PaneTerminalLeaderReading {
     {
         guard let time = try? await WorkspaceUndoJournalClock.current() else { return .unreadable }
         let path = "\(zmxDirectory)/\(sessionID.rawValue)"
-        guard FileManager.default.fileExists(atPath: path) else { return .absent }
+        var statBuffer = stat()
+        if lstat(path, &statBuffer) != 0 {
+            let code = errno
+            return (code == ENOENT || code == ENOTDIR) ? .absent : .unreadable
+        }
         do {
             return try .found(ZmxSessionControl.observe(path: path, bootID: time.bootID).terminalLeader)
         } catch {

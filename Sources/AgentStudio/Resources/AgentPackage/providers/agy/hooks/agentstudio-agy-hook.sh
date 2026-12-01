@@ -1,5 +1,5 @@
 #!/bin/sh
-# Agent Studio hook for agy, integration version 1. Installed by `agentstudio package install`.
+# Agent Studio hook for agy, integration version 2. Installed by `agentstudio package install`.
 case "${1:-}" in
     Stop) printf '{"decision":""}\n' ;;
     PreToolUse) printf '{"decision":"allow"}\n' ;;

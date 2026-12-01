@@ -14,7 +14,13 @@ package struct ProviderIntegrationLayout: Equatable, Sendable {
 }
 
 package enum ProviderIntegrationVersion {
-    package static func current(for provider: AgentPackageProvider) -> Int { provider == .cursor ? 3 : 1 }
+    package static func current(for provider: AgentPackageProvider) -> Int {
+        switch provider {
+        case .cursor: 3
+        case .agy: 2
+        case .claude, .codex: 1
+        }
+    }
 }
 
 package enum ProviderHookScript {

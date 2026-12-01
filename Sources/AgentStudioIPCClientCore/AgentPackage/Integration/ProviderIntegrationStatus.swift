@@ -143,7 +143,7 @@ extension ProviderIntegrationProblem {
         case .packDisabled(let path):
             kind = "packDisabled"
             problemPath = path
-            recovery = "enable the agentstudio pack in \(path) or run \(install)"
+            recovery = "remove \"enabled\": false from the agentstudio pack in \(path)"
         case .codexHooksFeatureOff(let path):
             kind = "codexHooksFeatureOff"
             problemPath = path

@@ -149,6 +149,10 @@ struct CodexRemotePaneAttributionTests {
                 == "unix:///tmp/dir-b/codex.sock")
         #expect(CodexRemoteClient.normalizeEndpoint("unix://codex.sock", processDirectory: nil) == nil)
         #expect(CodexRemoteClient.normalizeEndpoint("unix://", processDirectory: "/tmp/dir-a") == nil)
+        #expect(CodexRemoteClient.normalizeEndpoint("unix://~/codex.sock", processDirectory: "/tmp/dir-a") == nil)
+        #expect(
+            CodexRemoteClient.normalizeEndpoint("unix:///tmp/a.sock", processDirectory: nil)
+                != CodexRemoteClient.normalizeEndpoint("unix:///tmp/a.sock ", processDirectory: nil))
         #expect(
             CodexRemoteClient.parse(
                 arguments: ["codex", "prompt", "--remote", "unix:///tmp/fixture.sock"], processDirectory: "/tmp/project"
@@ -224,6 +228,26 @@ struct CodexRemotePaneAttributionTests {
                 provider: .init(identifier: "codex", version: "0.170.0", mode: "cli"), name: "sessionStart",
                 conversationId: conversation)
             #expect(result.disposition == .ignored)
+        }
+    }
+
+    @Test("AppPaneTerminalLeaderReader distinguishes unreadable socket directories from absent sockets")
+    func terminalLeaderReaderDistinguishesUnreadableFromAbsent() async throws {
+        try await withFixture { harness, _ in
+            let tempDir = FileManager.default.temporaryDirectory.appending(
+                path: "zmx-perm-\(UUIDv7.generate().uuidString)")
+            try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+            defer {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tempDir.path)
+                try? FileManager.default.removeItem(at: tempDir)
+            }
+            let datastore = try #require(harness.appDelegate.workspaceSQLiteDatastore)
+            let reader = AppPaneTerminalLeaderReader(datastore: datastore, zmxDirectory: tempDir.path)
+            let session = ZmxSessionID.generateUUIDv7()
+            #expect(await reader.observeTerminalLeader(for: session) == .absent)
+
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: tempDir.path)
+            #expect(await reader.observeTerminalLeader(for: session) == .unreadable)
         }
     }
 
