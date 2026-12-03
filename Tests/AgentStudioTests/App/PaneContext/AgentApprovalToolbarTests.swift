@@ -209,9 +209,7 @@ struct AgentApprovalToolbarTests {
             native.layout()
 
             #expect(native.find("agent-approvals.detail") != nil)
-            #expect(
-                panel.bounds.height > openingHeight
-                    || panel.bounds.height == AppStyles.Components.PaneContext.popoverMaximumHeight)
+            #expect(panel.bounds.height == openingHeight)
             try native.press(control(.deny, request))
             try native.press(control(.allowForWindow, request))
             #expect(
@@ -342,6 +340,36 @@ struct AgentApprovalToolbarTests {
         await ApprovalsPopoverModel.empty.timing.publish(
             clock: clock, wallNow: { now }, apply: { idleUpdates.append($0) })
         #expect(idleUpdates == [.empty])
+    }
+
+    @Test(
+        "Popover opening bounds scale to window dimensions and clamp cleanly across desktop, laptop, and narrow windows"
+    )
+    func popoverSizingScalesWithWindowAndClamps() {
+        let desktopHeight = PopoverPanelSizing.windowFraction(0.72, minimumHeight: 280, maximumHeight: 760)
+            .resolve(presentingWindowHeight: 1300)
+        #expect(desktopHeight == .fixed(760))
+        let laptopHeight = PopoverPanelSizing.windowFraction(0.72, minimumHeight: 280, maximumHeight: 760)
+            .resolve(presentingWindowHeight: 900)
+        #expect(laptopHeight == .fixed(648))
+
+        let desktopPrimary = PopoverPanelSizing.resolvePrimaryWidth(
+            presentingWindowWidth: 2200, screenVisibleWidth: 2560)
+        let desktopDetail = PopoverPanelSizing.resolveDetailWidth(
+            presentingWindowWidth: 2200, screenVisibleWidth: 2560, primaryWidth: desktopPrimary)
+        #expect(desktopPrimary == 560)
+        #expect(desktopDetail == 620)
+
+        let laptopPrimary = PopoverPanelSizing.resolvePrimaryWidth(
+            presentingWindowWidth: 1440, screenVisibleWidth: 1512)
+        let laptopDetail = PopoverPanelSizing.resolveDetailWidth(
+            presentingWindowWidth: 1440, screenVisibleWidth: 1512, primaryWidth: laptopPrimary)
+        #expect(laptopPrimary == 518)
+        #expect(laptopDetail == 518)
+
+        let narrowDetail = PopoverPanelSizing.resolveDetailWidth(
+            presentingWindowWidth: 280, screenVisibleWidth: 1440, primaryWidth: 480)
+        #expect(narrowDetail == AppStyles.Components.PaneContext.messageDetailsWidth)
     }
 
     private func makeRequest(input: String = "printf 'ok'\n") -> SidebarPendingApprovalPresentation {

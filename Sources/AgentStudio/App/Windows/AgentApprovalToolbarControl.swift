@@ -28,6 +28,11 @@ struct AgentApprovalToolbarControl: View {
     @State private var selectedItem: ApprovalsPopoverModel.Selection?
     @State private var isDetailDismissed = false
     @State private var drafts: [UUID: Draft] = [:]
+    @State private var anchor = PaneContextPopoverAnchor.Reference()
+    @State private var openingHeight: PopoverPanelHeight = .fixed(
+        AppStyles.Components.PaneContext.popoverMaximumHeight)
+    @State private var openingPrimaryWidth: CGFloat = AppStyles.Components.PaneContext.messagesPopoverIdealWidth
+    @State private var openingDetailWidth: CGFloat = AppStyles.Components.PaneContext.messageDetailsWidth
     @State var labels = ApprovalsTimeLabels.empty
 
     private static let toolbarControl = AgentApprovalControl.toolbarPresentation()
@@ -42,6 +47,7 @@ struct AgentApprovalToolbarControl: View {
 
     var body: some View {
         trigger
+            .background { PaneContextPopoverAnchor(reference: anchor) }
             .popover(isPresented: $isPopoverPresented, arrowEdge: .bottom) {
                 approvalPanel
                     .background(
@@ -72,6 +78,7 @@ struct AgentApprovalToolbarControl: View {
             }
             .onChange(of: isPopoverPresented) { _, isPresented in
                 if isPresented {
+                    captureOpeningBounds()
                     isDetailDismissed = false
                     syncSelection()
                 } else {
@@ -81,6 +88,21 @@ struct AgentApprovalToolbarControl: View {
                     labels = .empty
                 }
             }
+    }
+
+    private func captureOpeningBounds() {
+        openingHeight = PopoverPanelSizing.windowFraction(
+            AppStyles.Components.PaneContext.messagesPopoverWindowHeightRatio,
+            minimumHeight: AppStyles.Components.PaneContext.messagesPopoverMinimumHeight,
+            maximumHeight: AppStyles.Components.PaneContext.messagesPopoverMaximumHeight
+        ).resolve(presentingWindowHeight: anchor.presentingWindowHeight)
+        openingPrimaryWidth = PopoverPanelSizing.resolvePrimaryWidth(
+            presentingWindowWidth: anchor.presentingWindowWidth,
+            screenVisibleWidth: anchor.screenVisibleWidth)
+        openingDetailWidth = PopoverPanelSizing.resolveDetailWidth(
+            presentingWindowWidth: anchor.presentingWindowWidth,
+            screenVisibleWidth: anchor.screenVisibleWidth,
+            primaryWidth: openingPrimaryWidth)
     }
 
     private func syncSelection() {
@@ -150,6 +172,7 @@ struct AgentApprovalToolbarControl: View {
 
     private func togglePopover() {
         guard model.hasContent else { return }
+        if !isPopoverPresented { captureOpeningBounds() }
         isPopoverPresented.toggle()
     }
 
@@ -182,16 +205,16 @@ struct AgentApprovalToolbarControl: View {
         let showsDetail = activeSelection != nil && !isDetailDismissed
         return PopoverDetailSplit(
             isPresented: showsDetail, title: detailTitle,
-            width: AppStyles.Components.PaneContext.messageDetailsWidth,
-            maximumHeight: AppStyles.Components.PaneContext.popoverMaximumHeight,
+            width: openingDetailWidth,
+            maximumHeight: openingHeight.maximumHeight ?? AppStyles.Components.PaneContext.messagesPopoverMaximumHeight,
             identifier: "agent-approvals.detail", onExit: exitDetails
         ) {
             PopoverPanel(
-                width: AppStyles.Components.PaneContext.messagesPopoverIdealWidth,
-                height: .contentSized(maximumHeight: AppStyles.Components.PaneContext.popoverMaximumHeight),
+                width: openingPrimaryWidth,
+                height: openingHeight,
                 contentSpacing: AppStyles.Components.PaneContext.messageSectionSpacing,
                 separatesFooter: !model.resolved.isEmpty || selectedTargetPaneId != nil,
-                identifier: "agent-approvals.popover", tracksContentHeight: true,
+                identifier: "agent-approvals.popover", tracksContentHeight: false,
                 scrollTarget: activeSelection.map(AnyHashable.init)
             ) {
                 HStack(spacing: AppStyles.General.Spacing.standard) {
@@ -348,7 +371,7 @@ struct AgentApprovalToolbarControl: View {
 
     private func scopeControl(_ request: ApprovalsPopoverModel.Request) -> some View {
         HStack(spacing: AppStyles.General.Spacing.standard) {
-            controlLabel(AgentApprovalControl.grantScope.presentation)
+            controlLabel(AgentApprovalControl.grantScope.presentation, detail: request.callerAgent)
             Spacer(minLength: AppStyles.General.Spacing.standard)
             switch request.scope {
             case .workspace where request.offersWholeAppScope:
@@ -376,13 +399,18 @@ struct AgentApprovalToolbarControl: View {
     }
 
     /// Quiet, non-interactive spec icon + label (scope summary).
-    private func controlLabel(_ control: PaneContextControlModel) -> some View {
+    private func controlLabel(_ control: PaneContextControlModel, detail: String? = nil) -> some View {
         HStack(spacing: AppStyles.General.Spacing.tight) {
             controlIcon(control, size: AppStyles.Components.PaneContext.metadataIconSize)
-            Text(control.label)
+            if let detail, !detail.isEmpty {
+                Text("\(control.label) · \(detail)")
+            } else {
+                Text(control.label)
+            }
         }
         .foregroundStyle(.secondary)
         .lineLimit(1)
+        .truncationMode(.tail)
     }
 
     @ViewBuilder private func controlIcon(_ control: PaneContextControlModel, size: CGFloat) -> some View {

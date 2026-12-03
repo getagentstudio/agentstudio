@@ -185,8 +185,8 @@ struct IPCActionControlCLITests {
         "Each provider environment names its own calling session",
         arguments: [
             ["CODEX_THREAD_ID", "codex"], ["CLAUDE_CODE_SESSION_ID", "claude-code"],
-            ["CURSOR_CONVERSATION_ID", "cursor"], ["AGY_CONVERSATION_ID", "agy"],
-            ["AGENTSTUDIO_AGENT_SESSION_ID", "local"],
+            ["CURSOR_CONVERSATION_ID", "cursor"], ["ANTIGRAVITY_CONVERSATION_ID", "agy"],
+            ["AGY_CONVERSATION_ID", "agy"], ["AGENTSTUDIO_AGENT_SESSION_ID", "local"],
         ])
     func providerSessionEnvironment(testCase: [String]) throws {
         let parsed = try AgentStudioIPCClientArguments.parseGlobal(
@@ -196,6 +196,61 @@ struct IPCActionControlCLITests {
         #expect(
             parsed.configuration.sessionAuthentication
                 == .claim(claim, paneToken: nil, sessionToken: nil, usesCachedToken: false))
+    }
+
+    @Test(
+        "Antigravity environment prefers ANTIGRAVITY_CONVERSATION_ID without treating AGY_CONVERSATION_ID as ambiguous")
+    func antigravitySessionVariablePrecedence() throws {
+        let parsed = try AgentStudioIPCClientArguments.parseGlobal(
+            ["--socket", "/tmp/agy-precedence.sock", "pane.list"],
+            environment: [
+                "ANTIGRAVITY_CONVERSATION_ID": "primary-agy-session",
+                "AGY_CONVERSATION_ID": "legacy-agy-session",
+            ],
+            sessionTokenCacheDirectory: fixtureCacheDirectory(), standardInputProvider: { Data() })
+        let claim = IPCSessionClaim(provider: "agy", sessionId: "primary-agy-session")
+        #expect(
+            parsed.configuration.sessionAuthentication
+                == .claim(claim, paneToken: nil, sessionToken: nil, usesCachedToken: false))
+    }
+
+    @Test("An unclaimed caller that receives a timed grant gets a non-secret stderr hint without caching")
+    func unclaimedTimedGrantExplainsReuseWithoutCaching() async throws {
+        let endpoint = UnixSocketEndpoint(path: temporaryIPCDescriptorClientSocketPath())
+        let directory = fixtureCacheDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let now = Date(timeIntervalSinceReferenceDate: 1000)
+        let expiry = now.addingTimeInterval(300)
+        let paneID = UUIDv7.generate()
+        let correlationID = UUIDv7.generate()
+        let result = IPCTerminalSendInputResult(
+            paneId: paneID, commandId: UUIDv7.generate(), correlationId: correlationID,
+            disposition: .accepted, queuePosition: nil)
+        let listener = UnixSocketListener(endpoint: endpoint)
+        try listener.start { connection in
+            defer { connection.close() }
+            let (_, submitted) = try authenticatedControlRequest(connection)
+            let encoded = try JSONRPCCodec.encodeJSONValue(result)
+            guard case .object(var fields) = encoded else { throw IPCDescriptorClientFixtureError.expectedFailure }
+            fields["grantedSessionToken"] = .string("unclaimed-secret-grant")
+            fields["grantExpiresAt"] = .number(expiry.timeIntervalSinceReferenceDate)
+            try connection.send(
+                makeIPCDescriptorClientResponseFrame(id: submitted.id, result: JSONValue.object(fields)))
+        }
+        defer { listener.stop() }
+
+        let invocation = await runControlCLI(
+            endpoint: endpoint,
+            arguments: [
+                "terminal.send", "--handle", paneID.uuidString, "--input", "echo ok\n",
+                "--correlation-id", correlationID.uuidString,
+            ],
+            sessionID: nil, runtime: .init(cacheDirectory: directory, now: now))
+        #expect(invocation.exitCode == 0)
+        #expect(
+            invocation.stderr.contains { $0.contains("AGENTSTUDIO_AGENT_SESSION_ID") && $0.contains("--token-stdin") })
+        #expect(invocation.stderr.allSatisfy { !$0.contains("unclaimed-secret-grant") })
+        #expect(!FileManager.default.fileExists(atPath: directory.path))
     }
 
     @Test("Each named token cache entry is private, isolated across endpoint and provider, and bounded by expiry")

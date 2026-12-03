@@ -225,11 +225,14 @@ package enum AgentStudioIPCClientArguments {
     }
 
     private static func callerClaim(explicitSessionID: String?, environment: [String: String]) -> IPCSessionClaim? {
-        let providerClaims = [
-            ("codex", "CODEX_THREAD_ID"), ("claude-code", "CLAUDE_CODE_SESSION_ID"),
-            ("cursor", "CURSOR_CONVERSATION_ID"), ("agy", "AGY_CONVERSATION_ID"),
-        ].compactMap { provider, variable in
-            nonblankSessionID(environment[variable]).map { IPCSessionClaim(provider: provider, sessionId: $0) }
+        let providerClaims: [IPCSessionClaim] = [
+            ("codex", ["CODEX_THREAD_ID"]),
+            ("claude-code", ["CLAUDE_CODE_SESSION_ID"]),
+            ("cursor", ["CURSOR_CONVERSATION_ID"]),
+            ("agy", ["ANTIGRAVITY_CONVERSATION_ID", "AGY_CONVERSATION_ID"]),
+        ].compactMap { provider, variables in
+            variables.lazy.compactMap { nonblankSessionID(environment[$0]) }.first
+                .map { IPCSessionClaim(provider: provider, sessionId: $0) }
         }
         let providerClaim = providerClaims.count == 1 ? providerClaims.first : nil
         if let override = explicitSessionID ?? nonblankSessionID(environment["AGENTSTUDIO_AGENT_SESSION_ID"]) {

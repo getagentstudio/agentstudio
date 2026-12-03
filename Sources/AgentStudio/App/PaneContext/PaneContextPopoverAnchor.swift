@@ -6,6 +6,7 @@ struct PaneContextPopoverAnchor: NSViewRepresentable {
     @MainActor final class Reference {
         weak var mountedView: NSView?
         var presentingWindowHeight: CGFloat { mountedView?.window?.frame.height ?? 0 }
+        var presentingWindowWidth: CGFloat { mountedView?.window?.frame.width ?? 0 }
         var screenVisibleWidth: CGFloat {
             (mountedView?.window?.screen ?? NSScreen.main)?.visibleFrame.width ?? .infinity
         }

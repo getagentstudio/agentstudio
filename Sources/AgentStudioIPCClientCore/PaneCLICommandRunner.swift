@@ -364,7 +364,10 @@ struct PaneCLICommandRunner: Sendable {
         if let id = props.environment["CODEX_THREAD_ID"], !id.isEmpty {
             return .init(provider: "codex", conversationId: id)
         }
-        if let id = props.environment["AGY_CONVERSATION_ID"], !id.isEmpty {
+        if let id = [
+            props.environment["ANTIGRAVITY_CONVERSATION_ID"],
+            props.environment["AGY_CONVERSATION_ID"],
+        ].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
             return .init(provider: "agy", conversationId: id)
         }
         if let id = props.environment["CURSOR_CONVERSATION_ID"], !id.isEmpty {
