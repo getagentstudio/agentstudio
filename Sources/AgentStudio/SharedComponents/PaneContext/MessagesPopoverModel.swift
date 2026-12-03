@@ -53,6 +53,8 @@ package struct MessagesFilterModel: Sendable, Equatable, Identifiable {
     package let kind: KindChipModel.Kind?
     package let isEnabled: Bool
     package let bodyLayoutsAreReady: Bool
+    /// First open `Needs you` item highlighted with the leading accent bar when no reading pane is open.
+    package let firstOpenAskKey: PaneContextTextBodyKey?
     package let noLoadedContent: PaneContextControlModel?
     package init(
         id: Int, control: PaneContextControlModel, groups: [MessagesGroupModel], kind: KindChipModel.Kind? = nil,
@@ -63,6 +65,18 @@ package struct MessagesFilterModel: Sendable, Equatable, Identifiable {
         self.control = control
         self.groups = groups
         bodyLayoutsAreReady = groups.allSatisfy { $0.items.allSatisfy(Self.hasPreparedBody) }
+        firstOpenAskKey =
+            groups.lazy
+            .filter { $0.kind == .needsYou }
+            .flatMap(\.items)
+            .compactMap { item -> PaneContextTextBodyKey? in
+                switch item {
+                case .message(let row) where row.kind == .openAsk: .message(row.key)
+                case .providerPrompt(let prompt): prompt.textBodyKey
+                default: nil
+                }
+            }
+            .first
         self.kind = kind
         self.isEnabled = isEnabled
         self.noLoadedContent = noLoadedContent

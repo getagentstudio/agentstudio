@@ -22,11 +22,56 @@ Good: report runtime readiness and the absence of output evidence. Bad: claim te
 
 ```sh
 "$AS_CLI" terminal.send --json '{"handle":"self","input":"pwd\n"}'
+# Targeting another pane prompts the user in the top-toolbar Approvals popover:
+"$AS_CLI" terminal.send --handle "$TARGET_PANE_UUID" --input $'echo hello\n'
 ```
 
-The input is exact text; a trailing newline can execute a shell command. Choose the text for the actual requested task and inspect the target first. The CLI supplies a required correlation ID if omitted; retain the returned pane, command and correlation IDs and `disposition` (`accepted` or `queued`, with any queue position).
+The input is exact text; a trailing newline can execute a shell command. Choose the text for the actual requested task and inspect the target first. Targeting `self` sends directly within own-pane scope; targeting another pane UUID blocks waiting for human approval in the top-toolbar **Approvals** (`⚑`) popover (unless covered by an active 5-minute grant). The CLI supplies a required correlation ID if omitted; retain the returned pane, command and correlation IDs and `disposition` (`accepted` or `queued`, with any queue position).
 
 Acceptance describes terminal input submission, not shell completion or successful file changes. If delivery is uncertain, inspect relevant state before any new intent; a fresh ID does not make a duplicate input safe. Avoid sending a command merely to discover whether a previous uncertain input ran.
+
+## Start, split, or restore panes (approval-gated)
+
+Use `pane.start`, `pane.restore`, or `actions.run` whenever you need to launch a new tab, split an existing pane, add a terminal drawer child under approval, or recover stopped panes. All three prompt the user in the top-toolbar **Approvals** (`⚑`) popover and wait for an explicit decision (or reuse an active 5-minute grant).
+
+```sh
+# 1. Start a new tab running an agent preset (claude | codex | agy | cursor)
+"$AS_CLI" pane.start --json '{
+  "cwd": "/abs/path/to/repo",
+  "placement": {"kind": "newTab", "workspaceId": "WORKSPACE_UUID"},
+  "launch": {"kind": "preset", "agent": "codex", "extraArgs": []}
+}'
+
+# 2. Split an existing pane (direction: left | right) with an explicit command
+#    Use "args" (NOT "argv") for kind="command".
+"$AS_CLI" pane.start --json '{
+  "cwd": "/abs/path/to/repo",
+  "placement": {"kind": "split", "targetPaneId": "TARGET_PANE_UUID", "direction": "right"},
+  "launch": {"kind": "command", "executable": "/bin/zsh", "args": ["-l"]}
+}'
+
+# 3. Start a terminal inside a pane's drawer
+"$AS_CLI" pane.start --json '{
+  "cwd": "/abs/path/to/repo",
+  "placement": {"kind": "drawer", "parentPaneId": "PARENT_PANE_UUID"},
+  "launch": {"kind": "preset", "agent": "claude", "extraArgs": []}
+}'
+
+# 4. Restore stopped terminal panes (set allowLiveDaemonStop=true only if explicitly authorized)
+"$AS_CLI" pane.restore --json '{
+  "paneIds": ["PANE_UUID"],
+  "allowLiveDaemonStop": false
+}'
+```
+
+Exact schema keys for `pane.start` (all required unless noted):
+- `cwd`: absolute working directory path.
+- `placement`: one of `{"kind":"newTab","workspaceId":"<UUID>"}`, `{"kind":"split","targetPaneId":"<UUID>","direction":"left"|"right"}`, or `{"kind":"drawer","parentPaneId":"<UUID>"}`.
+- `launch`: one of `{"kind":"preset","agent":"claude"|"codex"|"agy"|"cursor","extraArgs":[...]}` or `{"kind":"command","executable":"<path-or-name>","args":[...]}` (note: the field name is `args`, not `argv`).
+- `label` (optional): human-readable pane label.
+- `correlationId` (optional): UUIDv7 generated automatically when omitted.
+
+To request a single approval for multiple ordered steps, wrap base64-encoded JSON parameters in `actions.run` (run `"$AS_CLI" actions.run --help` for the exact envelope). Raw `pane.split` remains agent-notYetAllowed; use `pane.start` with `placement.kind = "split"` when you need a split pane.
 
 ## Observe a bounded condition
 

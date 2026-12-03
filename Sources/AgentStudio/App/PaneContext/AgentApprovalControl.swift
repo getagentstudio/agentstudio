@@ -71,7 +71,7 @@ enum AgentApprovalControl: String {
         case .pendingGlyph:
             ActionSpec(label: "Pending approval", helpText: "Approval needed", icon: .system(.flag))
         case .grantGlyph:
-            ActionSpec(label: "Active grant", helpText: "Temporary access", icon: .system(.clock))
+            ActionSpec(label: "Active grant", helpText: "Temporary access", icon: .system(.checkmarkShieldFill))
         case .resolvedApprovedGlyph:
             ActionSpec(label: "Approved", helpText: "Approved and completed", icon: .system(.checkmarkCircle))
         case .resolvedDeniedGlyph:

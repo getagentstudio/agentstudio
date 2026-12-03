@@ -266,23 +266,7 @@ struct AgentApprovalToolbarControl: View {
     private func rowSurface<Content: View>(
         isSelected: Bool, selection: ApprovalsPopoverModel.Selection, @ViewBuilder content: () -> Content
     ) -> some View {
-        content()
-            .padding(.horizontal, AppStyles.General.Spacing.loose)
-            .padding(.vertical, AppStyles.General.Spacing.standard)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                if isSelected {
-                    ZStack(alignment: .leading) {
-                        Color.black.opacity(AppStyles.Components.PaneContext.selectedApprovalRowFillOpacity)
-                        Rectangle()
-                            .fill(AppStyles.General.Accent.primaryColor)
-                            .frame(width: AppStyles.Components.PaneContext.selectedApprovalRowAccentWidth)
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: AppStyles.General.CornerRadius.panel))
-                }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture { select(selection) }
+        PaneContextRowSurface(isSelected: isSelected, onSelect: { select(selection) }, content: content)
     }
 
     private func requestRow(_ request: ApprovalsPopoverModel.Request, isSelected: Bool) -> some View {
@@ -434,17 +418,12 @@ struct AgentApprovalToolbarControl: View {
 
     private func grantRow(_ grant: ApprovalsPopoverModel.Grant, isSelected: Bool) -> some View {
         rowSurface(isSelected: isSelected, selection: .grant(grant.id)) {
-            HStack(alignment: .top, spacing: AppStyles.General.Spacing.loose) {
+            HStack(alignment: .center, spacing: AppStyles.General.Spacing.loose) {
                 PaneContextRowGlyph(
                     icon: AgentApprovalControl.grantGlyph.presentation.icon, style: .success,
                     octiconLoader: octiconLoader)
                 VStack(alignment: .leading, spacing: AppStyles.General.Spacing.tight) {
-                    HStack(alignment: .center, spacing: AppStyles.General.Spacing.standard) {
-                        rowTitle(grant.title)
-                        PaneContextActionButton(
-                            AgentApprovalControl.revoke.presentation, role: .destructive, scope: grant.id.uuidString
-                        ) { actions.revokeGrant(grant.id) }
-                    }
+                    rowTitle(grant.displayTitle)
                     metadataLine {
                         HStack(spacing: AppStyles.General.Spacing.tight) {
                             controlIcon(
@@ -459,6 +438,11 @@ struct AgentApprovalToolbarControl: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                PaneContextActionButton(
+                    AgentApprovalControl.revoke.presentation,
+                    role: .iconAlternative(iconTint: AppStyles.Shell.Sidebar.chipDangerColor, octiconLoader),
+                    scope: grant.id.uuidString
+                ) { actions.revokeGrant(grant.id) }
             }
             .font(.system(size: AppStyles.General.Typography.textSm))
         }
@@ -482,24 +466,36 @@ struct AgentApprovalToolbarControl: View {
                     icon: glyph.control.presentation.icon, style: glyph.style, octiconLoader: octiconLoader)
                 VStack(alignment: .leading, spacing: AppStyles.General.Spacing.tight) {
                     rowTitle(item.title)
-                    metadataLine {
-                        if let path = item.targetPath { worktreePath(path) }
-                        Spacer(minLength: AppStyles.General.Spacing.standard)
-                        metadataItem(MetadataSymbol.age, age(item.id)).monospacedDigit().fixedSize()
-                    }
-                    if let code = item.inlineCode {
-                        PaneContextCodeBlock(
-                            code: code, lineLimit: AppPolicies.PaneContext.approvalInlineCodeLines)
-                    }
-                    if let outcomeText = item.outcomeText {
-                        Text(outcomeText)
-                            .font(.system(size: AppStyles.General.Typography.textXs))
-                            .foregroundStyle(.secondary)
+                    if let path = item.targetPath {
+                        metadataLine { worktreePath(path) }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .trailing, spacing: AppStyles.General.Spacing.tight) {
+                    Text(item.outcomeBadge)
+                        .font(.system(size: AppStyles.General.Typography.textXs, weight: .medium))
+                        .foregroundStyle(resolvedBadgeForeground(for: item.outcome))
+                        .padding(.horizontal, AppStyles.General.Spacing.standard)
+                        .padding(.vertical, AppStyles.General.Spacing.tight / 2)
+                        .background {
+                            Capsule().fill(Color.white.opacity(AppStyles.General.Fill.muted))
+                        }
+                    metadataItem(MetadataSymbol.age, compactAge(item.id))
+                        .font(.system(size: AppStyles.General.Typography.textXs))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                .fixedSize()
             }
             .font(.system(size: AppStyles.General.Typography.textSm))
+        }
+    }
+
+    private func resolvedBadgeForeground(for outcome: SidebarActionNotice.Outcome) -> Color {
+        switch outcome {
+        case .approved: AppStyles.Shell.Sidebar.chipSuccessColor
+        case .denied, .failed: AppStyles.Shell.Sidebar.chipDangerColor
+        case .cancelled, .revoked, .other: .secondary
         }
     }
 

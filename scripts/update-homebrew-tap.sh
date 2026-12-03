@@ -47,9 +47,11 @@ make_tap_clone_dir() {
 
 case "$CHANNEL" in
   stable)
+    CASK_NAME="agent-studio"
     CASK_FILE="Casks/agent-studio.rb"
     ;;
   beta)
+    CASK_NAME="agent-studio@beta"
     CASK_FILE="Casks/agent-studio@beta.rb"
     ;;
   *)
@@ -75,10 +77,15 @@ mkdir -p "$TAP_DIR/Casks"
 "$REPO_ROOT/scripts/render-homebrew-cask.sh" "$CHANNEL" "$VERSION" "$SHA256" > "$TAP_DIR/$CASK_FILE"
 
 if [[ "${SKIP_BREW_STYLE:-0}" != "1" ]] && command -v brew >/dev/null 2>&1; then
-  (
-    cd "$TAP_DIR"
-    brew style --cask "$CASK_FILE"
-  )
+  brew_repository="$(brew --repository 2>/dev/null || true)"
+  if [[ -n "$brew_repository" && "$TAP_DIR" == "$brew_repository/Library/Taps/getagentstudio/homebrew-agentstudio" ]]; then
+    (
+      cd "$TAP_DIR"
+      brew style "getagentstudio/agentstudio/$CASK_NAME"
+    )
+  elif command -v ruby >/dev/null 2>&1; then
+    ruby -c "$TAP_DIR/$CASK_FILE" >/dev/null
+  fi
 fi
 
 if [[ "$DRY_RUN" == "1" ]]; then

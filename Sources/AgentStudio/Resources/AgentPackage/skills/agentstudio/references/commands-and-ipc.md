@@ -31,7 +31,8 @@ Use local help for spelling, then live discovery where the installed runtime's s
 | `pane.message.send/ask/withdraw/changes`, `pane.line.set`, `pane.title.set` | Own-pane reporting; prefer friendly verbs, which handle IDs, ordering and fallbacks. |
 | `pane.writer.claimEpoch` | CLI-owned ordered-writer mechanism. Do not claim epochs manually to replay stale text. |
 | `session.event/status/refusal` | Harness reporting surfaces. Let provider hooks own these writes. |
-| `terminal.status/snapshot/send/wait`, `drawer.addPane`, `pane.close` | Own-pane operations; effects still require task authorization. |
+| `terminal.status/snapshot/send/wait`, `drawer.addPane`, `pane.close` | Own-pane operations; cross-pane `terminal.send` prompts for approval in the top-toolbar Approvals popover. Effects still require task authorization. |
+| `pane.start`, `pane.restore`, `actions.run` | Approval-gated pane launch (new tab, split, drawer), terminal recovery, and multi-step batches; prompts in the top-toolbar Approvals popover. |
 | `drawer.browse` | Any main pane, named by `--target`; it opens a page and posts one notice there, and nothing else. Effects still require task authorization. |
 | `events.subscribe/unsubscribe` | Own-pane, connection-scoped observations. |
 | `command.execute` | Conditional on the selected command and target, as returned by the live catalog. |

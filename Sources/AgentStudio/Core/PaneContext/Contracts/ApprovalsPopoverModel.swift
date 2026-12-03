@@ -41,6 +41,8 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
     package struct Grant: Sendable, Equatable, Identifiable {
         package let id: UUID
         package let title: String
+        /// Compact card heading (`"Default Workspace"` or `"All workspaces"`), keeping `title` for details/tests.
+        package let displayTitle: String
         package let scopeLabel: String
         package let scopeShortLabel: String
         package let isWholeAppScope: Bool
@@ -53,6 +55,8 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
         package let id: UUID
         package let title: String
         package let outcome: SidebarActionNotice.Outcome
+        /// Compact trailing pill label (`"Denied"`, `"Allowed · 5m"`, `"Allowed"`, `"Revoked"`, etc.).
+        package let outcomeBadge: String
         package let caller: String?
         package let callerAgent: String?
         package let target: String?
@@ -151,16 +155,19 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
             let caller = callerLabels(grant.requesterLabel)
             let isWholeAppScope: Bool
             let scopeShortLabel: String
+            let displayTitle: String
             switch grant.scope {
             case .app:
                 isWholeAppScope = true
                 scopeShortLabel = "All"
+                displayTitle = "All workspaces"
             case .workspace:
                 isWholeAppScope = false
                 scopeShortLabel = grant.workspaceName ?? "Workspace"
+                displayTitle = grant.workspaceName ?? "Workspace"
             }
             return Grant(
-                id: grant.grantId, title: "5-min grant · \(scope)", scopeLabel: scope,
+                id: grant.grantId, title: "5-min grant · \(scope)", displayTitle: displayTitle, scopeLabel: scope,
                 scopeShortLabel: scopeShortLabel, isWholeAppScope: isWholeAppScope, caller: grant.requesterLabel,
                 callerAgent: caller.agent, callerPid: caller.pid)
         }
@@ -209,14 +216,31 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
         let extracted = extractCode(method: notice.method, summary: notice.commandSummary)
         let target = notice.target.map { targetLabels($0, targetPaneId: notice.targetPaneId) }
         let outcomeText = notice.entries.isEmpty ? nil : notice.entries.joined(separator: " · ")
+        let outcomeBadge = resolvedOutcomeBadge(notice.outcome, outcomeText: outcomeText)
         return ResolvedItem(
-            id: notice.id, title: notice.title, outcome: notice.outcome, caller: notice.caller,
+            id: notice.id, title: notice.title, outcome: notice.outcome, outcomeBadge: outcomeBadge,
+            caller: notice.caller,
             callerAgent: notice.caller.map { callerLabels($0).agent }, target: notice.target,
             targetPath: target?.path, targetPaneCode: target?.paneCode, method: extracted.method ?? notice.method,
             targetPaneId: notice.targetPaneId,
             entries: notice.entries, outcomeText: outcomeText, code: extracted.code,
             inlineCode: extracted.code.map(inlinePreview),
             fullPreviewLabel: extracted.code.map { String($0.characters) })
+    }
+
+    private static func resolvedOutcomeBadge(_ outcome: SidebarActionNotice.Outcome, outcomeText: String?) -> String {
+        switch outcome {
+        case .approved:
+            if let outcomeText, outcomeText.localizedCaseInsensitiveContains("5 min") {
+                return "Allowed · 5m"
+            }
+            return "Allowed"
+        case .denied: return "Denied"
+        case .failed: return "Failed"
+        case .cancelled: return "Cancelled"
+        case .revoked: return "Revoked"
+        case .other: return "Resolved"
+        }
     }
 
     private static func extractCode(method: String?, summary: String?) -> (code: AttributedString?, method: String?) {

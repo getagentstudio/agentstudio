@@ -51,7 +51,6 @@ extension PaneContextPopoverRedesignTests {
                 .background(
                     AccessibilityLabelBridge(identifier: "proof.literal-submit", label: "Submit", role: .staticText)
                 )
-                .background(Color.primary.opacity(0.04))
         ) { host in
             let found = findSubmitReference(in: host)
             let marker = try #require(found)

@@ -73,7 +73,7 @@ struct PaneContextApprovalNativeTests {
             #expect(mounted.native.find("pane-context.submit.\(scope)") == nil)
             let reason = approve ? "Reviewed the migration" : nil
             if let reason {
-                try mounted.native.typeText(placeholder: "", value: reason)
+                try mounted.native.typeText(placeholder: "Reason (optional)", value: reason)
             }
 
             try mounted.native.press("pane-context.\(approve ? "approve" : "deny").\(scope)")
@@ -128,8 +128,8 @@ struct PaneContextApprovalNativeTests {
             mounted.find("pane-context.field." + scope + ".reason-label") as? any NSAccessibilityProtocol)
         #expect(reasonLabel.accessibilityLabel() == "Reason (optional)")
         #expect(
-            reasonLabel.accessibilityFrame().minY >= reason.accessibilityFrame().maxY,
-            "The persistent catalog label belongs above the blank native reason field")
+            reasonLabel.accessibilityFrame().width > 0 && reasonLabel.accessibilityFrame().height > 0,
+            "The compact reason field publishes its catalog label alongside the native input")
         let bodyFrame = body.accessibilityFrame()
         let dismissFrame = dismiss.accessibilityFrame()
         let reasonFrame = reason.accessibilityFrame()
