@@ -38,12 +38,23 @@ extension AgentApprovalToolbarControl {
             }
             if let explanation = action.explanation { Text(explanation).textSelection(.enabled) }
             if action.stopsLiveDaemon { liveDaemonWarning }
-            Grid(alignment: .leading, horizontalSpacing: AppStyles.General.Spacing.loose) {
-                metadata("Action", value: action.method)
-                metadata("Caller", value: request.caller)
-                metadata("Target pane", value: action.target)
+            metadataGrid {
+                metadata(icon: "bolt", "Action", value: action.method)
+                metadata(icon: MetadataSymbol.agent, "Caller", value: request.caller)
+                if let sessionId = request.callerSessionId {
+                    copyableMetadata(
+                        icon: "person.text.rectangle", "Session ID", value: sessionId,
+                        scope: request.id.uuidString)
+                }
+                if let originPaneId = request.originPaneId {
+                    callerPaneMetadata(originPaneId, code: request.originPaneCode, scope: request.id.uuidString)
+                }
+                if let workspaceName = request.workspaceName {
+                    metadata(icon: "square.grid.2x2", "Workspace", value: workspaceName)
+                }
+                metadata(icon: MetadataSymbol.pane, "Target pane", value: action.target)
                 metadata(
-                    "Wait timeout",
+                    icon: MetadataSymbol.age, "Wait timeout",
                     value: "\(request.waitLabel) (expires in \(labels.remaining[request.id] ?? "—"))")
             }
         }
@@ -51,18 +62,18 @@ extension AgentApprovalToolbarControl {
     }
 
     private func grantDetails(_ grant: ApprovalsPopoverModel.Grant) -> some View {
-        VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
-            Grid(alignment: .leading, horizontalSpacing: AppStyles.General.Spacing.loose) {
-                metadata("Scope", value: grant.scopeLabel)
-                metadata("Caller", value: grant.caller)
-                metadata("Remaining", value: "\(labels.remaining[grant.id] ?? "—") left")
+        VStack(alignment: .leading, spacing: AppStyles.General.Spacing.loose) {
+            metadataGrid {
+                metadata(icon: "checkmark.shield", "Scope", value: grant.scopeLabel)
+                metadata(icon: MetadataSymbol.agent, "Caller", value: grant.caller)
+                metadata(icon: MetadataSymbol.age, "Remaining", value: "\(labels.remaining[grant.id] ?? "—") left")
             }
         }
         .font(.system(size: AppStyles.General.Typography.textSm))
     }
 
     private func resolvedDetails(_ item: ApprovalsPopoverModel.ResolvedItem) -> some View {
-        VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
+        VStack(alignment: .leading, spacing: AppStyles.General.Spacing.loose) {
             if let code = item.code {
                 PaneContextCodeBlock(code: code)
                     .background {
@@ -71,21 +82,100 @@ extension AgentApprovalToolbarControl {
                             label: item.fullPreviewLabel ?? "", role: .staticText)
                     }
             }
-            Grid(alignment: .leading, horizontalSpacing: AppStyles.General.Spacing.loose) {
-                if let method = item.method { metadata("Action", value: method) }
-                if let caller = item.caller { metadata("Caller", value: caller) }
-                if let target = item.target { metadata("Target pane", value: target) }
-                if let outcomeText = item.outcomeText { metadata("Outcome", value: outcomeText) }
-                metadata("Resolved", value: age(item.id))
+            metadataGrid {
+                if let method = item.method { metadata(icon: "bolt", "Action", value: method) }
+                if let caller = item.caller { metadata(icon: MetadataSymbol.agent, "Caller", value: caller) }
+                if let target = item.target { metadata(icon: MetadataSymbol.pane, "Target pane", value: target) }
+                if let outcomeText = item.outcomeText {
+                    metadata(icon: resolvedOutcomeSymbol(for: item.outcome), "Outcome", value: outcomeText)
+                }
+                metadata(icon: MetadataSymbol.age, "Resolved", value: age(item.id))
             }
         }
         .font(.system(size: AppStyles.General.Typography.textSm))
     }
 
-    private func metadata(_ label: String, value: String) -> some View {
+    private func resolvedOutcomeSymbol(for outcome: SidebarActionNotice.Outcome) -> String {
+        switch outcome {
+        case .approved: "checkmark.circle"
+        case .denied, .failed: "xmark.circle"
+        case .cancelled, .revoked, .other: "minus.circle"
+        }
+    }
+
+    private func metadataGrid<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        Grid(
+            alignment: .topLeading,
+            horizontalSpacing: AppStyles.General.Spacing.loose,
+            verticalSpacing: AppStyles.General.Spacing.loose
+        ) {
+            content()
+        }
+        .padding(.top, AppStyles.General.Spacing.tight)
+    }
+
+    private func metadataLabel(icon: String, _ label: String) -> some View {
+        HStack(spacing: AppStyles.General.Spacing.standard) {
+            Image(systemName: icon)
+                .font(.system(size: AppStyles.Components.PaneContext.metadataIconSize, weight: .medium))
+                .frame(width: AppStyles.Shell.Sidebar.rowLeadingIconColumnWidth, alignment: .center)
+                .foregroundStyle(.secondary.opacity(0.85))
+                .accessibilityHidden(true)
+            Text(label)
+                .foregroundStyle(.secondary)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func metadata(icon: String, _ label: String, value: String) -> some View {
         GridRow {
-            Text(label).foregroundStyle(.secondary)
-            Text(value).textSelection(.enabled)
+            metadataLabel(icon: icon, label)
+            Text(value)
+                .textSelection(.enabled)
+                .lineSpacing(AppStyles.Components.PaneContext.bodyLineSpacing)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func copyableMetadata(icon: String, _ label: String, value: String, scope: String) -> some View {
+        GridRow {
+            metadataLabel(icon: icon, label)
+            HStack(alignment: .center, spacing: AppStyles.General.Spacing.standard) {
+                Text(value)
+                    .font(.system(size: AppStyles.General.Typography.textXs, design: .monospaced))
+                    .textSelection(.enabled)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                PaneContextActionButton(
+                    AgentApprovalControl.copySessionId.presentation,
+                    role: .utility(octiconLoader),
+                    scope: scope
+                ) {
+                    actions.copyText(value)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func callerPaneMetadata(_ paneId: UUID, code: String?, scope: String) -> some View {
+        GridRow {
+            metadataLabel(icon: "arrow.up.left.square", "Caller pane")
+            HStack(alignment: .center, spacing: AppStyles.General.Spacing.standard) {
+                Text(code ?? String(paneId.uuidString.suffix(8)).uppercased())
+                    .font(.system(size: AppStyles.General.Typography.textXs, design: .monospaced))
+                    .textSelection(.enabled)
+                if actions.paneExists(paneId) {
+                    PaneContextActionButton(
+                        AgentApprovalControl.toCallerPane.presentation,
+                        role: .utility(octiconLoader),
+                        scope: "\(scope).detail"
+                    ) {
+                        focusPane(paneId)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

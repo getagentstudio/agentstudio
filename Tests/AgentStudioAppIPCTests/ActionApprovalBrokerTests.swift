@@ -190,6 +190,36 @@ struct ActionApprovalBrokerTests {
         }
         await fixture.broker.shutdown()
     }
+
+    @Test("Allowing for 1 hour mints a 3600-second grant while unsupported durations are rejected")
+    func oneHourTimedGrantAndUnsupportedDurationRejection() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let fixture = ApprovalFixture(wallNow: { now })
+        let request = fixture.startApprovalSettlement(fixture.submission()) { .string("ok") }
+        do {
+            let prompt = try await fixture.firstPrompt()
+            await #expect(throws: ActionApprovalBroker.Refusal.invalidDecision) {
+                try await fixture.broker.resolve(
+                    requestId: prompt.requestId,
+                    decision: .allowForWindow(durationSeconds: 600, scope: .workspace(fixture.workspaceId)))
+            }
+            let decision = try await fixture.broker.resolve(
+                requestId: prompt.requestId,
+                decision: .allowForWindow(durationSeconds: 3600, scope: .workspace(fixture.workspaceId)))
+            #expect(decision == .allowForWindow(durationSeconds: 3600, scope: .workspace(fixture.workspaceId)))
+            let receipt = try await request.value.get()
+            #expect(receipt.grantExpiresAt == now.addingTimeInterval(3600))
+            let grants = await fixture.ledger.activeGrants()
+            #expect(grants.count == 1)
+            #expect(grants.first?.expiresAt == now.addingTimeInterval(3600))
+        } catch {
+            request.cancel()
+            await fixture.broker.shutdown()
+            _ = await request.value
+            throw error
+        }
+        await fixture.broker.shutdown()
+    }
 }
 
 private struct ApprovalFixture: Sendable {
@@ -207,11 +237,14 @@ private struct ApprovalFixture: Sendable {
     private let events: AsyncStream<Event>
     private let continuation: AsyncStream<Event>.Continuation
 
-    init(actionDidSettle: @escaping @Sendable (ActionApprovalBroker.Settlement) -> Void = { _ in }) {
+    init(
+        wallNow: @escaping @Sendable () -> Date = { Date() },
+        actionDidSettle: @escaping @Sendable (ActionApprovalBroker.Settlement) -> Void = { _ in }
+    ) {
         let (events, continuation) = AsyncStream.makeStream(of: Event.self)
         self.events = events
         self.continuation = continuation
-        ledger = IPCTimedGrantLedger(clock: clock)
+        ledger = IPCTimedGrantLedger(clock: clock, wallNow: wallNow)
         broker = ActionApprovalBroker(
             grantLedger: ledger, clock: clock,
             pendingPromptsDidChange: { prompts in

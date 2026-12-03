@@ -56,8 +56,10 @@ struct ManagementPaneIdentityStrip: View {
             }
             if let feedback { PaneContextPopoverNote(feedback) }
             if unreadCount > 0, let readers {
-                HStack(spacing: AppStyles.General.Spacing.tight) {
+                HStack(alignment: .center, spacing: AppStyles.General.Spacing.standard) {
                     Text("\(unreadCount) unread ·")
+                        .font(.system(size: AppStyles.General.Typography.textSm, weight: .medium))
+                        .foregroundStyle(.secondary)
                         .background { identityBounds("unread", label: "\(unreadCount) unread ·") }
                     genericMessagesEntry(
                         .showPaneMessagesFromCard, identifier: "pane-context.card-messages",
@@ -127,13 +129,13 @@ struct ManagementPaneIdentityStrip: View {
     private var identityFields: some View {
         Grid(
             alignment: .leading, horizontalSpacing: AppStyles.General.Spacing.tight,
-            verticalSpacing: AppStyles.General.Spacing.standard
+            verticalSpacing: AppStyles.General.Spacing.loose
         ) {
             ForEach(presentation.rows) { row in
                 GridRow {
                     rowIcon(for: row.icon)
                         .foregroundStyle(.secondary.opacity(0.92))
-                        .frame(width: AppStyles.Shell.Sidebar.rowLeadingIconColumnWidth, alignment: .leading)
+                        .frame(width: AppStyles.Shell.Sidebar.rowLeadingIconColumnWidth, alignment: .center)
                         .background { identityBounds("\(row.id).icon", label: "") }
                     // Measure the complete caption set even when WORKTREE is omitted.
                     Text(ManagementPaneIdentityPresentation.widestCaption)
@@ -151,15 +153,22 @@ struct ManagementPaneIdentityStrip: View {
                 GridRow {
                     rowIcon(for: .system("clock"))
                         .foregroundStyle(.secondary.opacity(0.92))
-                        .frame(width: AppStyles.Shell.Sidebar.rowLeadingIconColumnWidth, alignment: .leading)
-                    Text("ACTIVE")
+                        .frame(width: AppStyles.Shell.Sidebar.rowLeadingIconColumnWidth, alignment: .center)
+                    Text(ManagementPaneIdentityPresentation.widestCaption)
+                        .hidden()
+                        .overlay(alignment: .leading) { Text("ACTIVE") }
                         .font(.system(size: AppStyles.General.Typography.textXs, weight: .semibold))
                         .foregroundStyle(.secondary.opacity(0.72))
-                    Text(activityText).font(.system(size: AppStyles.Shell.Sidebar.branchFontSize))
+                        .textCase(.uppercase)
+                        .fixedSize()
+                    Text(activityText)
+                        .font(.system(size: AppStyles.Shell.Sidebar.branchFontSize))
+                        .foregroundStyle(.primary.opacity(0.92))
                         .background { identityBounds("activity", label: "ACTIVE \(activityText)") }
                 }
             }
         }
+        .padding(.top, AppStyles.General.Spacing.tight)
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
     }
 
@@ -212,10 +221,10 @@ struct ManagementPaneIdentityStrip: View {
     private func rowIcon(for icon: PaneManagementIcon) -> some View {
         switch icon {
         case .octicon(let name):
-            OcticonImage(name: name, size: AppStyles.Shell.Sidebar.branchIconSize, loader: octiconLoader)
+            OcticonImage(name: name, size: AppStyles.General.Icon.compact, loader: octiconLoader)
         case .system(let name):
             Image(systemName: name)
-                .font(.system(size: AppStyles.Shell.Sidebar.branchIconSize, weight: .medium))
+                .font(.system(size: AppStyles.Components.PaneContext.metadataIconSize, weight: .medium))
         }
     }
 

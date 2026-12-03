@@ -618,8 +618,11 @@ extension AppDelegate {
                 })))
     }
 
+    private static let preferredTimedGrantDurationDefaultsKey = "agentApprovals.preferredTimedGrantDurationSeconds"
+
     func makeAgentApprovalToolbarActions() -> AgentApprovalToolbarActions {
-        AgentApprovalToolbarActions(
+        let defaultsKey = Self.preferredTimedGrantDurationDefaultsKey
+        return AgentApprovalToolbarActions(
             submitDecision: { [weak self] requestId, decision in
                 guard let port = self?.appIPCHumanApprovalPort else { return }
                 Task { await port.submitDecision(requestId: requestId, decision: decision) }
@@ -635,7 +638,15 @@ extension AppDelegate {
             goToPane: { [weak self] target in
                 self?.commandDispatcherForBoot().dispatch(.focusPane, target: target, targetType: .pane)
             },
-            paneExists: { [weak self] target in self?.store?.paneAtom.pane(target) != nil })
+            paneExists: { [weak self] target in self?.store?.paneAtom.pane(target) != nil },
+            loadPreferredGrantWindow: {
+                let stored = UserDefaults.standard.integer(forKey: defaultsKey)
+                return IPCActionTimedGrantPolicy.windowOption(forDurationSeconds: stored)
+                    ?? IPCActionTimedGrantPolicy.defaultWindow
+            },
+            savePreferredGrantWindow: { option in
+                UserDefaults.standard.set(option.durationSeconds, forKey: defaultsKey)
+            })
     }
 
     private func makeAppIPCMethodRegistry(

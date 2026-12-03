@@ -32,6 +32,10 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
         /// Agent name from `caller` without the `Claimed ` prefix or `· pid` suffix.
         package let callerAgent: String
         package let callerPid: String?
+        package let callerSessionId: String?
+        package let originPaneId: UUID?
+        package let originPaneCode: String?
+        package let workspaceName: String?
         package let scope: SidebarApprovalScope
         package let offersWholeAppScope: Bool
         package let actions: [Action]
@@ -144,7 +148,11 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
             let caller = callerLabels(request.requesterLabel)
             return Request(
                 id: request.requestId, caller: request.requesterLabel, callerAgent: caller.agent,
-                callerPid: caller.pid, scope: request.defaultScope,
+                callerPid: caller.pid, callerSessionId: request.callerSessionId,
+                originPaneId: request.originPaneId,
+                originPaneCode: request.originPaneId.map { String($0.uuidString.suffix(8)).uppercased() },
+                workspaceName: request.actions.lazy.compactMap(\.workspaceName).first,
+                scope: request.defaultScope,
                 offersWholeAppScope: request.offersWholeAppScope,
                 actions: request.actions.enumerated().map { prepareAction($0.element, index: $0.offset) },
                 waitLabel: "\(Int(request.expiresAt.timeIntervalSince(request.createdAt).rounded()))s")
@@ -166,10 +174,11 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
                 scopeShortLabel = grant.workspaceName ?? "Workspace"
                 displayTitle = grant.workspaceName ?? "Workspace"
             }
+            let duration = grantDurationLabels(for: grant.expiresAt.timeIntervalSince(grant.grantedAt))
             return Grant(
-                id: grant.grantId, title: "5-min grant · \(scope)", displayTitle: displayTitle, scopeLabel: scope,
-                scopeShortLabel: scopeShortLabel, isWholeAppScope: isWholeAppScope, caller: grant.requesterLabel,
-                callerAgent: caller.agent, callerPid: caller.pid)
+                id: grant.grantId, title: "\(duration.prefix) grant · \(scope)", displayTitle: displayTitle,
+                scopeLabel: scope, scopeShortLabel: scopeShortLabel, isWholeAppScope: isWholeAppScope,
+                caller: grant.requesterLabel, callerAgent: caller.agent, callerPid: caller.pid)
         }
         let resolved: [ResolvedItem] = snapshot.recentNotices.map { notice in
             ages[notice.id] = notice.createdAt
@@ -178,7 +187,11 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
         let selections: [Selection] =
             requests.map { .request($0.id) } + grants.map { .grant($0.id) } + resolved.map { .resolved($0.id) }
         let count = requests.count + grants.count
-        let badge = requests.isEmpty ? (grants.isEmpty ? nil : "5m") : String(requests.count)
+        let grantBadge = snapshot.activeGrants
+            .map { $0.expiresAt.timeIntervalSince($0.grantedAt) }
+            .max()
+            .map { grantDurationLabels(for: $0).short }
+        let badge = requests.isEmpty ? grantBadge : String(requests.count)
         let firstPane = requests.first?.actions.first?.targetPaneId ?? resolved.first?.targetPaneId
         return .init(
             requests: requests, requestByID: Dictionary(uniqueKeysWithValues: requests.map { ($0.id, $0) }),
@@ -228,11 +241,22 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
             fullPreviewLabel: extracted.code.map { String($0.characters) })
     }
 
+    private static func grantDurationLabels(for interval: TimeInterval) -> (short: String, prefix: String) {
+        let seconds = Int(interval.rounded())
+        if seconds >= 3000 { return ("1h", "1-hr") }
+        if seconds >= 1500 { return ("30m", "30-min") }
+        if seconds >= 600 { return ("15m", "15-min") }
+        return ("5m", "5-min")
+    }
+
     private static func resolvedOutcomeBadge(_ outcome: SidebarActionNotice.Outcome, outcomeText: String?) -> String {
         switch outcome {
         case .approved:
-            if let outcomeText, outcomeText.localizedCaseInsensitiveContains("5 min") {
-                return "Allowed · 5m"
+            if let outcomeText {
+                if outcomeText.localizedCaseInsensitiveContains("1 hour") { return "Allowed · 1h" }
+                if outcomeText.localizedCaseInsensitiveContains("30 min") { return "Allowed · 30m" }
+                if outcomeText.localizedCaseInsensitiveContains("15 min") { return "Allowed · 15m" }
+                if outcomeText.localizedCaseInsensitiveContains("5 min") { return "Allowed · 5m" }
             }
             return "Allowed"
         case .denied: return "Denied"

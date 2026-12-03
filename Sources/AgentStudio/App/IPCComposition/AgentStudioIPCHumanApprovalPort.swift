@@ -170,9 +170,12 @@ final class ApprovalPresentationUpdates: Sendable {
                 case .app: "All workspaces"
                 case .workspace(let id): "Workspace: \(grant.workspaceName ?? String(id.uuidString.suffix(8)))"
                 }
+            let duration = IPCActionTimedGrantPolicy.windowOption(
+                forGrantInterval: grant.expiresAt.timeIntervalSince(grant.grantedAt))
             state.append(
                 .init(
-                    id: grant.grantId, correlationId: grant.grantId, title: "5-min grant · \(scopeLabel)",
+                    id: grant.grantId, correlationId: grant.grantId,
+                    title: "\(duration.grantPrefix) grant · \(scopeLabel)",
                     entries: ["Revoked"], createdAt: now, outcome: .revoked, caller: grant.requesterLabel,
                     target: scopeLabel))
         }
@@ -210,8 +213,16 @@ final class ApprovalPresentationUpdates: Sendable {
     private static func resolution(_ decision: IPCApprovalDecision, outcome: SettlementOutcome) -> String? {
         switch (decision, outcome) {
         case (.approveOnce, .receipt): return "Approved once"
-        case (.allowForWindow(_, .workspace), .receipt): return "Allowed for 5 minutes (workspace)"
-        case (.allowForWindow(_, .app), .receipt): return "Allowed for 5 minutes (all workspaces)"
+        case (.allowForWindow(let seconds, .workspace), .receipt):
+            let phrase =
+                IPCActionTimedGrantPolicy.windowOption(forDurationSeconds: seconds)?.durationPhrase
+                ?? "\(seconds) seconds"
+            return "Allowed for \(phrase) (workspace)"
+        case (.allowForWindow(let seconds, .app), .receipt):
+            let phrase =
+                IPCActionTimedGrantPolicy.windowOption(forDurationSeconds: seconds)?.durationPhrase
+                ?? "\(seconds) seconds"
+            return "Allowed for \(phrase) (all workspaces)"
         case (.deny(let reason), .denied): return reason.map { "Denied · \($0)" } ?? "Denied"
         default: return nil
         }

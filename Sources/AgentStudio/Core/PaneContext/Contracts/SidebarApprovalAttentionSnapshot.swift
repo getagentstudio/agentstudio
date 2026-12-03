@@ -29,6 +29,8 @@ package struct SidebarApprovalActionPreview: Equatable, Sendable {
 package struct SidebarPendingApprovalPresentation: Equatable, Sendable {
     package let requestId: UUID
     package let requesterLabel: String
+    package let callerSessionId: String?
+    package let originPaneId: UUID?
     package let defaultScope: SidebarApprovalScope
     package let offersWholeAppScope: Bool
     package let actions: [SidebarApprovalActionPreview]
@@ -38,10 +40,13 @@ package struct SidebarPendingApprovalPresentation: Equatable, Sendable {
     package init(
         requestId: UUID, requesterLabel: String, defaultScope: SidebarApprovalScope,
         offersWholeAppScope: Bool, actions: [SidebarApprovalActionPreview],
-        createdAt: Date = .distantPast, expiresAt: Date = .distantPast
+        createdAt: Date = .distantPast, expiresAt: Date = .distantPast,
+        callerSessionId: String? = nil, originPaneId: UUID? = nil
     ) {
         self.requestId = requestId
         self.requesterLabel = requesterLabel
+        self.callerSessionId = callerSessionId
+        self.originPaneId = originPaneId
         self.defaultScope = defaultScope
         self.offersWholeAppScope = offersWholeAppScope
         self.actions = actions

@@ -19,6 +19,7 @@ package actor IPCTimedGrantLedger {
     struct ApprovalTime: Sendable {
         let wallTime: Date
         let deadline: Duration
+        let durationSeconds: Int
     }
 
     enum IssuanceError: Error {
@@ -65,16 +66,17 @@ package actor IPCTimedGrantLedger {
         self.activeGrantsDidChange = activeGrantsDidChange
     }
 
-    nonisolated func captureApprovalTime() -> ApprovalTime {
-        ApprovalTime(wallTime: wallNow(), deadline: clock.now + .seconds(Self.lifetimeSeconds))
+    nonisolated func captureApprovalTime(durationSeconds: Int = lifetimeSeconds) -> ApprovalTime {
+        ApprovalTime(
+            wallTime: wallNow(), deadline: clock.now + .seconds(durationSeconds), durationSeconds: durationSeconds)
     }
 
     func mintTimedGrant(
         claim: IPCSessionClaim?, originPaneId: UUID?, requesterLabel: String, scope: IPCGrantScope,
-        approvedAt: ApprovalTime? = nil
+        durationSeconds: Int = lifetimeSeconds, approvedAt: ApprovalTime? = nil
     ) throws -> Issuance {
         guard !isShutdown else { throw IssuanceError.unavailable }
-        let approvalTime = approvedAt ?? captureApprovalTime()
+        let approvalTime = approvedAt ?? captureApprovalTime(durationSeconds: durationSeconds)
         let entropy = try randomBytes()
         guard entropy.count == 32 else { throw IssuanceError.randomBytesUnavailable }
         let token = entropy.base64EncodedString()
@@ -86,7 +88,7 @@ package actor IPCTimedGrantLedger {
         let grantedAt = approvalTime.wallTime
         let grant = IPCTimedSessionGrant(
             grantId: grantId, requesterLabel: requesterLabel, scope: scope, grantedAt: grantedAt,
-            expiresAt: grantedAt.addingTimeInterval(TimeInterval(Self.lifetimeSeconds)))
+            expiresAt: grantedAt.addingTimeInterval(TimeInterval(approvalTime.durationSeconds)))
         let deadline = approvalTime.deadline
         let expiryTask = Task { [weak self, clock] in
             guard (try? await clock.sleep(until: deadline)) != nil, !Task.isCancelled else { return }

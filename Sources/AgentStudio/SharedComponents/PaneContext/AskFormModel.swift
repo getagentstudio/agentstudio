@@ -14,20 +14,48 @@ package struct AskChoiceModel: Sendable, Equatable {
 }
 
 package enum AskFormModel: Sendable, Equatable {
-    package enum TimedApprovalSelection: Sendable { case approveOnce, allowForWindow, deny }
+    package enum TimedApprovalSelection: Sendable, Equatable {
+        case approveOnce
+        case allowForWindow(durationSeconds: Int)
+        case deny
+    }
+
+    package struct TimedApprovalWindowChoice: Sendable, Equatable, Identifiable {
+        package let durationSeconds: Int
+        package let label: String
+        package let isSelected: Bool
+        package var id: Int { durationSeconds }
+
+        package init(durationSeconds: Int, label: String, isSelected: Bool) {
+            self.durationSeconds = durationSeconds
+            self.label = label
+            self.isSelected = isSelected
+        }
+    }
 
     package struct TimedApprovalReview: Sendable, Equatable {
+        package let scope: String
         package let approveOnce: PaneContextControlModel
         package let allowForWindow: PaneContextControlModel
+        package let selectedDurationSeconds: Int
+        package let windowChoices: [TimedApprovalWindowChoice]
         package let deny: PaneContextControlModel
         package let reason: PaneContextControlModel
 
         package init(
-            approveOnce: PaneContextControlModel, allowForWindow: PaneContextControlModel,
-            deny: PaneContextControlModel, reason: PaneContextControlModel
+            scope: String,
+            approveOnce: PaneContextControlModel,
+            allowForWindow: PaneContextControlModel,
+            selectedDurationSeconds: Int,
+            windowChoices: [TimedApprovalWindowChoice],
+            deny: PaneContextControlModel,
+            reason: PaneContextControlModel
         ) {
+            self.scope = scope
             self.approveOnce = approveOnce
             self.allowForWindow = allowForWindow
+            self.selectedDurationSeconds = selectedDurationSeconds
+            self.windowChoices = windowChoices
             self.deny = deny
             self.reason = reason
         }

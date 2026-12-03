@@ -34,7 +34,66 @@ public enum IPCApprovalDecision: Hashable, Codable, Sendable {
 }
 
 package enum IPCActionTimedGrantPolicy {
-    package static let lifetimeSeconds = 300
+    package enum WindowOption: Int, CaseIterable, Hashable, Sendable {
+        case fiveMinutes = 300
+        case fifteenMinutes = 900
+        case thirtyMinutes = 1800
+        case oneHour = 3600
+
+        package var durationSeconds: Int { rawValue }
+
+        package var shortLabel: String {
+            switch self {
+            case .fiveMinutes: "5m"
+            case .fifteenMinutes: "15m"
+            case .thirtyMinutes: "30m"
+            case .oneHour: "1h"
+            }
+        }
+
+        package var buttonLabel: String {
+            switch self {
+            case .fiveMinutes: "Approve 5 min"
+            case .fifteenMinutes: "Approve 15 min"
+            case .thirtyMinutes: "Approve 30 min"
+            case .oneHour: "Approve 1 hr"
+            }
+        }
+
+        package var durationPhrase: String {
+            switch self {
+            case .fiveMinutes: "5 minutes"
+            case .fifteenMinutes: "15 minutes"
+            case .thirtyMinutes: "30 minutes"
+            case .oneHour: "1 hour"
+            }
+        }
+
+        package var grantPrefix: String {
+            switch self {
+            case .fiveMinutes: "5-min"
+            case .fifteenMinutes: "15-min"
+            case .thirtyMinutes: "30-min"
+            case .oneHour: "1-hr"
+            }
+        }
+    }
+
+    package static let defaultWindow: WindowOption = .fiveMinutes
+    package static let lifetimeSeconds = defaultWindow.durationSeconds
+    package static let allowedDurationsSeconds: Set<Int> = Set(WindowOption.allCases.map(\.durationSeconds))
+
+    package static func windowOption(forDurationSeconds seconds: Int) -> WindowOption? {
+        WindowOption(rawValue: seconds)
+    }
+
+    package static func windowOption(forGrantInterval interval: TimeInterval) -> WindowOption {
+        let rounded = Int(interval.rounded())
+        if let exact = WindowOption(rawValue: rounded) { return exact }
+        return WindowOption.allCases.min {
+            abs($0.durationSeconds - rounded) < abs($1.durationSeconds - rounded)
+        } ?? defaultWindow
+    }
 }
 
 package enum IPCActionApprovalWait {
