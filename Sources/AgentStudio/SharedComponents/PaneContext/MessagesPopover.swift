@@ -137,23 +137,30 @@ package struct MessagesPopover: View {
                                     )
                                 }
                             VStack(alignment: .leading, spacing: AppStyles.Components.PaneContext.messageRowSpacing) {
+                                let defaultActiveKey =
+                                    selectedDetails == nil ? model.filters[selectedFilter].firstOpenAskKey : nil
                                 ForEach(group.items) { item in
                                     switch item {
                                     case .message(let row):
+                                        let itemKey = PaneContextTextBodyKey.message(row.key)
+                                        let isDetails = selectedDetails?.key == itemKey
                                         MessagePopoverRow(
                                             row: row, controls: controls, octiconLoader: octiconLoader,
                                             location: location, actions: actions,
                                             messageApplication: messageApplication,
                                             draft: interactions.draft(row.key),
-                                            isDetailsSelected: selectedDetails?.key == .message(row.key),
+                                            isDetailsSelected: isDetails,
+                                            isRowHighlighted: isDetails || defaultActiveKey == itemKey,
                                             onDetails: { selectedDetails = $0 }
                                         )
                                         .id(row.key)
                                     case .providerPrompt(let prompt):
+                                        let isDetails = selectedDetails?.key == prompt.textBodyKey
                                         ProviderPromptRow(
                                             prompt: prompt, octiconLoader: octiconLoader,
                                             messageApplication: messageApplication,
-                                            isDetailsSelected: selectedDetails?.key == prompt.textBodyKey,
+                                            isDetailsSelected: isDetails,
+                                            isRowHighlighted: isDetails || defaultActiveKey == prompt.textBodyKey,
                                             onDetails: { selectedDetails = $0 },
                                             onBodyGeometry: actions.captureBodyGeometry
                                         )
@@ -280,6 +287,7 @@ struct MessagePopoverRow: View {
     let messageApplication: PaneContextMessageTextApplication?
     @Binding var draft: AskFormDraft
     let isDetailsSelected: Bool
+    let isRowHighlighted: Bool
     let onDetails: @MainActor (PaneContextMessageTextValue) -> Void
     @State private var bodyGeometry: PaneContextMessageBodyGeometry?
 
@@ -308,48 +316,50 @@ struct MessagePopoverRow: View {
 
     var body: some View {
         let textValue = PaneContextMessageTextValue(row: row)
-        HStack(alignment: .top, spacing: AppStyles.General.Spacing.loose) {
-            PaneContextRowGlyph(icon: row.kindIcon, style: glyphStyle, octiconLoader: octiconLoader)
-                .background {
-                    AccessibilityLabelBridge(
-                        identifier: "pane-context.message-glyph." + row.key.controlScope,
-                        label: "", exposesAccessibility: false)
-                }
-            VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
-                PaneContextMessageText(
-                    value: textValue, application: messageApplication, octiconLoader: octiconLoader,
-                    isDetailsSelected: isDetailsSelected, showsBodyDetails: !hasInlineForm,
-                    onDetails: { onDetails(textValue) },
-                    onBodyGeometry: { key, geometry in
-                        Self.retainFormGeometry(geometry, hasInlineForm: hasInlineForm, in: $bodyGeometry)
-                        actions.captureBodyGeometry(key, geometry)
-                    })
-                if let source = row.sourceLabel {
-                    PaneContextSourceLabel(title: source, scope: row.key.controlScope)
-                }
-                if let settledLabel = row.settledLabel {
-                    Text(settledLabel).font(.system(size: AppStyles.General.Typography.textSm)).foregroundStyle(
-                        .secondary
-                    ).background {
+        PaneContextRowSurface(isSelected: isRowHighlighted) {
+            HStack(alignment: .top, spacing: AppStyles.General.Spacing.loose) {
+                PaneContextRowGlyph(icon: row.kindIcon, style: glyphStyle, octiconLoader: octiconLoader)
+                    .background {
                         AccessibilityLabelBridge(
-                            identifier: "pane-context.settled." + row.key.controlScope,
-                            label: settledLabel, role: .staticText)
+                            identifier: "pane-context.message-glyph." + row.key.controlScope,
+                            label: "", exposesAccessibility: false)
+                    }
+                VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
+                    PaneContextMessageText(
+                        value: textValue, application: messageApplication, octiconLoader: octiconLoader,
+                        isDetailsSelected: isDetailsSelected, showsBodyDetails: !hasInlineForm,
+                        onDetails: { onDetails(textValue) },
+                        onBodyGeometry: { key, geometry in
+                            Self.retainFormGeometry(geometry, hasInlineForm: hasInlineForm, in: $bodyGeometry)
+                            actions.captureBodyGeometry(key, geometry)
+                        })
+                    if let source = row.sourceLabel {
+                        PaneContextSourceLabel(title: source, scope: row.key.controlScope)
+                    }
+                    if let settledLabel = row.settledLabel {
+                        Text(settledLabel).font(.system(size: AppStyles.General.Typography.textSm)).foregroundStyle(
+                            .secondary
+                        ).background {
+                            AccessibilityLabelBridge(
+                                identifier: "pane-context.settled." + row.key.controlScope,
+                                label: settledLabel, role: .staticText)
+                        }
+                    }
+                    rowActions
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Group {
+                    if showsDismissInRowHead {
+                        dismiss
+                    } else {
+                        Color.clear.frame(height: AppStyles.General.Button.compact).accessibilityHidden(true)
                     }
                 }
-                rowActions
+                .frame(width: AppStyles.General.Button.compact)
+                .offset(y: -AppStyles.General.Spacing.tight)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Group {
-                if showsDismissInRowHead {
-                    dismiss
-                } else {
-                    Color.clear.frame(height: AppStyles.General.Button.compact).accessibilityHidden(true)
-                }
-            }
-            .frame(width: AppStyles.General.Button.compact)
-            .offset(y: -AppStyles.General.Spacing.tight)
+            .opacity(textValue.isRead ? AppStyles.General.Foreground.dim : 1)
         }
-        .opacity(textValue.isRead ? AppStyles.General.Foreground.dim : 1)
     }
 
     @ViewBuilder private var rowActions: some View {
@@ -376,7 +386,7 @@ struct MessagePopoverRow: View {
                         form: form, draft: $draft, submitControl: controls.submit, scope: row.key.controlScope,
                         layout: .messages,
                         choicePrompt: controls.chooseOption, requiredField: controls.requiredField,
-                        details: formDetails
+                        details: formDetails, octiconLoader: octiconLoader
                     ) {
                         actions.answer(row.id, row.sourcePaneId, $0)
                     }
@@ -420,24 +430,27 @@ private struct ProviderPromptRow: View {
     let octiconLoader: OcticonLoader
     let messageApplication: PaneContextMessageTextApplication?
     let isDetailsSelected: Bool
+    let isRowHighlighted: Bool
     let onDetails: @MainActor (PaneContextMessageTextValue) -> Void
     let onBodyGeometry: @MainActor (PaneContextTextBodyKey, PaneContextMessageBodyGeometry) -> Void
     var body: some View {
         let textValue = PaneContextMessageTextValue(prompt: prompt)
-        HStack(alignment: .top, spacing: AppStyles.General.Spacing.loose) {
-            PaneContextRowGlyph(icon: prompt.kindIcon, style: .warning, octiconLoader: octiconLoader)
-            VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
-                PaneContextMessageText(
-                    value: textValue, application: messageApplication, octiconLoader: octiconLoader,
-                    isDetailsSelected: isDetailsSelected,
-                    onDetails: { onDetails(textValue) }, onBodyGeometry: onBodyGeometry)
-                if let source = prompt.sourceLabel {
-                    PaneContextSourceLabel(title: source, scope: "\(prompt.sourcePaneId).\(prompt.ordinal)")
+        PaneContextRowSurface(isSelected: isRowHighlighted) {
+            HStack(alignment: .top, spacing: AppStyles.General.Spacing.loose) {
+                PaneContextRowGlyph(icon: prompt.kindIcon, style: .warning, octiconLoader: octiconLoader)
+                VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
+                    PaneContextMessageText(
+                        value: textValue, application: messageApplication, octiconLoader: octiconLoader,
+                        isDetailsSelected: isDetailsSelected,
+                        onDetails: { onDetails(textValue) }, onBodyGeometry: onBodyGeometry)
+                    if let source = prompt.sourceLabel {
+                        PaneContextSourceLabel(title: source, scope: "\(prompt.sourcePaneId).\(prompt.ordinal)")
+                    }
+                    Text("Answer in the agent's terminal").font(.caption).foregroundStyle(.secondary)
                 }
-                Text("Answer in the agent's terminal").font(.caption).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Color.clear.frame(width: AppStyles.General.Button.compact).accessibilityHidden(true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Color.clear.frame(width: AppStyles.General.Button.compact).accessibilityHidden(true)
         }
     }
 }

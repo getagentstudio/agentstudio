@@ -282,7 +282,7 @@ struct PaneContextPopoverRedesignTests {
     }
 
     private func literalMainChoiceForm(picker: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             if picker {
                 Picker("Choose", selection: .constant(String?.some("One"))) {
                     Text("Choose").tag(String?.none)
@@ -295,7 +295,8 @@ struct PaneContextPopoverRedesignTests {
                     Text("Two").fixedSize(horizontal: false, vertical: true).tag(String?.some("Two"))
                 }.labelsHidden().pickerStyle(.radioGroup)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Spacer(minLength: 0)
                 Text("Submit").font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Color(.sRGB, red: 29 / 255, green: 31 / 255, blue: 33 / 255))
                     .padding(.horizontal, 10).padding(.vertical, 3).frame(minHeight: 24)
@@ -303,8 +304,7 @@ struct PaneContextPopoverRedesignTests {
                         RoundedRectangle(cornerRadius: 6).fill(Color(.sRGB, red: 64 / 255, green: 156 / 255, blue: 1)))
             }
         }
-        .font(.system(size: 12)).padding(12).frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
+        .font(.system(size: 12)).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func recordPaintReview(_ view: NSView, name: String) throws {

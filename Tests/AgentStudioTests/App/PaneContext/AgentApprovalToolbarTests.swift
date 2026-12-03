@@ -114,12 +114,19 @@ struct AgentApprovalToolbarTests {
             grantId: UUIDv7.generate(), requesterLabel: "Claimed claude · pid 9", scope: .app, grantedAt: now,
             expiresAt: now.addingTimeInterval(300))
         let notice = SidebarActionNotice(
-            id: UUIDv7.generate(), correlationId: UUIDv7.generate(), title: "Send terminal input", createdAt: now,
+            id: UUIDv7.generate(), correlationId: UUIDv7.generate(), title: "Send terminal input",
+            entries: ["Allowed for 5 minutes (workspace)", "Action completed"], createdAt: now,
             outcome: .approved, caller: "Claimed codex · pid 87465", target: "Pane /tmp/a/b/watch-fixture/claude",
+            targetPaneId: paneId)
+        let deniedNotice = SidebarActionNotice(
+            id: UUIDv7.generate(), correlationId: UUIDv7.generate(), title: "Send terminal input",
+            entries: ["Denied", "Approval denied"], createdAt: now,
+            outcome: .denied, caller: "Claimed codex · pid 87465", target: "Pane /tmp/a/b/watch-fixture/claude",
             targetPaneId: paneId)
 
         let prepared = await model(
-            requests: [pathRequest, unclaimedRequest], grants: [workspaceGrant, appGrant], notices: [notice])
+            requests: [pathRequest, unclaimedRequest], grants: [workspaceGrant, appGrant],
+            notices: [notice, deniedNotice])
 
         let paneCode = String(paneId.uuidString.suffix(8)).uppercased()
         let pathActions = prepared.requests[0].actions
@@ -138,16 +145,20 @@ struct AgentApprovalToolbarTests {
         #expect(prepared.requests[1].callerAgent == "rapid 99")
         #expect(prepared.requests[1].callerPid == nil)
         #expect(prepared.requests[1].actions[0].targetPaneCode == nil)
+        #expect(prepared.grants[0].displayTitle == "Build Logs")
         #expect(prepared.grants[0].scopeShortLabel == "Build Logs")
         #expect(!prepared.grants[0].isWholeAppScope)
         #expect(prepared.grants[0].callerAgent == "codex")
         #expect(prepared.grants[0].callerPid == "123")
+        #expect(prepared.grants[1].displayTitle == "All workspaces")
         #expect(prepared.grants[1].scopeShortLabel == "All")
         #expect(prepared.grants[1].isWholeAppScope)
         #expect(prepared.grants[1].callerPid == "9")
         #expect(prepared.resolved[0].targetPath == "…/watch-fixture/claude")
         #expect(prepared.resolved[0].targetPaneCode == paneCode)
         #expect(prepared.resolved[0].callerAgent == "codex")
+        #expect(prepared.resolved[0].outcomeBadge == "Allowed · 5m")
+        #expect(prepared.resolved[1].outcomeBadge == "Denied")
     }
 
     @Test("Row ages are compact beside the clock while the reading pane keeps the ago suffix")

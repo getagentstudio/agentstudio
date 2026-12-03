@@ -417,6 +417,10 @@ case "${1:-}" in
       echo "  $(pwd)/${3:-}" >&2
       exit 1
     fi
+    if [[ "${2:-}" != getagentstudio/agentstudio/* ]]; then
+      echo "Homebrew requires a tap-qualified cask name, rejecting: $*" >&2
+      exit 1
+    fi
     ;;
   *)
     echo "unexpected fake brew invocation: $*" >&2

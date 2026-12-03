@@ -29,13 +29,14 @@ package struct AskAnswerForm: View {
     private let choicePrompt: PaneContextControlModel?
     private let requiredField: PaneContextControlModel?
     private let details: DetailsAction?
+    private let octiconLoader: OcticonLoader?
     private let onSubmit: @MainActor (AskFormDraft) -> Void
     @Binding private var draft: AskFormDraft
     package init(
         form: AskFormModel, draft: Binding<AskFormDraft>, submitControl: PaneContextControlModel,
         scope: String? = nil, layout: Layout = .card,
         choicePrompt: PaneContextControlModel? = nil, requiredField: PaneContextControlModel? = nil,
-        details: DetailsAction? = nil,
+        details: DetailsAction? = nil, octiconLoader: OcticonLoader? = nil,
         onSubmit: @escaping @MainActor (AskFormDraft) -> Void
     ) {
         self.details = details
@@ -46,10 +47,15 @@ package struct AskAnswerForm: View {
         self.layout = layout
         self.scope = scope
         self.submitControl = submitControl
+        self.octiconLoader = octiconLoader
         self.onSubmit = onSubmit
     }
     package var body: some View {
-        Self.formSurface(formContent)
+        if layout == .card {
+            Self.cardFormSurface(formContent)
+        } else {
+            Self.inlineFormSurface(formContent)
+        }
     }
 
     package static func approvalReview<ScopeContent: View>(
@@ -58,9 +64,13 @@ package struct AskAnswerForm: View {
         onDecision: @escaping @MainActor (AskFormModel.TimedApprovalSelection) -> Void,
         @ViewBuilder grantScope: () -> ScopeContent
     ) -> some View {
-        formSurface(
+        inlineFormSurface(
             VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
-                compactReason(form.reason, text: denialReason, identifier: form.reason.identifier(in: scope))
+                compactInput(
+                    placeholder: form.reason.label, text: denialReason,
+                    identifier: form.reason.identifier(in: scope),
+                    labelIdentifier: form.reason.identifier(in: scope) + ".label",
+                    tooltip: form.reason.tooltip)
                 grantScope()
                 HStack(spacing: AppStyles.General.Spacing.standard) {
                     if let details {
@@ -86,13 +96,14 @@ package struct AskAnswerForm: View {
             })
     }
 
-    /// Single-line recessed input that grows to four lines; the label doubles as its placeholder and is
-    /// also published through the same `.label` bridge the full-height reason field exposed.
-    private static func compactReason(
-        _ reason: PaneContextControlModel, text: Binding<String>, identifier: String
+    /// Single-line recessed dark input that grows to four lines; shared across both `Messages` and `Approvals`.
+    @ViewBuilder
+    private static func compactInput(
+        placeholder: String, text: Binding<String>, identifier: String, labelIdentifier: String,
+        tooltip: ControlTooltipRenderValue? = nil
     ) -> some View {
-        TextField(reason.label, text: text, axis: .vertical)
-            .accessibilityLabel(reason.label)
+        let field = TextField(placeholder, text: text, axis: .vertical)
+            .accessibilityLabel(placeholder)
             .accessibilityIdentifier(identifier)
             .lineLimit(1...4)
             .textFieldStyle(.plain)
@@ -105,12 +116,23 @@ package struct AskAnswerForm: View {
                         RoundedRectangle(cornerRadius: AppStyles.Components.PaneContext.formControlCornerRadius)
                             .stroke(Color.white.opacity(AppStyles.General.Stroke.muted))
                     }
-                AccessibilityLabelBridge(identifier: identifier + ".label", label: reason.label, role: .staticText)
+                AccessibilityLabelBridge(identifier: labelIdentifier, label: placeholder, role: .staticText)
             }
-            .controlHelp(reason.tooltip)
+        if let tooltip {
+            field.controlHelp(tooltip)
+        } else {
+            field
+        }
     }
 
-    private static func formSurface(_ content: some View) -> some View {
+    /// Flat container for forms already hosted inside `PaneContextRowSurface` (no double-nested card).
+    private static func inlineFormSurface(_ content: some View) -> some View {
+        content
+            .font(.system(size: AppStyles.General.Typography.textSm))
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private static func cardFormSurface(_ content: some View) -> some View {
         content
             .font(.system(size: AppStyles.General.Typography.textSm))
             .padding(AppStyles.Components.PopoverPanel.contentPadding)
@@ -122,19 +144,23 @@ package struct AskAnswerForm: View {
     }
 
     private var formContent: some View {
-        VStack(
-            alignment: .leading,
-            spacing: layout == .messages ? AppStyles.General.Spacing.loose : AppStyles.General.Spacing.standard
-        ) {
+        VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
             switch form {
             case .approval(_, _, let reason):
                 approvalReason(reason)
             case .choice(let options, let presentation):
                 choices(options, presentation: presentation)
             case .freeText(let placeholder):
-                TextField(placeholder ?? "Reply", text: $draft.text, axis: .vertical)
-                    .accessibilityLabel(placeholder ?? "Reply")
-                    .accessibilityIdentifier(fieldIdentifier("text"))
+                let label = placeholder ?? "Reply"
+                if layout == .messages {
+                    Self.compactInput(
+                        placeholder: label, text: $draft.text, identifier: fieldIdentifier("text"),
+                        labelIdentifier: fieldIdentifier("text-label"))
+                } else {
+                    TextField(label, text: $draft.text, axis: .vertical)
+                        .accessibilityLabel(label)
+                        .accessibilityIdentifier(fieldIdentifier("text"))
+                }
             case .elicitation(let properties):
                 ForEach(properties.indices, id: \.self) { index in propertyControl(properties[index]) }
             }
@@ -150,40 +176,9 @@ package struct AskAnswerForm: View {
                 .accessibilityIdentifier(fieldIdentifier("reason"))
                 .controlHelp(reason.tooltip)
         case .messages:
-            Self.messageReason(
-                reason, text: $draft.text, identifier: fieldIdentifier("reason"),
-                labelIdentifier: fieldIdentifier("reason-label"))
-        }
-    }
-
-    private static func messageReason(
-        _ reason: PaneContextControlModel, text: Binding<String>, identifier: String, labelIdentifier: String
-    ) -> some View {
-        VStack(alignment: .leading, spacing: AppStyles.General.Spacing.tight) {
-            Text(reason.label)
-                .background {
-                    AccessibilityLabelBridge(
-                        identifier: labelIdentifier, label: reason.label, role: .staticText)
-                }
-                .font(.system(size: AppStyles.General.Typography.textXs, weight: .medium))
-                .foregroundStyle(.secondary)
-            TextField("", text: text, axis: .vertical)
-                .lineLimit(2...4)
-                .textFieldStyle(.plain)
-                .padding(.horizontal, AppStyles.General.Spacing.loose)
-                .padding(.vertical, AppStyles.General.Spacing.standard)
-                .frame(minHeight: AppStyles.Components.PaneContext.reasonFieldMinimumHeight, alignment: .top)
-                .background {
-                    RoundedRectangle(cornerRadius: AppStyles.Components.PaneContext.formControlCornerRadius)
-                        .fill(Color.white.opacity(AppStyles.General.Fill.subtle))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: AppStyles.Components.PaneContext.formControlCornerRadius)
-                                .stroke(Color.white.opacity(AppStyles.General.Stroke.muted))
-                        }
-                }
-                .accessibilityLabel(reason.label)
-                .accessibilityIdentifier(identifier)
-                .controlHelp(reason.tooltip)
+            Self.compactInput(
+                placeholder: reason.label, text: $draft.text, identifier: fieldIdentifier("reason"),
+                labelIdentifier: fieldIdentifier("reason-label"), tooltip: reason.tooltip)
         }
     }
 
@@ -262,18 +257,30 @@ package struct AskAnswerForm: View {
     }
 
     private var commitRow: some View {
-        HStack(spacing: layout == .messages ? AppStyles.General.Spacing.loose : AppStyles.General.Spacing.standard) {
-            if case .approval(let approve, let deny, _) = form {
-                PaneContextActionButton(approve, role: .commit, scope: scope) { submitDecision(.approve) }
-                PaneContextActionButton(deny, role: .alternative, scope: scope) { submitDecision(.deny) }
-            } else {
-                PaneContextActionButton(submitControl, role: .commit, scope: scope) { onSubmit(draft) }
-                    .disabled(!canSubmit)
-            }
+        HStack(spacing: AppStyles.General.Spacing.standard) {
             if let details {
                 PaneContextActionButton(
                     details.control, role: .details(details.octiconLoader), scope: details.scope,
                     isSelected: details.isSelected, action: details.perform)
+            }
+            Spacer(minLength: 0)
+            if case .approval(let approve, let deny, _) = form {
+                if let octiconLoader {
+                    PaneContextActionButton(
+                        deny,
+                        role: .iconAlternative(iconTint: AppStyles.Shell.Sidebar.chipDangerColor, octiconLoader),
+                        scope: scope
+                    ) { submitDecision(.deny) }
+                    PaneContextActionButton(approve, role: .iconCommit(octiconLoader), scope: scope) {
+                        submitDecision(.approve)
+                    }
+                } else {
+                    PaneContextActionButton(deny, role: .alternative, scope: scope) { submitDecision(.deny) }
+                    PaneContextActionButton(approve, role: .commit, scope: scope) { submitDecision(.approve) }
+                }
+            } else {
+                PaneContextActionButton(submitControl, role: .commit, scope: scope) { onSubmit(draft) }
+                    .disabled(!canSubmit)
             }
         }
     }

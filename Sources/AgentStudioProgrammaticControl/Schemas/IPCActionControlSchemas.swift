@@ -80,7 +80,9 @@ extension IPCPaneStartParams: IPCSchemaProviding {
                 name: "placement", description: "Explicit pane destination", schema: try IPCPanePlacement.ipcSchema()),
             .init(name: "cwd", description: "Absolute working directory", schema: .string(minimumLength: 1)),
             .init(
-                name: "launch", description: "Agent preset or executable and argv",
+                name: "launch",
+                description:
+                    "Agent preset (kind: preset, agent, extraArgs) or command (kind: command, executable, args)",
                 schema: try IPCPaneLaunchSpec.ipcSchema()),
             .optional("label", description: "Human-readable pane label", schema: .string()),
             ActionControlFields.correlation,

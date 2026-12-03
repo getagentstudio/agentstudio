@@ -27,7 +27,7 @@ Continue only when the intended local repository or app target and requested eff
 
 ## Set up hooks
 
-When the request concerns provider hooks or missing hook tracking, use this workflow and return the provider, selected home, status problems and supported next action. Choose `claude`, `codex` or `cursor` for `PROVIDER`. Preserve an explicitly selected custom home: use `--config-dir PATH` for Claude, `--codex-home PATH` for Codex or `--provider-home PATH` for Cursor on every package verb. Resolve an ambiguous provider or home before a write.
+When the request concerns provider hooks or missing hook tracking, use this workflow and return the provider, selected home, status problems and supported next action. Choose `claude`, `codex`, `cursor` or `agy` for `PROVIDER`. Preserve an explicitly selected custom home: use `--config-dir PATH` for Claude, `--codex-home PATH` for Codex or `--provider-home PATH` for Cursor/Agy on every package verb. Resolve an ambiguous provider or home before a write.
 
 Read configuration first with `"$AS_CLI" package status PROVIDER --json`. Explain every reported problem and its recovery in plain words, including simultaneous problems and informational notes:
 
@@ -57,7 +57,7 @@ Use the resolved `"$AS_CLI"` in every command below and in the references. Examp
 - IF the requested work updates an Agent Line/title or sends, reads or withdraws pane notices/asks, load `references/pane-communication.md` and return the actual message/answer state and any usable decision.
 - IF the requested work reads the caller pane, drawers or status-engine session context, load `references/pane-context.md` and return the relevant state, returned paging cursors and remaining truncation.
 - IF the requested work discovers or executes an App command or uses raw IPC/discovery/event methods, load `references/commands-and-ipc.md` and return the selected live contract, allowed target and actual receipt boundary.
-- IF the requested work inspects or controls a terminal/pane, adds a drawer child or shows a page in a main pane's drawer browser, load `references/panes-and-terminals.md` and return the resolved target pane and observed runtime/input/wait result.
+- IF the requested work inspects or controls a terminal/pane, starts/splits/restores panes (`pane.start`, `pane.restore`, `actions.run`), adds a drawer child or shows a page in a main pane's drawer browser, load `references/panes-and-terminals.md` and return the resolved target pane and observed runtime/input/wait result.
 - IF a worktree result fails or has a refusal, skip, partial effect or retained branch that must be resolved, load `references/worktree-recovery.md` and return its exact reason/effects and safe supported next command or owner action.
 - IF an app/IPC call is refused, queued, uncertain or otherwise cannot supply its required result, load `references/recovery.md` and return the exact outcome, any known effects and a safe next action or explicit no-CLI-repair gap.
 
