@@ -426,10 +426,10 @@ struct AgentApprovalToolbarControl: View {
                     rowTitle(grant.displayTitle)
                     metadataLine {
                         HStack(spacing: AppStyles.General.Spacing.tight) {
-                            controlIcon(
-                                (grant.isWholeAppScope ? AgentApprovalControl.allWorkspaces : .workspace).presentation,
-                                size: AppStyles.Components.PaneContext.metadataIconSize)
-                            Text(grant.scopeShortLabel)
+                            let scopeControl = (grant.isWholeAppScope ? AgentApprovalControl.allWorkspaces : .workspace)
+                                .presentation
+                            controlIcon(scopeControl, size: AppStyles.Components.PaneContext.metadataIconSize)
+                            Text(scopeControl.label)
                         }
                         metadataItem(MetadataSymbol.agent, grant.callerAgent)
                         metadataItem(MetadataSymbol.age, labels.remaining[grant.id] ?? "—")

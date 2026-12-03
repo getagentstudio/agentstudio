@@ -198,7 +198,7 @@ struct PaneContextMessageDisclosureTests {
                 let submitRect = submit.convert(submit.bounds, to: nil)
                 let detailsRect = detailsView.convert(detailsView.bounds, to: nil)
                 #expect(submitRect.midY == detailsRect.midY, "D85d Submit and Details share one commit row")
-                #expect(submitRect.maxX < detailsRect.minX, "D85d secondary Details follows left-aligned Submit")
+                #expect(detailsRect.maxX < submitRect.minX, "r2 leading Details precedes trailing-aligned Submit")
             }
             try #require(details.accessibilityPerformPress())
             host.native.layout()
