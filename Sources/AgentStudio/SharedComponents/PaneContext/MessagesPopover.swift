@@ -37,6 +37,7 @@ package struct MessagesPopoverActions {
 
 package struct MessagesPopover: View {
     private let width: CGFloat
+    private let detailsWidth: CGFloat
     private let height: PopoverPanelHeight
     private let paneId: UUID
     private let model: MessagesPopoverModel
@@ -55,6 +56,7 @@ package struct MessagesPopover: View {
         paneId: UUID, model: MessagesPopoverModel, controls: PaneContextPopoverControls, octiconLoader: OcticonLoader,
         location: PaneContextPopoverLocation, feedback: String? = nil,
         width: CGFloat = AppStyles.Components.PaneContext.messagesPopoverIdealWidth,
+        detailsWidth: CGFloat = AppStyles.Components.PaneContext.messageDetailsWidth,
         height: PopoverPanelHeight,
         actions: MessagesPopoverActions,
         interactions: MessagesPopoverBindings,
@@ -62,6 +64,7 @@ package struct MessagesPopover: View {
         onHeightWrite: (@MainActor (PaneContextPopoverHeightWrite) -> Void)? = nil
     ) {
         self.width = width
+        self.detailsWidth = detailsWidth
         self.height = height
         self.paneId = paneId
         self.model = model
@@ -80,7 +83,7 @@ package struct MessagesPopover: View {
     package var body: some View {
         PopoverDetailSplit(
             isPresented: selectedDetails != nil, title: selectedDetails?.detailsTitle ?? controls.showDetails.label,
-            width: AppStyles.Components.PaneContext.messageDetailsWidth,
+            width: detailsWidth,
             maximumHeight: height.maximumHeight ?? .infinity,
             identifier: "pane-context.details-panel",
             onExit: exitDetails

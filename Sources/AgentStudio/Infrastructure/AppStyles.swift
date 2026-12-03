@@ -541,6 +541,11 @@ package enum AppStyles {
             package static let approvalToolbarWidth: CGFloat = 56
             package static let messagesPopoverMaximumWidth: CGFloat = 560
             package static let messageDetailsWidth: CGFloat = 365
+            package static let messageDetailsMinimumWidth: CGFloat = 420
+            package static let messageDetailsMaximumWidth: CGFloat = 620
+            package static let popoverPrimaryWidthRatio: CGFloat = 0.36
+            package static let popoverDetailWidthRatio: CGFloat = 0.36
+            package static let popoverCombinedWidthRatio: CGFloat = 0.85
             package static let popoverScreenInset: CGFloat = 16
             package static let messageSectionSpacing: CGFloat = 16
             package static let messageRowSpacing: CGFloat = 14
@@ -564,7 +569,8 @@ package enum AppStyles {
             package static let metadataIconSize: CGFloat = 11
             package static let popoverMaximumHeight: CGFloat = 480
             package static let messagesPopoverMinimumHeight: CGFloat = 280
-            package static let messagesPopoverWindowHeightRatio: CGFloat = 0.60
+            package static let messagesPopoverMaximumHeight: CGFloat = 760
+            package static let messagesPopoverWindowHeightRatio: CGFloat = 0.72
         }
 
         package enum PopoverPanel {

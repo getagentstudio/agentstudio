@@ -56,4 +56,27 @@ struct ApprovalNoticeProjectionTests {
         updates.settle(uncertainNotice, outcome: .receipt)
         #expect(updates.currentSnapshot.recentNotices.first?.outcome == .other)
     }
+
+    @Test("Pending approval projection preserves caller session ID and origin pane ID")
+    func pendingApprovalProjectsCallerIdentity() {
+        let originPaneId = UUIDv7.generate()
+        let now = Date()
+        let prompt = IPCApprovalPromptModel(
+            requestId: UUIDv7.generate(), correlationId: UUIDv7.generate(),
+            requesterLabel: "Claimed agy · pid 42",
+            requesterClaim: .init(provider: "agy", sessionId: "agy-conv-123"),
+            originPaneId: originPaneId,
+            defaultScope: .workspace(UUIDv7.generate()), offersWholeAppScope: false,
+            actions: [
+                .init(
+                    method: "terminal.send", destination: "Pane /tmp/demo · 1234ABCD",
+                    summary: IPCApprovalPreviewText.terminalInput("echo hi\n"), stopsLiveDaemon: false,
+                    targetPaneId: UUIDv7.generate(), workspaceName: "Default Workspace")
+            ],
+            createdAt: now, expiresAt: now.addingTimeInterval(120))
+        let projected = AgentStudioIPCApprovalProjection.pendingApproval(prompt)
+        #expect(projected.callerSessionId == "agy-conv-123")
+        #expect(projected.originPaneId == originPaneId)
+        #expect(projected.actions.first?.workspaceName == "Default Workspace")
+    }
 }

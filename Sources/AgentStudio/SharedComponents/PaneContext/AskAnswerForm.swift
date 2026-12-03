@@ -58,13 +58,15 @@ package struct AskAnswerForm: View {
         }
     }
 
-    package static func approvalReview<ScopeContent: View>(
+    package static func approvalReview<ScopeContent: View, LeadingAction: View>(
         _ form: AskFormModel.TimedApprovalReview,
-        scope: String, denialReason: Binding<String>, octiconLoader: OcticonLoader, details: DetailsAction? = nil,
+        denialReason: Binding<String>, octiconLoader: OcticonLoader,
         onDecision: @escaping @MainActor (AskFormModel.TimedApprovalSelection) -> Void,
-        @ViewBuilder grantScope: () -> ScopeContent
+        @ViewBuilder grantScope: () -> ScopeContent,
+        @ViewBuilder leadingAction: () -> LeadingAction
     ) -> some View {
-        inlineFormSurface(
+        let scope = form.scope
+        return inlineFormSurface(
             VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
                 compactInput(
                     placeholder: form.reason.label, text: denialReason,
@@ -73,11 +75,7 @@ package struct AskAnswerForm: View {
                     tooltip: form.reason.tooltip)
                 grantScope()
                 HStack(spacing: AppStyles.General.Spacing.standard) {
-                    if let details {
-                        PaneContextActionButton(
-                            details.control, role: .details(details.octiconLoader), scope: details.scope,
-                            isSelected: details.isSelected, action: details.perform)
-                    }
+                    leadingAction()
                     Spacer(minLength: 0)
                     PaneContextActionButton(
                         form.deny,
@@ -89,11 +87,35 @@ package struct AskAnswerForm: View {
                         role: .iconAlternative(iconTint: AppStyles.General.Accent.primaryColor, octiconLoader),
                         scope: scope
                     ) { onDecision(.approveOnce) }
-                    PaneContextActionButton(form.allowForWindow, role: .iconCommit(octiconLoader), scope: scope) {
-                        onDecision(.allowForWindow)
+                    if form.windowChoices.count > 1 {
+                        PaneContextSplitCommitButton(
+                            form.allowForWindow,
+                            scope: scope,
+                            octiconLoader: octiconLoader,
+                            choices: form.windowChoices.map {
+                                .init(id: $0.durationSeconds, label: $0.label, isSelected: $0.isSelected)
+                            },
+                            onPrimary: { onDecision(.allowForWindow(durationSeconds: form.selectedDurationSeconds)) },
+                            onSelectChoice: { onDecision(.allowForWindow(durationSeconds: $0)) })
+                    } else {
+                        PaneContextActionButton(form.allowForWindow, role: .iconCommit(octiconLoader), scope: scope) {
+                            onDecision(.allowForWindow(durationSeconds: form.selectedDurationSeconds))
+                        }
                     }
                 }
             })
+    }
+
+    package static func approvalReview<ScopeContent: View>(
+        _ form: AskFormModel.TimedApprovalReview,
+        denialReason: Binding<String>, octiconLoader: OcticonLoader,
+        onDecision: @escaping @MainActor (AskFormModel.TimedApprovalSelection) -> Void,
+        @ViewBuilder grantScope: () -> ScopeContent
+    ) -> some View {
+        approvalReview(
+            form, denialReason: denialReason, octiconLoader: octiconLoader,
+            onDecision: onDecision, grantScope: grantScope
+        ) { EmptyView() }
     }
 
     /// Single-line recessed dark input that grows to four lines; shared across both `Messages` and `Approvals`.

@@ -2,6 +2,7 @@ import AgentStudioCore
 import AgentStudioInfrastructure
 import AgentStudioProgrammaticControl
 import AgentStudioSharedComponents
+import AppKit
 import Foundation
 import SwiftUI
 
@@ -11,6 +12,14 @@ struct AgentApprovalToolbarActions {
     let dismissAllNotices: @MainActor () -> Void
     var goToPane: @MainActor (UUID) -> Void = { _ in }
     var paneExists: @MainActor (UUID) -> Bool = { _ in false }
+    var copyText: @MainActor (String) -> Void = { value in
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+    }
+    var loadPreferredGrantWindow: @MainActor () -> IPCActionTimedGrantPolicy.WindowOption = {
+        IPCActionTimedGrantPolicy.defaultWindow
+    }
+    var savePreferredGrantWindow: @MainActor (IPCActionTimedGrantPolicy.WindowOption) -> Void = { _ in }
 }
 
 struct AgentApprovalToolbarControl: View {
@@ -28,6 +37,13 @@ struct AgentApprovalToolbarControl: View {
     @State private var selectedItem: ApprovalsPopoverModel.Selection?
     @State private var isDetailDismissed = false
     @State private var drafts: [UUID: Draft] = [:]
+    @State private var preferredGrantWindow: IPCActionTimedGrantPolicy.WindowOption =
+        IPCActionTimedGrantPolicy.defaultWindow
+    @State private var anchor = PaneContextPopoverAnchor.Reference()
+    @State private var openingHeight: PopoverPanelHeight = .fixed(
+        AppStyles.Components.PaneContext.popoverMaximumHeight)
+    @State private var openingPrimaryWidth: CGFloat = AppStyles.Components.PaneContext.messagesPopoverIdealWidth
+    @State private var openingDetailWidth: CGFloat = AppStyles.Components.PaneContext.messageDetailsWidth
     @State var labels = ApprovalsTimeLabels.empty
 
     private static let toolbarControl = AgentApprovalControl.toolbarPresentation()
@@ -42,6 +58,7 @@ struct AgentApprovalToolbarControl: View {
 
     var body: some View {
         trigger
+            .background { PaneContextPopoverAnchor(reference: anchor) }
             .popover(isPresented: $isPopoverPresented, arrowEdge: .bottom) {
                 approvalPanel
                     .background(
@@ -72,6 +89,8 @@ struct AgentApprovalToolbarControl: View {
             }
             .onChange(of: isPopoverPresented) { _, isPresented in
                 if isPresented {
+                    captureOpeningBounds()
+                    preferredGrantWindow = actions.loadPreferredGrantWindow()
                     isDetailDismissed = false
                     syncSelection()
                 } else {
@@ -81,6 +100,21 @@ struct AgentApprovalToolbarControl: View {
                     labels = .empty
                 }
             }
+    }
+
+    private func captureOpeningBounds() {
+        openingHeight = PopoverPanelSizing.windowFraction(
+            AppStyles.Components.PaneContext.messagesPopoverWindowHeightRatio,
+            minimumHeight: AppStyles.Components.PaneContext.messagesPopoverMinimumHeight,
+            maximumHeight: AppStyles.Components.PaneContext.messagesPopoverMaximumHeight
+        ).resolve(presentingWindowHeight: anchor.presentingWindowHeight)
+        openingPrimaryWidth = PopoverPanelSizing.resolvePrimaryWidth(
+            presentingWindowWidth: anchor.presentingWindowWidth,
+            screenVisibleWidth: anchor.screenVisibleWidth)
+        openingDetailWidth = PopoverPanelSizing.resolveDetailWidth(
+            presentingWindowWidth: anchor.presentingWindowWidth,
+            screenVisibleWidth: anchor.screenVisibleWidth,
+            primaryWidth: openingPrimaryWidth)
     }
 
     private func syncSelection() {
@@ -113,13 +147,34 @@ struct AgentApprovalToolbarControl: View {
         }
     }
 
+    enum ToolbarFlagTone: Equatable {
+        case pending
+        case activeGrant
+        case neutral
+        case disabled
+    }
+
+    static func toolbarFlagTone(for model: ApprovalsPopoverModel) -> ToolbarFlagTone {
+        if !model.requests.isEmpty { return .pending }
+        if !model.grants.isEmpty { return .activeGrant }
+        return model.hasContent ? .neutral : .disabled
+    }
+
+    private var toolbarIconColor: Color {
+        switch Self.toolbarFlagTone(for: model) {
+        case .pending: SidebarChip.Style.warning.foreground
+        case .activeGrant: SidebarChip.Style.success.foreground
+        case .neutral: .primary
+        case .disabled: .secondary
+        }
+    }
+
     private var flagChip: some View {
-        let hasBadge = model.badge != nil
         let enabled = model.hasContent
         let buttonSize = AppStyles.Shell.Chrome.ToolbarButton.size
         return HStack(spacing: AppStyles.General.Spacing.tight) {
             toolbarIconView
-                .foregroundStyle(hasBadge ? SidebarChip.Style.warning.foreground : (enabled ? .primary : .secondary))
+                .foregroundStyle(toolbarIconColor)
             if let badge = model.badge {
                 Text(badge)
                     .font(.system(size: AppStyles.General.Typography.textBase, weight: .medium))
@@ -150,6 +205,10 @@ struct AgentApprovalToolbarControl: View {
 
     private func togglePopover() {
         guard model.hasContent else { return }
+        if !isPopoverPresented {
+            captureOpeningBounds()
+            preferredGrantWindow = actions.loadPreferredGrantWindow()
+        }
         isPopoverPresented.toggle()
     }
 
@@ -182,16 +241,16 @@ struct AgentApprovalToolbarControl: View {
         let showsDetail = activeSelection != nil && !isDetailDismissed
         return PopoverDetailSplit(
             isPresented: showsDetail, title: detailTitle,
-            width: AppStyles.Components.PaneContext.messageDetailsWidth,
-            maximumHeight: AppStyles.Components.PaneContext.popoverMaximumHeight,
+            width: openingDetailWidth,
+            maximumHeight: openingHeight.maximumHeight ?? AppStyles.Components.PaneContext.messagesPopoverMaximumHeight,
             identifier: "agent-approvals.detail", onExit: exitDetails
         ) {
             PopoverPanel(
-                width: AppStyles.Components.PaneContext.messagesPopoverIdealWidth,
-                height: .contentSized(maximumHeight: AppStyles.Components.PaneContext.popoverMaximumHeight),
+                width: openingPrimaryWidth,
+                height: openingHeight,
                 contentSpacing: AppStyles.Components.PaneContext.messageSectionSpacing,
                 separatesFooter: !model.resolved.isEmpty || selectedTargetPaneId != nil,
-                identifier: "agent-approvals.popover", tracksContentHeight: true,
+                identifier: "agent-approvals.popover", tracksContentHeight: false,
                 scrollTarget: activeSelection.map(AnyHashable.init)
             ) {
                 HStack(spacing: AppStyles.General.Spacing.standard) {
@@ -303,9 +362,7 @@ struct AgentApprovalToolbarControl: View {
                         if let explanation = action.explanation { Text(explanation).foregroundStyle(.secondary) }
                         if action.stopsLiveDaemon { liveDaemonWarning }
                     }
-                    if isSelected || model.requests.count == 1 {
-                        reviewForm(request)
-                    }
+                    reviewForm(request)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -320,13 +377,24 @@ struct AgentApprovalToolbarControl: View {
     private func reviewForm(_ request: ApprovalsPopoverModel.Request) -> some View {
         let scope = request.id.uuidString
         return AskAnswerForm.approvalReview(
-            AgentApprovalControl.review, scope: scope,
+            AgentApprovalControl.review(scope: scope, selectedWindow: preferredGrantWindow),
             denialReason: Binding(
                 get: { drafts[request.id]?.reason ?? "" },
                 set: { drafts[request.id, default: Draft()].reason = $0 }),
-            octiconLoader: octiconLoader, details: nil,
+            octiconLoader: octiconLoader,
             onDecision: { submitSelection($0, request: request) },
-            grantScope: { scopeControl(request) })
+            grantScope: { scopeControl(request) },
+            leadingAction: {
+                if let originPaneId = request.originPaneId, actions.paneExists(originPaneId) {
+                    PaneContextActionButton(
+                        AgentApprovalControl.toCallerPane.presentation,
+                        role: .utility(octiconLoader),
+                        scope: scope
+                    ) {
+                        focusPane(originPaneId)
+                    }
+                }
+            })
     }
 
     private func submitSelection(
@@ -335,10 +403,13 @@ struct AgentApprovalToolbarControl: View {
         switch selection {
         case .approveOnce:
             submit(.approveOnce, for: request.id)
-        case .allowForWindow:
+        case .allowForWindow(let durationSeconds):
+            if let option = IPCActionTimedGrantPolicy.windowOption(forDurationSeconds: durationSeconds) {
+                preferredGrantWindow = option
+                actions.savePreferredGrantWindow(option)
+            }
             submit(
-                .allowForWindow(
-                    durationSeconds: IPCActionTimedGrantPolicy.lifetimeSeconds, scope: decisionScope(request)),
+                .allowForWindow(durationSeconds: durationSeconds, scope: decisionScope(request)),
                 for: request.id)
         case .deny:
             let reason = drafts[request.id]?.reason.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -348,7 +419,9 @@ struct AgentApprovalToolbarControl: View {
 
     private func scopeControl(_ request: ApprovalsPopoverModel.Request) -> some View {
         HStack(spacing: AppStyles.General.Spacing.standard) {
-            controlLabel(AgentApprovalControl.grantScope.presentation)
+            controlLabel(
+                AgentApprovalControl.grantScopePresentation(for: preferredGrantWindow),
+                detail: request.callerAgent)
             Spacer(minLength: AppStyles.General.Spacing.standard)
             switch request.scope {
             case .workspace where request.offersWholeAppScope:
@@ -367,22 +440,31 @@ struct AgentApprovalToolbarControl: View {
                 )
                 .nativePressBridge()
             case .workspace:
-                controlLabel(AgentApprovalControl.workspace.presentation)
+                Text(request.workspaceName ?? "This workspace")
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             case .app:
-                controlLabel(AgentApprovalControl.allWorkspaces.presentation)
+                Text("All workspaces")
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
         }
         .font(.system(size: AppStyles.General.Typography.textXs))
     }
 
     /// Quiet, non-interactive spec icon + label (scope summary).
-    private func controlLabel(_ control: PaneContextControlModel) -> some View {
+    private func controlLabel(_ control: PaneContextControlModel, detail: String? = nil) -> some View {
         HStack(spacing: AppStyles.General.Spacing.tight) {
             controlIcon(control, size: AppStyles.Components.PaneContext.metadataIconSize)
-            Text(control.label)
+            if let detail, !detail.isEmpty {
+                Text("\(control.label) · \(detail)")
+            } else {
+                Text(control.label)
+            }
         }
         .foregroundStyle(.secondary)
         .lineLimit(1)
+        .truncationMode(.tail)
     }
 
     @ViewBuilder private func controlIcon(_ control: PaneContextControlModel, size: CGFloat) -> some View {
@@ -425,12 +507,6 @@ struct AgentApprovalToolbarControl: View {
                 VStack(alignment: .leading, spacing: AppStyles.General.Spacing.tight) {
                     rowTitle(grant.displayTitle)
                     metadataLine {
-                        HStack(spacing: AppStyles.General.Spacing.tight) {
-                            let scopeControl = (grant.isWholeAppScope ? AgentApprovalControl.allWorkspaces : .workspace)
-                                .presentation
-                            controlIcon(scopeControl, size: AppStyles.Components.PaneContext.metadataIconSize)
-                            Text(scopeControl.label)
-                        }
                         metadataItem(MetadataSymbol.agent, grant.callerAgent)
                         metadataItem(MetadataSymbol.age, labels.remaining[grant.id] ?? "—")
                             .monospacedDigit()
@@ -513,12 +589,16 @@ struct AgentApprovalToolbarControl: View {
                 Spacer(minLength: 0)
                 if let target, actions.paneExists(target) {
                     PaneContextActionButton(AgentApprovalControl.toPane.presentation, role: .utility(octiconLoader)) {
-                        actions.goToPane(target)
-                        isPopoverPresented = false
+                        focusPane(target)
                     }
                 }
             }
         }
+    }
+
+    func focusPane(_ paneId: UUID) {
+        actions.goToPane(paneId)
+        isPopoverPresented = false
     }
 
     func age(_ id: UUID) -> String { labels.ages[id] ?? "—" }

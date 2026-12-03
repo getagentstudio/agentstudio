@@ -44,7 +44,8 @@ enum PaneContextPopoverEntry {
         case .kind, .messagesAction:
             .windowFraction(
                 AppStyles.Components.PaneContext.messagesPopoverWindowHeightRatio,
-                minimumHeight: AppStyles.Components.PaneContext.messagesPopoverMinimumHeight)
+                minimumHeight: AppStyles.Components.PaneContext.messagesPopoverMinimumHeight,
+                maximumHeight: AppStyles.Components.PaneContext.messagesPopoverMaximumHeight)
         }
     }
 

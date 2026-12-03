@@ -23,7 +23,7 @@ Agent Line accepts a message only. Use: agentstudio line "<message>" or agentstu
 
 Make the next intended call through the helper: `"$AS_CLI" line "Current message"` or `"$AS_CLI" line --clear`. Legacy help advertising `--done`, `--working`, `--step`, `--detail` or `--expires` is not the target contract; report a version mismatch instead of reviving those forms. Shorten text after a byte-limit refusal.
 
-Claude Code, Codex, Cursor, and Antigravity lifecycle hooks own status. Keep their supplied `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `CURSOR_CONVERSATION_ID`, or `AGY_CONVERSATION_ID`; do not synthesize hook events or bind a session manually. `notify --kind done` is a notice, not a status transition. Use an ask for a decision or "Needs you".
+Claude Code, Codex, Cursor, and Antigravity lifecycle hooks own status. Keep their supplied `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `CURSOR_CONVERSATION_ID`, or `ANTIGRAVITY_CONVERSATION_ID` (fallback `AGY_CONVERSATION_ID`); do not synthesize hook events or bind a session manually. `notify --kind done` is a notice, not a status transition. Use an ask for a decision or "Needs you".
 
 ## Notices and asks
 

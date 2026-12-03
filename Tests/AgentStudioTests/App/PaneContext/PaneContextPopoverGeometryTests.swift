@@ -61,7 +61,7 @@ struct PaneContextPopoverGeometryTests {
             let text = try #require(
                 mounted.native.find("pane-context.message-text.\(fixture.drawerId.uuid).\(id.uuid)") as? NSView)
             #expect(panel.bounds.width == (long ? 560 : 480))
-            #expect(panel.bounds.height == 480)
+            #expect(panel.bounds.height == 576)
             #expect(panel.bounds.height > 80)
             #expect(mounted.native.labels().contains(body + "\nAn explanation after the full body Now"))
             #expect(mounted.native.labels().contains("Drawer · Drawer pane"))
@@ -80,7 +80,7 @@ struct PaneContextPopoverGeometryTests {
             #expect(panelRect.contains(header.convert(header.bounds, to: nil)))
             #expect(!header.convert(header.bounds, to: nil).intersects(scroll.convert(scroll.bounds, to: nil)))
             if long {
-                #expect(panel.bounds.height == 480)
+                #expect(panel.bounds.height == 576)
                 #expect(text.bounds.height < 200, "The primary message remains capped while its full text is read")
                 let document = try #require(scroll.documentView)
                 #expect(document.bounds.height > scroll.contentView.bounds.height)
@@ -100,7 +100,7 @@ struct PaneContextPopoverGeometryTests {
                 mounted.native.layout()
                 #expect(readScroll.contentView.bounds.minY > 0, "The independent right pane reaches later text")
             } else {
-                #expect(panel.bounds.height == 480)
+                #expect(panel.bounds.height == 576)
                 #expect(text.bounds.height < 100)
             }
             try await mounted.close()

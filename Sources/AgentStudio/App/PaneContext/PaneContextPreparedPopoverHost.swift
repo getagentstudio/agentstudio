@@ -38,6 +38,7 @@ struct PaneContextPreparedPopoverHost: View {
     @State private var readback: PaneContextPopoverOpeningReadback?
     @State private var preparedPublication: UUID?
     @State private var openingHeight: PopoverPanelHeight = .contentSized(maximumHeight: nil)
+    @State private var openingDetailWidth: CGFloat = AppStyles.Components.PaneContext.messageDetailsWidth
     @State var messageInteractions = PaneContextPopoverInteractionState()
 
     private struct ScrollIdentity: Equatable {
@@ -120,6 +121,7 @@ struct PaneContextPreparedPopoverHost: View {
                         paneId: paneId.uuid, model: model, controls: PaneContextPopoverControlProjection.controls(),
                         octiconLoader: octiconLoader, location: location, feedback: value.content.feedback,
                         width: value.content.width,
+                        detailsWidth: openingDetailWidth,
                         height: openingHeight,
                         actions: PaneContextPopoverHostActions.messages(
                             handle: handle, bindings: bindings,
@@ -198,6 +200,10 @@ struct PaneContextPreparedPopoverHost: View {
         renderingTask?.cancel()
         installReadback()
         openingHeight = sizing.resolve(presentingWindowHeight: anchor.presentingWindowHeight)
+        openingDetailWidth = PopoverPanelSizing.resolveDetailWidth(
+            presentingWindowWidth: anchor.presentingWindowWidth,
+            screenVisibleWidth: anchor.screenVisibleWidth,
+            primaryWidth: AppStyles.Components.PaneContext.messagesPopoverIdealWidth)
         let content: PaneContextPopoverDemand.Content
         if case .agentLine = presentation {
             content = .agentLine

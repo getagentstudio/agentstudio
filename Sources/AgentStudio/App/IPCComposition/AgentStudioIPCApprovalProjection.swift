@@ -6,14 +6,16 @@ import Foundation
 /// Converts transport outputs on the IPC actor lanes before UI publication.
 enum AgentStudioIPCApprovalProjection {
     static func pendingApproval(_ prompt: IPCApprovalPromptModel) -> SidebarPendingApprovalPresentation {
-        .init(
+        let actions: [SidebarApprovalActionPreview] = prompt.actions.map {
+            .init(
+                method: $0.method, destination: $0.destination, summary: $0.summary,
+                stopsLiveDaemon: $0.stopsLiveDaemon, targetPaneId: $0.targetPaneId, workspaceName: $0.workspaceName)
+        }
+        return .init(
             requestId: prompt.requestId, requesterLabel: prompt.requesterLabel,
             defaultScope: scope(prompt.defaultScope), offersWholeAppScope: prompt.offersWholeAppScope,
-            actions: prompt.actions.map {
-                .init(
-                    method: $0.method, destination: $0.destination, summary: $0.summary,
-                    stopsLiveDaemon: $0.stopsLiveDaemon, targetPaneId: $0.targetPaneId, workspaceName: $0.workspaceName)
-            }, createdAt: prompt.createdAt, expiresAt: prompt.expiresAt)
+            actions: actions, createdAt: prompt.createdAt, expiresAt: prompt.expiresAt,
+            callerSessionId: prompt.requesterClaim?.sessionId, originPaneId: prompt.originPaneId)
     }
 
     static func activeGrant(_ grant: IPCTimedSessionGrant) -> SidebarActiveGrantPresentation {

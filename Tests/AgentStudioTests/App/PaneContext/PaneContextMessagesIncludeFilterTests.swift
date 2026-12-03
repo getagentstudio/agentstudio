@@ -220,16 +220,16 @@ struct PaneContextMessagesIncludeFilterTests {
         var expectedHeight: CGFloat {
             switch self {
             case .belowMinimumWindow: 200
-            case .shortWindow: 280
-            case .ratioWindow: 600
-            case .tallWindow: 960
-            case .longContent: 600
+            case .shortWindow: 288
+            case .ratioWindow: 720
+            case .tallWindow: 760
+            case .longContent: 720
             }
         }
     }
 
     @Test(
-        "D108a real Messages opening uses 60 percent with a point floor and window ceiling, then latches",
+        "D108a real Messages opening uses 72 percent with a point floor and ceiling, then latches",
         arguments: OpeningHeightScene.allCases)
     func openingHeightUsesPresentingWindow(scene: OpeningHeightScene) async throws {
         let fixture = PaneContextNativeScrollFixture()
@@ -331,7 +331,7 @@ struct PaneContextMessagesIncludeFilterTests {
             let viewport = try #require(row.enclosingScrollView?.contentView)
             let rowBounds = viewport.convert(row.bounds, from: row)
             try #require(host.native.window.frame.height == 800)
-            #expect(panel.bounds.height == 480)
+            #expect(panel.bounds.height == 576)
             #expect(
                 viewport.bounds.contains(rowBounds), "Opening height must include both Details and the trailing age")
             try await host.close()

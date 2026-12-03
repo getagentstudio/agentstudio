@@ -209,9 +209,7 @@ struct AgentApprovalToolbarTests {
             native.layout()
 
             #expect(native.find("agent-approvals.detail") != nil)
-            #expect(
-                panel.bounds.height > openingHeight
-                    || panel.bounds.height == AppStyles.Components.PaneContext.popoverMaximumHeight)
+            #expect(panel.bounds.height == openingHeight)
             try native.press(control(.deny, request))
             try native.press(control(.allowForWindow, request))
             #expect(
@@ -344,16 +342,184 @@ struct AgentApprovalToolbarTests {
         #expect(idleUpdates == [.empty])
     }
 
-    private func makeRequest(input: String = "printf 'ok'\n") -> SidebarPendingApprovalPresentation {
+    @Test(
+        "Popover opening bounds scale to window dimensions and clamp cleanly across desktop, laptop, and narrow windows"
+    )
+    func popoverSizingScalesWithWindowAndClamps() {
+        let desktopHeight = PopoverPanelSizing.windowFraction(0.72, minimumHeight: 280, maximumHeight: 760)
+            .resolve(presentingWindowHeight: 1300)
+        #expect(desktopHeight == .fixed(760))
+        let laptopHeight = PopoverPanelSizing.windowFraction(0.72, minimumHeight: 280, maximumHeight: 760)
+            .resolve(presentingWindowHeight: 900)
+        #expect(laptopHeight == .fixed(648))
+
+        let desktopPrimary = PopoverPanelSizing.resolvePrimaryWidth(
+            presentingWindowWidth: 2200, screenVisibleWidth: 2560)
+        let desktopDetail = PopoverPanelSizing.resolveDetailWidth(
+            presentingWindowWidth: 2200, screenVisibleWidth: 2560, primaryWidth: desktopPrimary)
+        #expect(desktopPrimary == 560)
+        #expect(desktopDetail == 620)
+
+        let laptopPrimary = PopoverPanelSizing.resolvePrimaryWidth(
+            presentingWindowWidth: 1440, screenVisibleWidth: 1512)
+        let laptopDetail = PopoverPanelSizing.resolveDetailWidth(
+            presentingWindowWidth: 1440, screenVisibleWidth: 1512, primaryWidth: laptopPrimary)
+        #expect(laptopPrimary == 518)
+        #expect(laptopDetail == 518)
+
+        let narrowDetail = PopoverPanelSizing.resolveDetailWidth(
+            presentingWindowWidth: 280, screenVisibleWidth: 1440, primaryWidth: 480)
+        #expect(narrowDetail == AppStyles.Components.PaneContext.messageDetailsWidth)
+    }
+
+    @Test("Spot 1 flag tone is amber for pending approvals, green for active grants alone, and neutral for notices")
+    func toolbarFlagToneTracksPendingAndGrantState() async {
+        let request = makeRequest()
+        let grant = SidebarActiveGrantPresentation(
+            grantId: UUIDv7.generate(), requesterLabel: "Claimed agy · pid 42",
+            scope: .workspace(UUIDv7.generate()), grantedAt: .now,
+            expiresAt: Date().addingTimeInterval(300), workspaceName: "Default Workspace")
+        let notice = SidebarActionNotice(
+            id: UUIDv7.generate(), correlationId: UUIDv7.generate(), title: "Action completed",
+            entries: ["Allowed"], createdAt: .now, outcome: .approved)
+
+        #expect(AgentApprovalToolbarControl.toolbarFlagTone(for: .empty) == .disabled)
+        #expect(AgentApprovalToolbarControl.toolbarFlagTone(for: await model(notices: [notice])) == .neutral)
+        #expect(AgentApprovalToolbarControl.toolbarFlagTone(for: await model(grants: [grant])) == .activeGrant)
+        #expect(
+            AgentApprovalToolbarControl.toolbarFlagTone(for: await model(grants: [grant], notices: [notice]))
+                == .activeGrant)
+        #expect(
+            AgentApprovalToolbarControl.toolbarFlagTone(for: await model(requests: [request], grants: [grant]))
+                == .pending)
+    }
+
+    @Test("Every pending approval card shows inline decision buttons without selecting it first")
+    func multiplePendingApprovalsAllExposeDecisionButtons() async throws {
+        let first = makeRequest(input: "echo first\n")
+        let second = makeRequest(input: "echo second\n")
+        let presentation = AgentApprovalPresentationAtom()
+        presentation.apply(await model(requests: [first, second]))
+        var decisions: [(UUID, IPCApprovalDecision)] = []
+        try await withToolbar(
+            presentation, actions: makeActions(submit: { decisions.append(($0, $1)) })
+        ) { native in
+            try native.press(toolbarId)
+            native.layout()
+            try native.press(control(.approveOnce, second))
+            try native.press(control(.deny, first))
+            #expect(decisions.count == 2)
+            #expect(decisions[0].0 == second.requestId)
+            #expect(decisions[0].1 == .approveOnce)
+            #expect(decisions[1].0 == first.requestId)
+            #expect(decisions[1].1 == .deny(reason: nil))
+        }
+    }
+
+    @Test("Caller session ID, workspace, and caller pane actions surface in the card and reading pane")
+    func callerMetadataCopiesSessionIdAndNavigatesToCallerPane() async throws {
+        let originPaneId = UUIDv7.generate()
+        let sessionId = "agy-conv-8f73b9d7"
+        let request = makeRequest(
+            workspaceName: "Default Workspace", callerSessionId: sessionId, originPaneId: originPaneId)
+        let prepared = await model(requests: [request])
+        let preparedRequest = try #require(prepared.requests.first)
+        #expect(preparedRequest.callerSessionId == sessionId)
+        #expect(preparedRequest.originPaneId == originPaneId)
+        #expect(preparedRequest.originPaneCode == String(originPaneId.uuidString.suffix(8)).uppercased())
+        #expect(preparedRequest.workspaceName == "Default Workspace")
+
+        let presentation = AgentApprovalPresentationAtom()
+        presentation.apply(prepared)
+        var focusedPanes: [UUID] = []
+        var copied: [String] = []
+        var actions = makeActions()
+        actions.paneExists = { $0 == originPaneId }
+        actions.goToPane = { focusedPanes.append($0) }
+        actions.copyText = { copied.append($0) }
+
+        try await withToolbar(presentation, actions: actions) { native in
+            try native.press(toolbarId)
+            native.layout()
+            native.layout()
+            try native.press(control(.copySessionId, request))
+            try native.press(
+                AgentApprovalControl.toCallerPane.presentation.identifier(in: "\(request.requestId.uuidString).detail"))
+            try native.press(toolbarId)
+            native.layout()
+            try native.press(control(.toCallerPane, request))
+            #expect(copied == [sessionId])
+            #expect(focusedPanes == [originPaneId, originPaneId])
+        }
+    }
+
+    @Test("Split commit button uses the remembered grant duration and formats 1-hour grants and badges")
+    func rememberedGrantDurationDrivesPrimaryButtonAndPresentation() async throws {
         let now = Date()
+        let hourGrant = SidebarActiveGrantPresentation(
+            grantId: UUIDv7.generate(), requesterLabel: "Claimed agy · pid 99",
+            scope: .workspace(UUIDv7.generate()), grantedAt: now,
+            expiresAt: now.addingTimeInterval(3600), workspaceName: "Build Logs")
+        let hourNotice = SidebarActionNotice(
+            id: UUIDv7.generate(), correlationId: UUIDv7.generate(), title: "Send terminal input",
+            entries: ["Allowed for 1 hour (workspace)", "Action completed"], createdAt: now,
+            outcome: .approved)
+        let preparedGrantModel = await model(grants: [hourGrant], notices: [hourNotice])
+        #expect(preparedGrantModel.badge == "1h")
+        #expect(preparedGrantModel.grants.first?.title == "1-hr grant · Workspace: Build Logs")
+        #expect(preparedGrantModel.resolved.first?.outcomeBadge == "Allowed · 1h")
+
+        let review = AgentApprovalControl.review(scope: "req", selectedWindow: .oneHour)
+        #expect(review.allowForWindow.label == "Approve 1 hr")
+        #expect(review.selectedDurationSeconds == 3600)
+        #expect(review.windowChoices.map(\.durationSeconds) == [300, 900, 1800, 3600])
+        #expect(review.windowChoices.filter(\.isSelected).map(\.durationSeconds) == [3600])
+
+        let request = makeRequest()
+        let presentation = AgentApprovalPresentationAtom()
+        presentation.apply(await model(requests: [request]))
+        var remembered: IPCActionTimedGrantPolicy.WindowOption = .oneHour
+        var saved: [IPCActionTimedGrantPolicy.WindowOption] = []
+        var submissions: [IPCApprovalDecision] = []
+        var actions = makeActions(submit: { _, decision in submissions.append(decision) })
+        actions.loadPreferredGrantWindow = { remembered }
+        actions.savePreferredGrantWindow = { option in
+            remembered = option
+            saved.append(option)
+        }
+        try await withToolbar(presentation, actions: actions) { native in
+            try native.press(toolbarId)
+            native.layout()
+            let primary = try #require(native.find(control(.allowForWindow, request)) as? AccessibilityPressBridgeView)
+            #expect(primary.accessibilityLabel() == "Approve 1 hr")
+            try native.press(control(.allowForWindow, request))
+            guard case .workspace(let workspaceId) = request.defaultScope else {
+                Issue.record("makeRequest must default to a workspace scope")
+                return
+            }
+            #expect(submissions == [.allowForWindow(durationSeconds: 3600, scope: .workspace(workspaceId))])
+            #expect(saved == [.oneHour])
+        }
+    }
+
+    private func makeRequest(
+        input: String = "printf 'ok'\n",
+        workspaceName: String? = nil,
+        callerSessionId: String? = nil,
+        originPaneId: UUID? = nil
+    ) -> SidebarPendingApprovalPresentation {
+        let now = Date()
+        let actions: [SidebarApprovalActionPreview] = [
+            .init(
+                method: "terminal.send", destination: "Build Logs (1234ABCD)",
+                summary: IPCApprovalPreviewText.terminalInput(input), targetPaneId: UUIDv7.generate(),
+                workspaceName: workspaceName)
+        ]
         return .init(
             requestId: UUIDv7.generate(), requesterLabel: "Claimed codex · pid 123",
             defaultScope: .workspace(UUIDv7.generate()), offersWholeAppScope: true,
-            actions: [
-                .init(
-                    method: "terminal.send", destination: "Build Logs (1234ABCD)",
-                    summary: IPCApprovalPreviewText.terminalInput(input), targetPaneId: UUIDv7.generate())
-            ], createdAt: now, expiresAt: now.addingTimeInterval(120))
+            actions: actions, createdAt: now, expiresAt: now.addingTimeInterval(120),
+            callerSessionId: callerSessionId, originPaneId: originPaneId)
     }
 
     private func model(

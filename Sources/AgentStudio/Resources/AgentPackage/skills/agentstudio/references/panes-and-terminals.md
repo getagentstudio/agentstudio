@@ -32,7 +32,7 @@ Acceptance describes terminal input submission, not shell completion or successf
 
 ## Start, split, or restore panes (approval-gated)
 
-Use `pane.start`, `pane.restore`, or `actions.run` whenever you need to launch a new tab, split an existing pane, add a terminal drawer child under approval, or recover stopped panes. All three prompt the user in the top-toolbar **Approvals** (`⚑`) popover and wait for an explicit decision (or reuse an active 5-minute grant).
+Use `pane.start`, `pane.restore`, or `actions.run` whenever you need to launch a new tab, split an existing pane, add a terminal drawer child under approval, or recover stopped panes. All three prompt the user in the top-toolbar **Approvals** (`⚑`) popover and wait for an explicit decision (or reuse an active 5-minute grant). When the caller has a session identity (`CODEX_THREAD_ID`, `CLAUDE_CODE_SESSION_ID`, `CURSOR_CONVERSATION_ID`, `ANTIGRAVITY_CONVERSATION_ID`, `AGENTSTUDIO_AGENT_SESSION_ID`, or `--session-id <id>`), a 5-minute grant is cached automatically for follow-up calls in that session; custom callers without a session ID can set `AGENTSTUDIO_AGENT_SESSION_ID` / `--session-id` or pass `grantedSessionToken` via `--token-stdin`.
 
 ```sh
 # 1. Start a new tab running an agent preset (claude | codex | agy | cursor)

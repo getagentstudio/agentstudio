@@ -264,8 +264,9 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
         }
         switch result {
         case .success(let response):
+            var mintedUncachedGrant = false
             if let verb = IPCControlCLIVerb(rawValue: invocation.descriptor.metadata.name) {
-                try verb.cacheGrant(
+                mintedUncachedGrant = try verb.cacheGrant(
                     from: response.normalizedResult.data, for: invocation, in: client.configuration.sessionTokenCache,
                     now: props.now())
             }
@@ -279,8 +280,16 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
                 }
             }
             if let handoff = response.grantHandoff {
-                client.configuration.sessionTokenCache?.store(
-                    handoff.token, expiresAt: handoff.expiresAt, now: props.now())
+                if let cache = client.configuration.sessionTokenCache {
+                    cache.store(handoff.token, expiresAt: handoff.expiresAt, now: props.now())
+                } else {
+                    mintedUncachedGrant = true
+                }
+            }
+            if mintedUncachedGrant {
+                props.standardErrorSink(
+                    "Timed grant minted but not cached (no caller session ID). Set AGENTSTUDIO_AGENT_SESSION_ID, pass --session-id, or pipe grantedSessionToken via --token-stdin."
+                )
             }
             if case .model(let presentation) = invocation.presentation, !presentation.showsDetail {
                 props.standardOutputSink(presentation.successReply)

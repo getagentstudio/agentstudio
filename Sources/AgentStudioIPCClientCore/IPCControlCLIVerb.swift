@@ -29,10 +29,12 @@ enum IPCControlCLIVerb: String, CaseIterable {
         }
     }
 
+    /// Caches a minted timed grant when a session cache exists; returns true if a new grant was minted but could not be cached.
+    @discardableResult
     func cacheGrant(
         from result: Data, for invocation: IPCDescriptorInvocation, in cache: IPCClientSessionTokenCache?,
         now: Date
-    ) throws {
+    ) throws -> Bool {
         let decoder = JSONDecoder()
         let expectedCorrelationID = try decoder.decode(
             IPCActionStatusParams.self, from: invocation.normalizedParameters.data
@@ -54,7 +56,12 @@ enum IPCControlCLIVerb: String, CaseIterable {
             throw IPCDescriptorClientFailure(disposition: .deliveryUncertain, reason: .invalidTypedResult)
         }
         if let token = grant.token, let expiresAt = grant.expiresAt {
-            cache?.store(token, expiresAt: expiresAt, now: now)
+            if let cache {
+                cache.store(token, expiresAt: expiresAt, now: now)
+                return false
+            }
+            return true
         }
+        return false
     }
 }

@@ -236,10 +236,11 @@ package actor ActionApprovalBroker {
         case .approveOnce:
             approve(correlationId: correlationId, entry: entry, pending: pending, decision: decision, timed: nil)
         case .allowForWindow(let durationSeconds, let scope):
-            guard durationSeconds == IPCTimedGrantLedger.lifetimeSeconds,
+            guard IPCActionTimedGrantPolicy.allowedDurationsSeconds.contains(durationSeconds),
                 scope == pending.prompt.defaultScope || (scope == .app && pending.prompt.offersWholeAppScope)
             else { throw Refusal.invalidDecision }
-            let timed = TimedApproval(scope: scope, time: grantLedger.captureApprovalTime())
+            let timed = TimedApproval(
+                scope: scope, time: grantLedger.captureApprovalTime(durationSeconds: durationSeconds))
             approve(correlationId: correlationId, entry: entry, pending: pending, decision: decision, timed: timed)
         case .deny:
             finishPending(correlationId: correlationId, decision: decision, refusal: .approvalDenied)

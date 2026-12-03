@@ -48,7 +48,7 @@ struct PaneContextPopoverPerformanceTests {
                 row, expectedLabel: PaneContextF10Scene.initialNotice + " Now", age: "Now", isRead: false)
             try await host.rendered()
             let panel = try #require(host.native.find("pane-context.popover-panel") as? NSView)
-            #expect(panel.bounds.height == 480)
+            #expect(panel.bounds.height == 576)
             #expect(panel.bounds.width == 560)
             #expect(writes.contains { $0.region == .header && $0.height > 0 })
             #expect(writes.contains { $0.region == .footer && $0.height > 0 })
@@ -74,7 +74,7 @@ struct PaneContextPopoverPerformanceTests {
             #expect(
                 writes.count <= 6,
                 "One-directional initial sizing plus one minute update is bounded by the three regions")
-            #expect(panel.bounds.height == 480)
+            #expect(panel.bounds.height == 576)
             let minuteRecords = Array(try await trace.records().dropFirst(openingRecords.count))
             for (stage, expected) in [
                 ("projection", 1), ("publication", 1), ("family_admission", 1),

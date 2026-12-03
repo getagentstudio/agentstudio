@@ -1,4 +1,5 @@
 import AgentStudioCore
+import AgentStudioProgrammaticControl
 import AgentStudioSharedComponents
 
 enum AgentApprovalControl: String {
@@ -8,6 +9,8 @@ enum AgentApprovalControl: String {
     case hideDetails = "hide-details"
     case closeDetails = "close-details"
     case toPane = "to-pane"
+    case toCallerPane = "to-caller-pane"
+    case copySessionId = "copy-session-id"
     case pendingGlyph = "pending-glyph"
     case grantGlyph = "grant-glyph"
     case resolvedApprovedGlyph = "resolved-approved-glyph"
@@ -34,9 +37,43 @@ enum AgentApprovalControl: String {
         ActionSpec(label: "Approvals", helpText: "Review approvals and active grants", icon: .system(.flag))
     }
 
-    static let review = AskFormModel.TimedApprovalReview(
-        approveOnce: Self.approveOnce.presentation, allowForWindow: Self.allowForWindow.presentation,
-        deny: Self.deny.presentation, reason: Self.denialReason.presentation)
+    static func review(
+        scope: String, selectedWindow: IPCActionTimedGrantPolicy.WindowOption = IPCActionTimedGrantPolicy.defaultWindow
+    ) -> AskFormModel.TimedApprovalReview {
+        AskFormModel.TimedApprovalReview(
+            scope: scope,
+            approveOnce: Self.approveOnce.presentation,
+            allowForWindow: allowForWindowPresentation(for: selectedWindow),
+            selectedDurationSeconds: selectedWindow.durationSeconds,
+            windowChoices: IPCActionTimedGrantPolicy.WindowOption.allCases.map { option in
+                .init(
+                    durationSeconds: option.durationSeconds,
+                    label: option.buttonLabel,
+                    isSelected: option == selectedWindow)
+            },
+            deny: Self.deny.presentation,
+            reason: Self.denialReason.presentation)
+    }
+
+    static func allowForWindowPresentation(for window: IPCActionTimedGrantPolicy.WindowOption)
+        -> PaneContextControlModel
+    {
+        presentation(
+            Self.allowForWindow.rawValue,
+            action: ActionSpec(
+                label: window.buttonLabel,
+                helpText: "Allow this agent session for \(window.durationPhrase) within the selected scope",
+                icon: .system(.clock)))
+    }
+
+    static func grantScopePresentation(for window: IPCActionTimedGrantPolicy.WindowOption) -> PaneContextControlModel {
+        presentation(
+            Self.grantScope.rawValue,
+            action: ActionSpec(
+                label: window.shortLabel,
+                helpText: "Choose where the \(window.durationPhrase) grant applies",
+                icon: .system(.clock)))
+    }
 
     static func toolbarPresentation() -> PaneContextControlModel {
         presentation("toolbar", action: toolbarActionSpec())
@@ -68,6 +105,10 @@ enum AgentApprovalControl: String {
             ActionSpec(label: "Close details", helpText: "Close the reading pane", icon: .system(.xmarkCircle))
         case .toPane:
             LocalActionSpec.goToMessagePane.actionSpec
+        case .toCallerPane:
+            ActionSpec(label: "To caller", helpText: "Focus the pane that sent this request", icon: .system(.terminal))
+        case .copySessionId:
+            ActionSpec(label: "Copy", helpText: "Copy caller session ID", icon: .system(.documentOnDocument))
         case .pendingGlyph:
             ActionSpec(label: "Pending approval", helpText: "Approval needed", icon: .system(.flag))
         case .grantGlyph:
