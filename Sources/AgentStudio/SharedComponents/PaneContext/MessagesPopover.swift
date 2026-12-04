@@ -354,7 +354,14 @@ struct MessagePopoverRow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if let settledLabel = row.settledLabel {
-                    settledTrailingColumn(label: settledLabel, age: row.age.text)
+                    HStack(alignment: .top, spacing: AppStyles.General.Spacing.standard) {
+                        settledTrailingColumn(label: settledLabel, age: row.age.text)
+                        if showsDismissInRowHead {
+                            dismiss
+                                .frame(width: AppStyles.General.Button.compact)
+                                .offset(y: -AppStyles.General.Spacing.tight)
+                        }
+                    }
                 } else {
                     Group {
                         if showsDismissInRowHead {
