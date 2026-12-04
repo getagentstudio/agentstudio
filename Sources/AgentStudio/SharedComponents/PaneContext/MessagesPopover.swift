@@ -370,28 +370,30 @@ struct MessagePopoverRow: View {
 
     private var trailingCluster: some View {
         HStack(alignment: .top, spacing: AppStyles.General.Spacing.standard) {
-            if let badge = trailingBadge {
-                VStack(alignment: .trailing, spacing: AppStyles.General.Spacing.tight) {
-                    Text(badge.text)
-                        .font(.system(size: AppStyles.General.Typography.textXs, weight: .medium))
-                        .foregroundStyle(badge.foreground)
-                        .padding(.horizontal, AppStyles.General.Spacing.standard)
-                        .padding(.vertical, AppStyles.General.Spacing.tight / 2)
-                        .background {
-                            Capsule().fill(Color.white.opacity(AppStyles.General.Fill.muted))
-                        }
-                        .background {
-                            AccessibilityLabelBridge(
-                                identifier: "pane-context.message-badge." + row.key.controlScope,
-                                label: badge.text, role: .staticText)
-                        }
+            Group {
+                if let badge = trailingBadge {
+                    VStack(alignment: .trailing, spacing: AppStyles.General.Spacing.tight) {
+                        Text(badge.text)
+                            .font(.system(size: AppStyles.General.Typography.textXs, weight: .medium))
+                            .foregroundStyle(badge.foreground)
+                            .lineLimit(1)
+                            .padding(.horizontal, AppStyles.General.Spacing.standard)
+                            .padding(.vertical, AppStyles.General.Spacing.tight / 2)
+                            .background {
+                                Capsule().fill(Color.white.opacity(AppStyles.General.Fill.muted))
+                            }
+                            .background {
+                                AccessibilityLabelBridge(
+                                    identifier: "pane-context.message-badge." + row.key.controlScope,
+                                    label: badge.text, role: .staticText)
+                            }
+                        trailingAgeLabel(row.age.text, scope: row.key.controlScope)
+                    }
+                } else {
                     trailingAgeLabel(row.age.text, scope: row.key.controlScope)
                 }
-                .fixedSize()
-            } else {
-                trailingAgeLabel(row.age.text, scope: row.key.controlScope)
-                    .fixedSize()
             }
+            .frame(width: AppStyles.Components.PaneContext.trailingMetadataWidth, alignment: .trailing)
             if showsDismissInRowHead {
                 dismiss
                     .frame(width: AppStyles.General.Button.compact)
@@ -408,6 +410,7 @@ struct MessagePopoverRow: View {
             Text(age)
                 .font(.system(size: AppStyles.General.Typography.textXs))
                 .monospacedDigit()
+                .lineLimit(1)
         }
         .foregroundStyle(.secondary)
         .background {
@@ -530,9 +533,10 @@ private struct ProviderPromptRow: View {
                     Text(prompt.age.text)
                         .font(.system(size: AppStyles.General.Typography.textXs))
                         .monospacedDigit()
+                        .lineLimit(1)
                 }
                 .foregroundStyle(.secondary)
-                .fixedSize()
+                .frame(width: AppStyles.Components.PaneContext.trailingMetadataWidth, alignment: .trailing)
             }
         }
     }

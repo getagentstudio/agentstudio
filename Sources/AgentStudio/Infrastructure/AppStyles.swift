@@ -569,6 +569,8 @@ package enum AppStyles {
             package static let compactInputFillOpacity: Double = 0.28
             /// Leading glyphs on icon-first approval metadata lines.
             package static let metadataIconSize: CGFloat = 11
+            /// Fixed trailing column width for badge + age metadata so minute ticks never resize body text.
+            package static let trailingMetadataWidth: CGFloat = 84
             package static let popoverMaximumHeight: CGFloat = 480
             package static let messagesPopoverMinimumHeight: CGFloat = 280
             package static let messagesPopoverMaximumHeight: CGFloat = 760
