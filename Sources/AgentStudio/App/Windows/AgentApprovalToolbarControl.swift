@@ -264,7 +264,7 @@ struct AgentApprovalToolbarControl: View {
                 }
             } content: {
                 if !model.requests.isEmpty {
-                    section("Needs you", count: model.requests.count, identifier: "agent-approvals.needs-you") {
+                    section("Pending", count: model.requests.count, identifier: "agent-approvals.pending") {
                         ForEach(model.requests) {
                             requestRow($0, isSelected: activeSelection == .request($0.id))
                                 .id(AnyHashable(ApprovalsPopoverModel.Selection.request($0.id)))

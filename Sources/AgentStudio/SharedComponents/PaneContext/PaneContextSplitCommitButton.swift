@@ -88,18 +88,23 @@ package struct PaneContextSplitCommitButton<ID: Hashable & Sendable>: View {
                     }
                 }
             } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: AppStyles.General.Typography.textXxs, weight: .semibold))
-                    .foregroundStyle(foreground)
-                    .padding(.horizontal, AppStyles.General.Spacing.standard)
-                    .padding(.vertical, AppStyles.Components.PaneContext.formActionVerticalPadding)
-                    .frame(minHeight: AppStyles.General.Button.compact)
-                    .background(isMenuHovered ? Color.white.opacity(AppStyles.General.Fill.hover) : .clear)
+                Color.clear
+                    .frame(
+                        width: AppStyles.General.Button.compact,
+                        height: AppStyles.General.Button.compact
+                    )
                     .contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
+            .background(isMenuHovered ? Color.white.opacity(AppStyles.General.Fill.hover) : .clear)
+            .overlay {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: AppStyles.General.Typography.textXxs, weight: .semibold))
+                    .foregroundStyle(foreground)
+                    .allowsHitTesting(false)
+            }
             .onHover { isMenuHovered = $0 }
             .accessibilityIdentifier(control.identifier(in: scope) + ".menu")
         }

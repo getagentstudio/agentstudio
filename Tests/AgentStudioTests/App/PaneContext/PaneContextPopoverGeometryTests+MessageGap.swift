@@ -170,7 +170,14 @@ extension PaneContextPopoverGeometryTests {
                 .lineSpacing(font.lineSpacing)
                 .lineLimit(6)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text("Now").font(.system(size: AppStyles.General.Typography.textSm))
+            HStack(spacing: AppStyles.General.Spacing.tight) {
+                Image(systemName: "clock")
+                    .font(.system(size: AppStyles.Components.PaneContext.metadataIconSize))
+                    .accessibilityHidden(true)
+                Text("Now")
+                    .font(.system(size: AppStyles.General.Typography.textXs))
+                    .monospacedDigit()
+            }
         }
         .textSelection(.enabled)
         .fixedSize(horizontal: false, vertical: true)

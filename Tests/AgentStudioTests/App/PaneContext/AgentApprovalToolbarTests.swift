@@ -384,6 +384,8 @@ struct AgentApprovalToolbarTests {
             entries: ["Allowed"], createdAt: .now, outcome: .approved)
 
         #expect(AgentApprovalToolbarControl.toolbarFlagTone(for: .empty) == .disabled)
+        #expect(AgentApprovalControl.toolbarActionSpec().icon == .system(.checkmarkShield))
+        #expect(AgentApprovalControl.pendingGlyph.presentation.icon == .system("checkmark.shield"))
         #expect(AgentApprovalToolbarControl.toolbarFlagTone(for: await model(notices: [notice])) == .neutral)
         #expect(AgentApprovalToolbarControl.toolbarFlagTone(for: await model(grants: [grant])) == .activeGrant)
         #expect(

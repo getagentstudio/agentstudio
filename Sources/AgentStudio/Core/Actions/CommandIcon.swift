@@ -30,6 +30,7 @@ package enum SystemSymbol: String, CaseIterable, Equatable, Sendable {
     case flag = "flag"
     case xmarkOctagon = "xmark.octagon"
     case checkmarkCircle = "checkmark.circle"
+    case checkmarkShield = "checkmark.shield"
     case checkmarkShieldFill = "checkmark.shield.fill"
     case circle = "circle"
     case circleDotted = "circle.dotted"

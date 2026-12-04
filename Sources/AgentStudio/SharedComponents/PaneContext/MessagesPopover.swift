@@ -319,6 +319,7 @@ struct MessagePopoverRow: View {
 
     var body: some View {
         let textValue = PaneContextMessageTextValue(row: row)
+        let isSettled = row.settledLabel != nil
         PaneContextRowSurface(isSelected: isRowHighlighted) {
             HStack(alignment: .top, spacing: AppStyles.General.Spacing.loose) {
                 PaneContextRowGlyph(icon: row.kindIcon, style: glyphStyle, octiconLoader: octiconLoader)
@@ -331,6 +332,7 @@ struct MessagePopoverRow: View {
                     PaneContextMessageText(
                         value: textValue, application: messageApplication, octiconLoader: octiconLoader,
                         isDetailsSelected: isDetailsSelected, showsBodyDetails: !hasInlineForm,
+                        showsAge: !isSettled,
                         onDetails: { onDetails(textValue) },
                         onBodyGeometry: { key, geometry in
                             Self.retainFormGeometry(geometry, hasInlineForm: hasInlineForm, in: $bodyGeometry)
@@ -340,7 +342,7 @@ struct MessagePopoverRow: View {
                         PaneContextSourceLabel(title: source, scope: row.key.controlScope)
                     }
                     if let settledLabel = row.settledLabel {
-                        Text(settledLabel).font(.system(size: AppStyles.General.Typography.textSm)).foregroundStyle(
+                        Text(settledLabel).font(.system(size: AppStyles.General.Typography.textXs)).foregroundStyle(
                             .secondary
                         ).background {
                             AccessibilityLabelBridge(
@@ -351,18 +353,57 @@ struct MessagePopoverRow: View {
                     rowActions
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Group {
-                    if showsDismissInRowHead {
-                        dismiss
-                    } else {
-                        Color.clear.frame(height: AppStyles.General.Button.compact).accessibilityHidden(true)
+                if let settledLabel = row.settledLabel {
+                    settledTrailingColumn(label: settledLabel, age: row.age.text)
+                } else {
+                    Group {
+                        if showsDismissInRowHead {
+                            dismiss
+                        } else {
+                            Color.clear.frame(height: AppStyles.General.Button.compact).accessibilityHidden(true)
+                        }
                     }
+                    .frame(width: AppStyles.General.Button.compact)
+                    .offset(y: -AppStyles.General.Spacing.tight)
                 }
-                .frame(width: AppStyles.General.Button.compact)
-                .offset(y: -AppStyles.General.Spacing.tight)
             }
             .opacity(textValue.isRead ? AppStyles.General.Foreground.dim : 1)
         }
+    }
+
+    private func settledTrailingColumn(label: String, age: String) -> some View {
+        let badge = Self.settledBadge(for: label)
+        return VStack(alignment: .trailing, spacing: AppStyles.General.Spacing.tight) {
+            Text(badge.text)
+                .font(.system(size: AppStyles.General.Typography.textXs, weight: .medium))
+                .foregroundStyle(badge.foreground)
+                .padding(.horizontal, AppStyles.General.Spacing.standard)
+                .padding(.vertical, AppStyles.General.Spacing.tight / 2)
+                .background {
+                    Capsule().fill(Color.white.opacity(AppStyles.General.Fill.muted))
+                }
+            HStack(spacing: AppStyles.General.Spacing.tight) {
+                Image(systemName: "clock")
+                    .font(.system(size: AppStyles.Components.PaneContext.metadataIconSize))
+                    .accessibilityHidden(true)
+                Text(age)
+                    .font(.system(size: AppStyles.General.Typography.textXs))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(.secondary)
+        }
+        .fixedSize()
+    }
+
+    private static func settledBadge(for settledLabel: String) -> (text: String, foreground: Color) {
+        let lower = settledLabel.lowercased()
+        if lower.contains("approved") { return ("Approved", AppStyles.Shell.Sidebar.chipSuccessColor) }
+        if lower.contains("denied") { return ("Denied", AppStyles.Shell.Sidebar.chipDangerColor) }
+        if lower.contains("answered") { return ("Answered", AppStyles.Shell.Sidebar.chipSuccessColor) }
+        if lower.contains("withdrawn") { return ("Withdrawn", .secondary) }
+        if lower.contains("dismissed") { return ("Dismissed", .secondary) }
+        if lower.contains("expired") { return ("Expired", .secondary) }
+        return ("Resolved", .secondary)
     }
 
     @ViewBuilder private var rowActions: some View {
