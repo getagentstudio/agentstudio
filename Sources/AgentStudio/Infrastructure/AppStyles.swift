@@ -19,8 +19,10 @@ package enum AppStyles {
             package static let primaryNSColor = NSColor(
                 srgbRed: 0x40 / 255.0, green: 0x9C / 255.0, blue: 0xFF / 255.0, alpha: 1.0)
             package static let primaryColor = Color(.sRGB, red: 0x40 / 255.0, green: 0x9C / 255.0, blue: 0xFF / 255.0)
-            package static let committingControlForeground = Color(
-                .sRGB, red: 0x1D / 255.0, green: 0x1F / 255.0, blue: 0x21 / 255.0)
+            // Filled primary commit button fill (#2563EB) with white foreground (5.17:1 WCAG AA contrast).
+            package static let committingControlFill = Color(
+                .sRGB, red: 0x25 / 255.0, green: 0x63 / 255.0, blue: 0xEB / 255.0)
+            package static let committingControlForeground = Color(.sRGB, red: 1.0, green: 1.0, blue: 1.0)
             package static let selectedControlForeground = Color(
                 .sRGB, red: 0x89 / 255.0, green: 0xB4 / 255.0, blue: 0xFA / 255.0)
         }

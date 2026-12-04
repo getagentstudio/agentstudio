@@ -370,10 +370,10 @@ struct PaneContextPopoverRedesignTests {
             HStack(spacing: 6) {
                 Spacer(minLength: 0)
                 Text("Submit").font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(.sRGB, red: 29 / 255, green: 31 / 255, blue: 33 / 255))
+                    .foregroundStyle(AppStyles.General.Accent.committingControlForeground)
                     .padding(.horizontal, 10).padding(.vertical, 3).frame(minHeight: 24)
                     .background(
-                        RoundedRectangle(cornerRadius: 6).fill(Color(.sRGB, red: 64 / 255, green: 156 / 255, blue: 1)))
+                        RoundedRectangle(cornerRadius: 6).fill(AppStyles.General.Accent.committingControlFill))
             }
         }
         .font(.system(size: 12)).frame(maxWidth: .infinity, alignment: .leading)
@@ -457,14 +457,14 @@ struct PaneContextPopoverRedesignTests {
         case .alternative, .commit:
             Text("Action").font(.system(size: 12, weight: role == .commit ? .medium : .regular))
                 .foregroundStyle(
-                    role == .commit ? Color(.sRGB, red: 29 / 255, green: 31 / 255, blue: 33 / 255) : Color.primary
+                    role == .commit ? AppStyles.General.Accent.committingControlForeground : Color.primary
                 )
                 .padding(.horizontal, 10).padding(.vertical, 3).frame(minHeight: 24)
                 .background {
                     RoundedRectangle(cornerRadius: 6)
                         .fill(
                             role == .commit
-                                ? Color(.sRGB, red: 64 / 255, green: 156 / 255, blue: 1) : Color.clear
+                                ? AppStyles.General.Accent.committingControlFill : Color.clear
                         )
                         .overlay {
                             if role == .alternative {

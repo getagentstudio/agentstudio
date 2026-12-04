@@ -55,7 +55,7 @@ package struct PopoverFormButtonStyle: ButtonStyle {
     private func fill(isPressed: Bool) -> Color {
         if role == .commit {
             return isEnabled
-                ? AppStyles.General.Accent.primaryColor
+                ? AppStyles.General.Accent.committingControlFill
                 : Color.white.opacity(AppStyles.General.Fill.muted)
         }
         if isPressed { return Color.white.opacity(AppStyles.General.Fill.pressed) }

@@ -319,7 +319,6 @@ struct MessagePopoverRow: View {
 
     var body: some View {
         let textValue = PaneContextMessageTextValue(row: row)
-        let isSettled = row.settledLabel != nil
         PaneContextRowSurface(isSelected: isRowHighlighted) {
             HStack(alignment: .top, spacing: AppStyles.General.Spacing.loose) {
                 PaneContextRowGlyph(icon: row.kindIcon, style: glyphStyle, octiconLoader: octiconLoader)
@@ -332,7 +331,7 @@ struct MessagePopoverRow: View {
                     PaneContextMessageText(
                         value: textValue, application: messageApplication, octiconLoader: octiconLoader,
                         isDetailsSelected: isDetailsSelected, showsBodyDetails: !hasInlineForm,
-                        showsAge: !isSettled,
+                        showsAge: false,
                         onDetails: { onDetails(textValue) },
                         onBodyGeometry: { key, geometry in
                             Self.retainFormGeometry(geometry, hasInlineForm: hasInlineForm, in: $bodyGeometry)
@@ -353,53 +352,77 @@ struct MessagePopoverRow: View {
                     rowActions
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if let settledLabel = row.settledLabel {
-                    HStack(alignment: .top, spacing: AppStyles.General.Spacing.standard) {
-                        settledTrailingColumn(label: settledLabel, age: row.age.text)
-                        if showsDismissInRowHead {
-                            dismiss
-                                .frame(width: AppStyles.General.Button.compact)
-                                .offset(y: -AppStyles.General.Spacing.tight)
-                        }
-                    }
-                } else {
-                    Group {
-                        if showsDismissInRowHead {
-                            dismiss
-                        } else {
-                            Color.clear.frame(height: AppStyles.General.Button.compact).accessibilityHidden(true)
-                        }
-                    }
-                    .frame(width: AppStyles.General.Button.compact)
-                    .offset(y: -AppStyles.General.Spacing.tight)
-                }
+                trailingCluster
             }
             .opacity(textValue.isRead ? AppStyles.General.Foreground.dim : 1)
         }
     }
 
-    private func settledTrailingColumn(label: String, age: String) -> some View {
-        let badge = Self.settledBadge(for: label)
-        return VStack(alignment: .trailing, spacing: AppStyles.General.Spacing.tight) {
-            Text(badge.text)
-                .font(.system(size: AppStyles.General.Typography.textXs, weight: .medium))
-                .foregroundStyle(badge.foreground)
-                .padding(.horizontal, AppStyles.General.Spacing.standard)
-                .padding(.vertical, AppStyles.General.Spacing.tight / 2)
-                .background {
-                    Capsule().fill(Color.white.opacity(AppStyles.General.Fill.muted))
-                }
-            HStack(spacing: AppStyles.General.Spacing.tight) {
-                Image(systemName: "clock")
-                    .font(.system(size: AppStyles.Components.PaneContext.metadataIconSize))
-                    .accessibilityHidden(true)
-                Text(age)
-                    .font(.system(size: AppStyles.General.Typography.textXs))
-                    .monospacedDigit()
-            }
-            .foregroundStyle(.secondary)
+    private var trailingBadge: (text: String, foreground: Color)? {
+        if let settledLabel = row.settledLabel {
+            return Self.settledBadge(for: settledLabel)
         }
-        .fixedSize()
+        if case .ask(let reason, _, _, _) = row.shape {
+            return Self.openAskBadge(for: reason)
+        }
+        return nil
+    }
+
+    private var trailingCluster: some View {
+        HStack(alignment: .top, spacing: AppStyles.General.Spacing.standard) {
+            if let badge = trailingBadge {
+                VStack(alignment: .trailing, spacing: AppStyles.General.Spacing.tight) {
+                    Text(badge.text)
+                        .font(.system(size: AppStyles.General.Typography.textXs, weight: .medium))
+                        .foregroundStyle(badge.foreground)
+                        .padding(.horizontal, AppStyles.General.Spacing.standard)
+                        .padding(.vertical, AppStyles.General.Spacing.tight / 2)
+                        .background {
+                            Capsule().fill(Color.white.opacity(AppStyles.General.Fill.muted))
+                        }
+                        .background {
+                            AccessibilityLabelBridge(
+                                identifier: "pane-context.message-badge." + row.key.controlScope,
+                                label: badge.text, role: .staticText)
+                        }
+                    trailingAgeLabel(row.age.text, scope: row.key.controlScope)
+                }
+                .fixedSize()
+            } else {
+                trailingAgeLabel(row.age.text, scope: row.key.controlScope)
+                    .fixedSize()
+            }
+            if showsDismissInRowHead {
+                dismiss
+                    .frame(width: AppStyles.General.Button.compact)
+                    .offset(y: -AppStyles.General.Spacing.tight)
+            }
+        }
+    }
+
+    private func trailingAgeLabel(_ age: String, scope: String) -> some View {
+        HStack(spacing: AppStyles.General.Spacing.tight) {
+            Image(systemName: "clock")
+                .font(.system(size: AppStyles.Components.PaneContext.metadataIconSize))
+                .accessibilityHidden(true)
+            Text(age)
+                .font(.system(size: AppStyles.General.Typography.textXs))
+                .monospacedDigit()
+        }
+        .foregroundStyle(.secondary)
+        .background {
+            AccessibilityLabelBridge(
+                identifier: "pane-context.message-age." + scope,
+                label: age, role: .staticText)
+        }
+    }
+
+    private static func openAskBadge(for reason: AskReasonModel) -> (text: String, foreground: Color) {
+        switch reason {
+        case .approval: ("Approval", AppStyles.Shell.Sidebar.chipWarningColor)
+        case .question: ("Question", AppStyles.Shell.Sidebar.chipWarningColor)
+        case .blocked: ("Blocked", AppStyles.Shell.Sidebar.chipWarningColor)
+        }
     }
 
     private static func settledBadge(for settledLabel: String) -> (text: String, foreground: Color) {
@@ -492,7 +515,7 @@ private struct ProviderPromptRow: View {
                 VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
                     PaneContextMessageText(
                         value: textValue, application: messageApplication, octiconLoader: octiconLoader,
-                        isDetailsSelected: isDetailsSelected,
+                        isDetailsSelected: isDetailsSelected, showsAge: false,
                         onDetails: { onDetails(textValue) }, onBodyGeometry: onBodyGeometry)
                     if let source = prompt.sourceLabel {
                         PaneContextSourceLabel(title: source, scope: "\(prompt.sourcePaneId).\(prompt.ordinal)")
@@ -500,7 +523,16 @@ private struct ProviderPromptRow: View {
                     Text("Answer in the agent's terminal").font(.caption).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Color.clear.frame(width: AppStyles.General.Button.compact).accessibilityHidden(true)
+                HStack(spacing: AppStyles.General.Spacing.tight) {
+                    Image(systemName: "clock")
+                        .font(.system(size: AppStyles.Components.PaneContext.metadataIconSize))
+                        .accessibilityHidden(true)
+                    Text(prompt.age.text)
+                        .font(.system(size: AppStyles.General.Typography.textXs))
+                        .monospacedDigit()
+                }
+                .foregroundStyle(.secondary)
+                .fixedSize()
             }
         }
     }

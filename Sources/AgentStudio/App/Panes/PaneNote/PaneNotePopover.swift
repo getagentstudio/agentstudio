@@ -1,5 +1,6 @@
 import AgentStudioCore
 import AgentStudioInfrastructure
+import AgentStudioSharedComponents
 import SwiftUI
 
 struct PaneNotePopoverDraft {
@@ -106,14 +107,16 @@ struct PaneNotePopover: View {
                     )
             }
 
-            HStack {
+            HStack(spacing: AppStyles.General.Spacing.standard) {
                 Spacer()
 
                 Button(LocalActionSpec.cancel.actionSpec.label, role: .cancel) {
                     cancelNote()
                 }
+                .buttonStyle(PopoverFormButtonStyle(role: .alternative))
 
                 Button("Save", action: commitNote)
+                    .buttonStyle(PopoverFormButtonStyle(role: .commit))
                     .keyboardShortcut(.defaultAction)
             }
         }

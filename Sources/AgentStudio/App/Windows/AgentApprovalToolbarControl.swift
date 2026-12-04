@@ -340,6 +340,11 @@ struct AgentApprovalToolbarControl: View {
                             HStack(alignment: .top, spacing: AppStyles.General.Spacing.standard) {
                                 rowTitle(action.title)
                                 if action.id == request.actions.first?.id {
+                                    metadataItem(MetadataSymbol.age, compactAge(request.id))
+                                        .font(.system(size: AppStyles.General.Typography.textXs))
+                                        .foregroundStyle(.secondary)
+                                        .monospacedDigit()
+                                        .fixedSize()
                                     PaneContextActionButton(
                                         AgentApprovalControl.dismissRequest.presentation,
                                         role: .rowDismiss(octiconLoader),
@@ -352,7 +357,6 @@ struct AgentApprovalToolbarControl: View {
                             metadataLine {
                                 metadataItem(MetadataSymbol.agent, request.callerAgent)
                                 if let pid = request.callerPid { metadataItem(MetadataSymbol.process, pid) }
-                                metadataItem(MetadataSymbol.age, compactAge(request.id)).monospacedDigit()
                             }
                         }
                         if let code = action.inlineCode {
@@ -500,7 +504,7 @@ struct AgentApprovalToolbarControl: View {
 
     private func grantRow(_ grant: ApprovalsPopoverModel.Grant, isSelected: Bool) -> some View {
         rowSurface(isSelected: isSelected, selection: .grant(grant.id)) {
-            HStack(alignment: .center, spacing: AppStyles.General.Spacing.loose) {
+            HStack(alignment: .top, spacing: AppStyles.General.Spacing.loose) {
                 PaneContextRowGlyph(
                     icon: AgentApprovalControl.grantGlyph.presentation.icon, style: .success,
                     octiconLoader: octiconLoader)
@@ -508,17 +512,26 @@ struct AgentApprovalToolbarControl: View {
                     rowTitle(grant.displayTitle)
                     metadataLine {
                         metadataItem(MetadataSymbol.agent, grant.callerAgent)
-                        metadataItem(MetadataSymbol.age, labels.remaining[grant.id] ?? "—")
-                            .monospacedDigit()
-                            .foregroundStyle(SidebarChip.Style.success.foreground)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                PaneContextActionButton(
-                    AgentApprovalControl.revoke.presentation,
-                    role: .iconAlternative(iconTint: AppStyles.Shell.Sidebar.chipDangerColor, octiconLoader),
-                    scope: grant.id.uuidString
-                ) { actions.revokeGrant(grant.id) }
+                HStack(alignment: .center, spacing: AppStyles.General.Spacing.standard) {
+                    metadataItem(MetadataSymbol.age, labels.remaining[grant.id] ?? "—")
+                        .font(.system(size: AppStyles.General.Typography.textXs, weight: .medium))
+                        .foregroundStyle(SidebarChip.Style.success.foreground)
+                        .monospacedDigit()
+                        .padding(.horizontal, AppStyles.General.Spacing.standard)
+                        .padding(.vertical, AppStyles.General.Spacing.tight / 2)
+                        .background {
+                            Capsule().fill(Color.white.opacity(AppStyles.General.Fill.muted))
+                        }
+                    PaneContextActionButton(
+                        AgentApprovalControl.revoke.presentation,
+                        role: .iconAlternative(iconTint: AppStyles.Shell.Sidebar.chipDangerColor, octiconLoader),
+                        scope: grant.id.uuidString
+                    ) { actions.revokeGrant(grant.id) }
+                }
+                .fixedSize()
             }
             .font(.system(size: AppStyles.General.Typography.textSm))
         }

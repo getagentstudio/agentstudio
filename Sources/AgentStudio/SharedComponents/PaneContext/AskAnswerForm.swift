@@ -412,12 +412,12 @@ private struct AskOptionRow: View {
         if allowsMultiple {
             ZStack {
                 RoundedRectangle(cornerRadius: 3)
-                    .fill(isSelected ? AppStyles.General.Accent.primaryColor : .clear)
+                    .fill(isSelected ? AppStyles.General.Accent.committingControlFill : .clear)
                     .overlay {
                         RoundedRectangle(cornerRadius: 3)
                             .stroke(
                                 isSelected
-                                    ? AppStyles.General.Accent.primaryColor
+                                    ? AppStyles.General.Accent.committingControlFill
                                     : Color.white.opacity(0.35),
                                 lineWidth: 1.5)
                     }

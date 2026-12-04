@@ -109,7 +109,7 @@ package struct PaneContextSplitCommitButton<ID: Hashable & Sendable>: View {
             .accessibilityIdentifier(control.identifier(in: scope) + ".menu")
         }
         .fixedSize(horizontal: true, vertical: true)
-        .background(AppStyles.General.Accent.primaryColor)
+        .background(AppStyles.General.Accent.committingControlFill)
         .clipShape(RoundedRectangle(cornerRadius: radius))
         .opacity(isEnabled ? 1 : AppStyles.General.Foreground.dim)
     }
