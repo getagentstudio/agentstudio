@@ -34,7 +34,7 @@ enum AgentApprovalControl: String {
     }
 
     static func toolbarActionSpec() -> ActionSpec {
-        ActionSpec(label: "Approvals", helpText: "Review approvals and active grants", icon: .system(.flag))
+        ActionSpec(label: "Approvals", helpText: "Review approvals and active grants", icon: .system(.checkmarkShield))
     }
 
     static func review(
@@ -110,7 +110,7 @@ enum AgentApprovalControl: String {
         case .copySessionId:
             ActionSpec(label: "Copy", helpText: "Copy caller session ID", icon: .system(.documentOnDocument))
         case .pendingGlyph:
-            ActionSpec(label: "Pending approval", helpText: "Approval needed", icon: .system(.flag))
+            ActionSpec(label: "Pending approval", helpText: "Approval needed", icon: .system(.checkmarkShield))
         case .grantGlyph:
             ActionSpec(label: "Active grant", helpText: "Temporary access", icon: .system(.checkmarkShieldFill))
         case .resolvedApprovedGlyph:

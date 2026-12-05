@@ -206,31 +206,25 @@ package struct AskAnswerForm: View {
 
     @ViewBuilder private func choices(_ options: [AskChoiceModel], presentation: AskChoicePresentation) -> some View {
         if presentation == .checkboxes {
-            ForEach(options.indices, id: \.self) { index in checkbox(options[index]) }
-        } else {
-            if presentation == .picker {
-                Picker(choicePrompt?.label ?? "", selection: singleChoiceBinding) {
-                    Text(choicePrompt?.label ?? "").tag(String?.none)
-                    ForEach(options.indices, id: \.self) { index in
-                        Text(options[index].label).tag(String?.some(options[index].id))
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .accessibilityLabel(choicePrompt?.label ?? "")
-                .accessibilityIdentifier(fieldIdentifier("choice"))
-            } else {
-                Picker(choicePrompt?.label ?? "", selection: singleChoiceBinding) {
-                    ForEach(options.indices, id: \.self) { index in
-                        Text(options[index].label)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .tag(String?.some(options[index].id))
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.radioGroup)
-                .accessibilityIdentifier(fieldIdentifier("choice"))
+            VStack(alignment: .leading, spacing: AppStyles.General.Spacing.tight) {
+                ForEach(options.indices, id: \.self) { index in checkbox(options[index]) }
             }
+        } else if presentation == .picker {
+            Picker(choicePrompt?.label ?? "", selection: singleChoiceBinding) {
+                Text(choicePrompt?.label ?? "").tag(String?.none)
+                ForEach(options.indices, id: \.self) { index in
+                    Text(options[index].label).tag(String?.some(options[index].id))
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .accessibilityLabel(choicePrompt?.label ?? "")
+            .accessibilityIdentifier(fieldIdentifier("choice"))
+        } else {
+            VStack(alignment: .leading, spacing: AppStyles.General.Spacing.tight) {
+                ForEach(options.indices, id: \.self) { index in radioOption(options[index]) }
+            }
+            .accessibilityIdentifier(fieldIdentifier("choice"))
         }
     }
 
@@ -256,25 +250,35 @@ package struct AskAnswerForm: View {
         }
     }
 
-    private func checkbox(_ option: AskChoiceModel) -> some View {
-        Toggle(
-            isOn: Binding(
-                get: { draft.selectedChoices.contains(option.id) },
-                set: { draft.setChoice(option.id, selected: $0, allowsMultiple: true) })
-        ) {
-            Text(option.label).fixedSize(horizontal: false, vertical: true)
-        }
-        .toggleStyle(.checkbox)
+    private func radioOption(_ option: AskChoiceModel) -> some View {
+        let isSelected = draft.selectedChoices.contains(option.id)
+        return AskOptionRow(
+            label: option.label, isSelected: isSelected, allowsMultiple: false,
+            action: { draft.setChoice(option.id, selected: true, allowsMultiple: false) }
+        )
         .accessibilityHidden(true)
         .background {
             AccessibilityPressBridge(
                 identifier: option.control.identifier(in: scope), label: option.control.label,
-                value: draft.selectedChoices.contains(option.id) ? "Selected" : "Not selected",
+                value: isSelected ? "Selected" : "Not selected",
                 help: option.control.tooltip.text,
-                action: {
-                    draft.setChoice(
-                        option.id, selected: !draft.selectedChoices.contains(option.id), allowsMultiple: true)
-                })
+                action: { draft.setChoice(option.id, selected: true, allowsMultiple: false) })
+        }
+    }
+
+    private func checkbox(_ option: AskChoiceModel) -> some View {
+        let isSelected = draft.selectedChoices.contains(option.id)
+        return AskOptionRow(
+            label: option.label, isSelected: isSelected, allowsMultiple: true,
+            action: { draft.setChoice(option.id, selected: !isSelected, allowsMultiple: true) }
+        )
+        .accessibilityHidden(true)
+        .background {
+            AccessibilityPressBridge(
+                identifier: option.control.identifier(in: scope), label: option.control.label,
+                value: isSelected ? "Selected" : "Not selected",
+                help: option.control.tooltip.text,
+                action: { draft.setChoice(option.id, selected: !isSelected, allowsMultiple: true) })
         }
     }
 
@@ -367,5 +371,92 @@ package struct AskAnswerForm: View {
 
     private func fieldIdentifier(_ name: String) -> String {
         "pane-context.field.\(scope.map { $0 + "." } ?? "")\(name)"
+    }
+}
+
+/// Recessed dark option row for single-choice (radio) and multi-choice (checkbox) asks.
+private struct AskOptionRow: View {
+    let label: String
+    let isSelected: Bool
+    let allowsMultiple: Bool
+    let action: @MainActor () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: AppStyles.General.Spacing.loose) {
+                indicator
+                Text(label)
+                    .font(.system(size: AppStyles.General.Typography.textSm))
+                    .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.9))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, AppStyles.General.Spacing.loose)
+            .padding(.vertical, AppStyles.Components.PaneContext.compactInputVerticalPadding)
+            .background {
+                RoundedRectangle(cornerRadius: AppStyles.Components.PaneContext.formControlCornerRadius)
+                    .fill(rowFill)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: AppStyles.Components.PaneContext.formControlCornerRadius)
+                            .stroke(rowBorder)
+                    }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+
+    @ViewBuilder private var indicator: some View {
+        if allowsMultiple {
+            ZStack {
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(isSelected ? AppStyles.General.Accent.committingControlFill : .clear)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 3)
+                            .stroke(
+                                isSelected
+                                    ? AppStyles.General.Accent.committingControlFill
+                                    : Color.white.opacity(0.35),
+                                lineWidth: 1.5)
+                    }
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(AppStyles.General.Accent.committingControlForeground)
+                }
+            }
+            .frame(width: 13, height: 13)
+            .accessibilityHidden(true)
+        } else {
+            ZStack {
+                Circle()
+                    .stroke(
+                        isSelected
+                            ? AppStyles.General.Accent.primaryColor
+                            : Color.white.opacity(0.35),
+                        lineWidth: 1.5)
+                if isSelected {
+                    Circle()
+                        .fill(AppStyles.General.Accent.primaryColor)
+                        .frame(width: 6, height: 6)
+                }
+            }
+            .frame(width: 13, height: 13)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private var rowFill: Color {
+        if isSelected { return AppStyles.General.Accent.primaryColor.opacity(AppStyles.General.Fill.selected) }
+        if isHovered { return Color.white.opacity(AppStyles.General.Fill.hover) }
+        return Color.black.opacity(AppStyles.Components.PaneContext.compactInputFillOpacity)
+    }
+
+    private var rowBorder: Color {
+        isSelected
+            ? AppStyles.General.Accent.primaryColor.opacity(0.65)
+            : Color.white.opacity(AppStyles.General.Stroke.muted)
     }
 }

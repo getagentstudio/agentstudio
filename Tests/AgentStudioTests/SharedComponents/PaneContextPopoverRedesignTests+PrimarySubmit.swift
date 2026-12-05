@@ -43,10 +43,10 @@ extension PaneContextPopoverRedesignTests {
         }
         try withMounted(
             Text("Submit").font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Color(.sRGB, red: 29 / 255, green: 31 / 255, blue: 33 / 255))
+                .foregroundStyle(AppStyles.General.Accent.committingControlForeground)
                 .padding(.horizontal, 10).padding(.vertical, 3).frame(minHeight: 24)
                 .background(
-                    RoundedRectangle(cornerRadius: 6).fill(Color(.sRGB, red: 64 / 255, green: 156 / 255, blue: 1))
+                    RoundedRectangle(cornerRadius: 6).fill(AppStyles.General.Accent.committingControlFill)
                 )
                 .background(
                     AccessibilityLabelBridge(identifier: "proof.literal-submit", label: "Submit", role: .staticText)

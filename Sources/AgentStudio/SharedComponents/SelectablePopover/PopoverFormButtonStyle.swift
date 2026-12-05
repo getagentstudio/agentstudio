@@ -26,19 +26,22 @@ package struct PopoverFormButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: AppStyles.Components.PaneContext.formControlCornerRadius)
                     .fill(fill(isPressed: configuration.isPressed))
                     .overlay {
-                        if role == .alternative {
+                        if role == .alternative || !isEnabled {
                             RoundedRectangle(cornerRadius: AppStyles.Components.PaneContext.formControlCornerRadius)
                                 .stroke(borderColor)
                         }
                     }
             }
-            .opacity(isEnabled ? 1 : AppStyles.General.Foreground.dim)
+            .opacity(role == .commit || isEnabled ? 1 : AppStyles.General.Foreground.dim)
             .contentShape(Rectangle())
     }
 
     private var foregroundColor: Color {
         switch role {
-        case .commit: AppStyles.General.Accent.committingControlForeground
+        case .commit:
+            isEnabled
+                ? AppStyles.General.Accent.committingControlForeground
+                : Color.primary.opacity(AppStyles.General.Foreground.dim)
         case .alternative: Color.primary
         }
     }
@@ -50,7 +53,11 @@ package struct PopoverFormButtonStyle: ButtonStyle {
     }
 
     private func fill(isPressed: Bool) -> Color {
-        if role == .commit { return AppStyles.General.Accent.primaryColor }
+        if role == .commit {
+            return isEnabled
+                ? AppStyles.General.Accent.committingControlFill
+                : Color.white.opacity(AppStyles.General.Fill.muted)
+        }
         if isPressed { return Color.white.opacity(AppStyles.General.Fill.pressed) }
         if isSelected { return AppStyles.General.Accent.primaryColor.opacity(AppStyles.General.Fill.selected) }
         return isHighlighted ? Color.white.opacity(AppStyles.General.Fill.hover) : .clear

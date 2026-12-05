@@ -58,21 +58,17 @@ extension PaneContextPopoverGeometryTests {
             let title = try #require(leaves.first { $0.label == body })
             let age = try #require(leaves.first { $0.label == "Now" })
             let text = try #require(host.native.find("pane-context.message-text." + key.controlScope) as? NSView)
-            let gap = title.frame.minY - age.frame.maxY
-            let reference = try literalTitleAgeGeometry(body: body, width: text.bounds.width)
-            let layoutGap = gap + (AppStyles.General.Spacing.tight - reference.gap)
-            print(
-                "GAP_GEOMETRY", "ask", ask, "preparedWidth", measurement.key.effectiveWidth,
-                "visualLines", measurement.visualLines, "renderedColumnWidth", text.bounds.width,
-                "titleHeight", title.frame.height, "ageHeight", age.frame.height,
-                "nativeTitleToAge", gap, "literalNativeTitleToAge", reference.gap,
-                "layoutTitleToAge", layoutGap, "token", AppStyles.General.Spacing.tight,
-                "rowHeight", text.bounds.height, "literalRowHeight", reference.height)
+            let titleHeight = try literalTitleOnlyHeight(body: body, width: text.bounds.width)
             #expect(
-                layoutGap == AppStyles.General.Spacing.tight,
-                "Title and age must match a literal VStack using the spacing token; native AX focus outsets cancel")
+                age.frame.minX > title.frame.maxX,
+                "Age sits in the right-aligned trailing column rather than stacked under the title")
+            if ask {
+                let badge = try #require(leaves.first { $0.label == "Question" })
+                #expect(badge.frame.minX > title.frame.maxX, "Open ask kind chip sits in the right-aligned column")
+                #expect(badge.frame.minY >= age.frame.maxY, "Open ask kind chip sits above the age label")
+            }
             #expect(
-                text.bounds.height == reference.height,
+                text.bounds.height == titleHeight,
                 "A prepared one-line row must not retain empty disclosure height")
             try await host.close()
             mounted = nil
@@ -161,6 +157,32 @@ extension PaneContextPopoverGeometryTests {
         return try #require(model.messageRows.first)
     }
 
+    private func literalTitleOnlyHeight(
+        body: String, width: CGFloat, font: PaneContextMessageBodyFont = .proportional(pointSize: 12)
+    ) throws -> CGFloat {
+        let content = Text(body)
+            .font(font.paintFont)
+            .lineSpacing(font.lineSpacing)
+            .lineLimit(6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: width, alignment: .leading)
+        let host = NSHostingView(rootView: content)
+        host.frame.size = host.fittingSize
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFront(nil)
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+        host.layoutSubtreeIfNeeded()
+        host.displayIfNeeded()
+        return host.bounds.height
+    }
+
     private func literalTitleAgeGeometry(
         body: String, width: CGFloat, font: PaneContextMessageBodyFont = .proportional(pointSize: 12)
     ) throws -> (gap: CGFloat, height: CGFloat) {
@@ -170,7 +192,14 @@ extension PaneContextPopoverGeometryTests {
                 .lineSpacing(font.lineSpacing)
                 .lineLimit(6)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text("Now").font(.system(size: AppStyles.General.Typography.textSm))
+            HStack(spacing: AppStyles.General.Spacing.tight) {
+                Image(systemName: "clock")
+                    .font(.system(size: AppStyles.Components.PaneContext.metadataIconSize))
+                    .accessibilityHidden(true)
+                Text("Now")
+                    .font(.system(size: AppStyles.General.Typography.textXs))
+                    .monospacedDigit()
+            }
         }
         .textSelection(.enabled)
         .fixedSize(horizontal: false, vertical: true)

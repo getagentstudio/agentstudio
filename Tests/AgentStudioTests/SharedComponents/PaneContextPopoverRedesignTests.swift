@@ -93,7 +93,15 @@ struct PaneContextPopoverRedesignTests {
                                 design: .default)
                         )
                         .lineSpacing(2).foregroundStyle(.primary)
-                    Text("12 hr ago").font(.system(size: 12)).foregroundStyle(.secondary)
+                    HStack(spacing: AppStyles.General.Spacing.tight) {
+                        Image(systemName: "clock")
+                            .font(.system(size: AppStyles.Components.PaneContext.metadataIconSize))
+                            .accessibilityHidden(true)
+                        Text("12 hr ago")
+                            .font(.system(size: AppStyles.General.Typography.textXs))
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(.secondary)
                 }.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             ) { reference in
                 let actualPixels = try pixels(actual)
@@ -167,7 +175,15 @@ struct PaneContextPopoverRedesignTests {
                     Text(expectedProse + expectedCode + expectedAfter).font(.system(size: 12))
                         .lineSpacing(2).foregroundStyle(.primary).lineLimit(6)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Text("Now").font(.system(size: 12)).foregroundStyle(.secondary)
+                    HStack(spacing: AppStyles.General.Spacing.tight) {
+                        Image(systemName: "clock")
+                            .font(.system(size: AppStyles.Components.PaneContext.metadataIconSize))
+                            .accessibilityHidden(true)
+                        Text("Now")
+                            .font(.system(size: AppStyles.General.Typography.textXs))
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(.secondary)
                 }.textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             ) { reference in
                 let actualPixels = try pixels(actual)
@@ -214,14 +230,29 @@ struct PaneContextPopoverRedesignTests {
         }
     }
 
-    @Test("Disabled Submit retains main's app-accent recipe at the disabled opacity")
+    @Test("Disabled Submit uses the neutral recessed pill recipe")
     func disabledSubmitKeepsMainPaint() throws {
         let control = PaneContextControlModel(
             identifier: "proof.submit", label: "Action", icon: .system("checkmark"),
             tooltip: .init(text: "Commit", shortcutDisplayText: nil))
         try withMounted(PaneContextActionButton(control, role: .commit) {}.disabled(true)) { actual in
             try withMounted(
-                referenceAction(.commit, loader: .init(resourceBundle: .main), tooltip: control.tooltip).opacity(0.5)
+                Text("Action")
+                    .font(.system(size: AppStyles.General.Typography.textSm, weight: .medium))
+                    .foregroundStyle(Color.primary.opacity(AppStyles.General.Foreground.dim))
+                    .padding(.horizontal, AppStyles.Components.PaneContext.formActionHorizontalPadding)
+                    .padding(.vertical, AppStyles.Components.PaneContext.formActionVerticalPadding)
+                    .frame(minHeight: AppStyles.General.Button.compact)
+                    .background {
+                        RoundedRectangle(cornerRadius: AppStyles.Components.PaneContext.formControlCornerRadius)
+                            .fill(Color.white.opacity(AppStyles.General.Fill.muted))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: AppStyles.Components.PaneContext.formControlCornerRadius)
+                                    .stroke(
+                                        Color.white.opacity(AppStyles.Components.PaneContext.formActionStrokeOpacity))
+                            }
+                    }
+                    .contentShape(Rectangle())
             ) { reference in
                 let actualPixels = try pixels(actual)
                 let referencePixels = try pixels(reference)
@@ -281,6 +312,47 @@ struct PaneContextPopoverRedesignTests {
         }
     }
 
+    private func referenceRadioOptionRow(label: String, isSelected: Bool) -> some View {
+        HStack(alignment: .center, spacing: AppStyles.General.Spacing.loose) {
+            ZStack {
+                Circle()
+                    .stroke(
+                        isSelected
+                            ? AppStyles.General.Accent.primaryColor
+                            : Color.white.opacity(0.35),
+                        lineWidth: 1.5)
+                if isSelected {
+                    Circle()
+                        .fill(AppStyles.General.Accent.primaryColor)
+                        .frame(width: 6, height: 6)
+                }
+            }
+            .frame(width: 13, height: 13)
+            Text(label)
+                .font(.system(size: AppStyles.General.Typography.textSm))
+                .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.9))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, AppStyles.General.Spacing.loose)
+        .padding(.vertical, AppStyles.Components.PaneContext.compactInputVerticalPadding)
+        .background {
+            RoundedRectangle(cornerRadius: AppStyles.Components.PaneContext.formControlCornerRadius)
+                .fill(
+                    isSelected
+                        ? AppStyles.General.Accent.primaryColor.opacity(AppStyles.General.Fill.selected)
+                        : Color.black.opacity(AppStyles.Components.PaneContext.compactInputFillOpacity)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: AppStyles.Components.PaneContext.formControlCornerRadius)
+                        .stroke(
+                            isSelected
+                                ? AppStyles.General.Accent.primaryColor.opacity(0.65)
+                                : Color.white.opacity(AppStyles.General.Stroke.muted))
+                }
+        }
+    }
+
     private func literalMainChoiceForm(picker: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if picker {
@@ -290,18 +362,18 @@ struct PaneContextPopoverRedesignTests {
                     Text("Two").tag(String?.some("Two"))
                 }.labelsHidden().pickerStyle(.menu)
             } else {
-                Picker("Choose", selection: .constant(String?.some("One"))) {
-                    Text("One").fixedSize(horizontal: false, vertical: true).tag(String?.some("One"))
-                    Text("Two").fixedSize(horizontal: false, vertical: true).tag(String?.some("Two"))
-                }.labelsHidden().pickerStyle(.radioGroup)
+                VStack(alignment: .leading, spacing: AppStyles.General.Spacing.tight) {
+                    referenceRadioOptionRow(label: "One", isSelected: true)
+                    referenceRadioOptionRow(label: "Two", isSelected: false)
+                }
             }
             HStack(spacing: 6) {
                 Spacer(minLength: 0)
                 Text("Submit").font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(.sRGB, red: 29 / 255, green: 31 / 255, blue: 33 / 255))
+                    .foregroundStyle(AppStyles.General.Accent.committingControlForeground)
                     .padding(.horizontal, 10).padding(.vertical, 3).frame(minHeight: 24)
                     .background(
-                        RoundedRectangle(cornerRadius: 6).fill(Color(.sRGB, red: 64 / 255, green: 156 / 255, blue: 1)))
+                        RoundedRectangle(cornerRadius: 6).fill(AppStyles.General.Accent.committingControlFill))
             }
         }
         .font(.system(size: 12)).frame(maxWidth: .infinity, alignment: .leading)
@@ -385,14 +457,14 @@ struct PaneContextPopoverRedesignTests {
         case .alternative, .commit:
             Text("Action").font(.system(size: 12, weight: role == .commit ? .medium : .regular))
                 .foregroundStyle(
-                    role == .commit ? Color(.sRGB, red: 29 / 255, green: 31 / 255, blue: 33 / 255) : Color.primary
+                    role == .commit ? AppStyles.General.Accent.committingControlForeground : Color.primary
                 )
                 .padding(.horizontal, 10).padding(.vertical, 3).frame(minHeight: 24)
                 .background {
                     RoundedRectangle(cornerRadius: 6)
                         .fill(
                             role == .commit
-                                ? Color(.sRGB, red: 64 / 255, green: 156 / 255, blue: 1) : Color.clear
+                                ? AppStyles.General.Accent.committingControlFill : Color.clear
                         )
                         .overlay {
                             if role == .alternative {

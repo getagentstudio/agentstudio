@@ -15,6 +15,7 @@ package struct PaneContextMessageText: View {
         let octiconLoader: OcticonLoader
         let isDetailsSelected: Bool
         let showsBodyDetails: Bool
+        let showsAge: Bool
         let onDetails: @MainActor () -> Void
     }
     private enum Content {
@@ -36,13 +37,15 @@ package struct PaneContextMessageText: View {
     package init(
         value: PaneContextMessageTextValue, application: PaneContextMessageTextApplication? = nil,
         octiconLoader: OcticonLoader, isDetailsSelected: Bool = false, showsBodyDetails: Bool = true,
+        showsAge: Bool = true,
         onDetails: @escaping @MainActor () -> Void,
         onBodyGeometry: @escaping @MainActor (PaneContextTextBodyKey, PaneContextMessageBodyGeometry) -> Void
     ) {
         content = .prepared(
             .init(
                 value: value, application: application, octiconLoader: octiconLoader,
-                isDetailsSelected: isDetailsSelected, showsBodyDetails: showsBodyDetails, onDetails: onDetails))
+                isDetailsSelected: isDetailsSelected, showsBodyDetails: showsBodyDetails, showsAge: showsAge,
+                onDetails: onDetails))
         self.onBodyGeometry = onBodyGeometry
     }
 
@@ -93,13 +96,30 @@ package struct PaneContextMessageText: View {
             if let explanation {
                 Text(explanation).font(.system(size: AppStyles.General.Typography.textSm)).foregroundStyle(.secondary)
             }
-            Text(age.text).font(.system(size: AppStyles.General.Typography.textSm)).foregroundStyle(.secondary)
+            if showsAgeRow {
+                HStack(spacing: AppStyles.General.Spacing.tight) {
+                    Image(systemName: "clock")
+                        .font(.system(size: AppStyles.Components.PaneContext.metadataIconSize))
+                        .accessibilityHidden(true)
+                    Text(age.text)
+                        .font(.system(size: AppStyles.General.Typography.textXs))
+                        .monospacedDigit()
+                }
+                .foregroundStyle(.secondary)
+            }
         }
         .textSelection(.enabled)
         .fixedSize(horizontal: false, vertical: true)
         .background {
             AccessibilityLabelBridge(
                 identifier: identifier, label: accessibleText, role: .staticText, application: labelApplication)
+        }
+    }
+
+    private var showsAgeRow: Bool {
+        switch content {
+        case .plain: true
+        case .prepared(let text): text.showsAge
         }
     }
 
