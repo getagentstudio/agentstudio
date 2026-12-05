@@ -229,7 +229,8 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
         let extracted = extractCode(method: notice.method, summary: notice.commandSummary)
         let target = notice.target.map { targetLabels($0, targetPaneId: notice.targetPaneId) }
         let outcomeText = notice.entries.isEmpty ? nil : notice.entries.joined(separator: " · ")
-        let outcomeBadge = resolvedOutcomeBadge(notice.outcome, outcomeText: outcomeText)
+        let outcomeBadge = resolvedOutcomeBadge(
+            notice.outcome, grantedWindowDurationSeconds: notice.grantedWindowDurationSeconds)
         return ResolvedItem(
             id: notice.id, title: notice.title, outcome: notice.outcome, outcomeBadge: outcomeBadge,
             caller: notice.caller,
@@ -249,16 +250,15 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
         return ("5m", "5-min")
     }
 
-    private static func resolvedOutcomeBadge(_ outcome: SidebarActionNotice.Outcome, outcomeText: String?) -> String {
+    private static func resolvedOutcomeBadge(
+        _ outcome: SidebarActionNotice.Outcome, grantedWindowDurationSeconds: Int?
+    ) -> String {
         switch outcome {
         case .approved:
-            if let outcomeText {
-                if outcomeText.localizedCaseInsensitiveContains("1 hour") { return "Allowed · 1h" }
-                if outcomeText.localizedCaseInsensitiveContains("30 min") { return "Allowed · 30m" }
-                if outcomeText.localizedCaseInsensitiveContains("15 min") { return "Allowed · 15m" }
-                if outcomeText.localizedCaseInsensitiveContains("5 min") { return "Allowed · 5m" }
-            }
-            return "Allowed"
+            guard let seconds = grantedWindowDurationSeconds, seconds > 0 else { return "Allowed" }
+            if seconds.isMultiple(of: 3600) { return "Allowed · \(seconds / 3600)h" }
+            if seconds.isMultiple(of: 60) { return "Allowed · \(seconds / 60)m" }
+            return "Allowed · \(seconds)s"
         case .denied: return "Denied"
         case .failed: return "Failed"
         case .cancelled: return "Cancelled"

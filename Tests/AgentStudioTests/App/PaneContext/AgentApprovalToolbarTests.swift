@@ -117,7 +117,7 @@ struct AgentApprovalToolbarTests {
             id: UUIDv7.generate(), correlationId: UUIDv7.generate(), title: "Send terminal input",
             entries: ["Allowed for 5 minutes (workspace)", "Action completed"], createdAt: now,
             outcome: .approved, caller: "Claimed codex · pid 87465", target: "Pane /tmp/a/b/watch-fixture/claude",
-            targetPaneId: paneId)
+            targetPaneId: paneId, grantedWindowDurationSeconds: 300)
         let deniedNotice = SidebarActionNotice(
             id: UUIDv7.generate(), correlationId: UUIDv7.generate(), title: "Send terminal input",
             entries: ["Denied", "Approval denied"], createdAt: now,
@@ -465,7 +465,7 @@ struct AgentApprovalToolbarTests {
         let hourNotice = SidebarActionNotice(
             id: UUIDv7.generate(), correlationId: UUIDv7.generate(), title: "Send terminal input",
             entries: ["Allowed for 1 hour (workspace)", "Action completed"], createdAt: now,
-            outcome: .approved)
+            outcome: .approved, grantedWindowDurationSeconds: 3600)
         let preparedGrantModel = await model(grants: [hourGrant], notices: [hourNotice])
         #expect(preparedGrantModel.badge == "1h")
         #expect(preparedGrantModel.grants.first?.title == "1-hr grant · Workspace: Build Logs")

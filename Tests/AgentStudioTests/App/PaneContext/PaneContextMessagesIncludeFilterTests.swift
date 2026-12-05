@@ -11,15 +11,15 @@ import Testing
 @MainActor
 @Suite("Messages include filters and opening geometry", .serialized)
 struct PaneContextMessagesIncludeFilterTests {
-    @Test("A normal opening includes all four types with compact counts and named accessibility")
+    @Test("A normal opening includes all five groups with compact counts and named accessibility")
     func normalOpeningIncludesEveryType() async throws {
         try await withScene { scene in
-            #expect(scene.host.interactions.selectedFilter == 15)
+            #expect(scene.host.interactions.selectedFilter == 31)
             let controls = PaneContextPopoverControlProjection.controls().filters
-            let labels = ["Needs you, 2", "Failed, 0", "Done, 0", "Info, 1"]
-            let counts = ["2", "0", "0", "1"]
+            let labels = ["Needs you, 2", "Failed, 0", "Done, 0", "Info, 1", "Resolved, 0"]
+            let counts = ["2", "0", "0", "1", "0"]
             let model = try messages(scene)
-            for index in 0..<4 {
+            for index in 0..<5 {
                 let chip = try #require(
                     scene.host.native.find(controls[index + 1].identifier) as? any NSAccessibilityProtocol)
                 #expect(chip.isAccessibilitySelected())
@@ -32,16 +32,16 @@ struct PaneContextMessagesIncludeFilterTests {
     @Test("A real chip press excludes and restores exactly its type")
     func chipPressExcludesAndRestoresItsType() async throws {
         try await withScene { scene in
-            try await scene.filter(15)
+            try await scene.filter(31)
             let needsYou = PaneContextPopoverControlProjection.controls().filters[1].identifier
             try scene.host.native.press(needsYou)
             try await scene.host.bodyLayoutsPrepared()
-            #expect(scene.host.interactions.selectedFilter == 14)
+            #expect(scene.host.interactions.selectedFilter == 30)
             #expect(scene.host.native.find("pane-context.group.needsYou") == nil)
             #expect(scene.host.native.find("pane-context.group.info") != nil)
             try scene.host.native.press(needsYou)
             try await scene.host.bodyLayoutsPrepared()
-            #expect(scene.host.interactions.selectedFilter == 15)
+            #expect(scene.host.interactions.selectedFilter == 31)
             #expect(scene.host.native.find("pane-context.group.needsYou") != nil)
             #expect(scene.host.native.find("pane-context.group.info") != nil)
         }
@@ -65,23 +65,23 @@ struct PaneContextMessagesIncludeFilterTests {
     @Test("An opening keeps its outer and header heights and each chip frame across all memberships")
     func filteringKeepsOpeningAndChipGeometry() async throws {
         try await withScene { scene in
-            try await scene.filter(15)
+            try await scene.filter(31)
             let panel = try view(scene, "pane-context.popover-panel")
             let header = try view(scene, "pane-context.messages-header")
             let height = panel.bounds.height
             let headerHeight = header.bounds.height
             let controls = PaneContextPopoverControlProjection.controls().filters
-            let initialFrames = try (1...4).map { index in
+            let initialFrames = try (1...5).map { index in
                 try view(scene, controls[index].identifier).convert(
                     view(scene, controls[index].identifier).bounds, to: panel)
             }
             try #require(height > 0)
-            for selection in [1, 8, 9, 0, 4, 15] {
+            for selection in [1, 8, 9, 0, 4, 16, 31] {
                 try await scene.filter(selection)
                 scene.host.native.layout()
                 #expect(panel.bounds.height == height, "The opening height changed for membership \(selection)")
                 #expect(header.bounds.height == headerHeight)
-                let frames = try (1...4).map { index in
+                let frames = try (1...5).map { index in
                     try view(scene, controls[index].identifier).convert(
                         view(scene, controls[index].identifier).bounds, to: panel)
                 }
@@ -90,8 +90,8 @@ struct PaneContextMessagesIncludeFilterTests {
         }
     }
 
-    @Test("Resolved items follow original type without changing their own section or live counts")
-    func resolvedItemsFollowOriginalTypeMembership() async throws {
+    @Test("Resolved items use an independent membership without changing live counts")
+    func resolvedItemsHaveIndependentMembership() async throws {
         let pane = PaneId.generateUUIDv7()
         let settledAsk = try PaneContextPopoverShapingTests.message(
             paneId: pane,
@@ -101,19 +101,23 @@ struct PaneContextMessagesIncludeFilterTests {
         let shape = await PaneContextPopoverShaping.shape(
             PaneContextPopoverShapingTests.detail(paneId: pane, messages: [settledAsk, withdrawnInfo]),
             sourceTitles: [:], counts: .zero, now: .distantPast)
-        let all = shape.messages.filters[15].groups
+        let all = shape.messages.filters[31].groups
         #expect(all.map(\.kind) == [.resolved])
         #expect(
             Set(all.flatMap(\.items).map(\.id)) == [
                 .message(.init(sourcePaneId: pane.uuid, messageId: settledAsk.id.uuid)),
                 .message(.init(sourcePaneId: pane.uuid, messageId: withdrawnInfo.id.uuid)),
             ])
-        let withoutNeedsYou = shape.messages.filters[14].groups
-        #expect(withoutNeedsYou.map(\.kind) == [.resolved])
-        #expect(
-            withoutNeedsYou.flatMap(\.items).map(\.id) == [
-                .message(.init(sourcePaneId: pane.uuid, messageId: withdrawnInfo.id.uuid))
-            ])
+        let history = shape.messages.filters[16].groups
+        #expect(history == all)
+        #expect(history.first?.header == .resolved(count: 2))
+        #expect(shape.messages.resolvedCount == 2)
+        #expect(shape.messages.unreadCount == 0)
+        #expect(shape.messages.filters[15].groups.isEmpty)
+        #expect(shape.messages.filters[1].groups.isEmpty)
+        #expect(shape.messages.filters[8].groups.isEmpty)
+        #expect(shape.messages.filters[16].control.label == "2")
+        #expect(shape.messages.filters[16].control.accessibilityLabel == "Resolved, 2")
         #expect(shape.messages.filters[0].groups.isEmpty)
         #expect(shape.messages.filters[0].noLoadedContent?.label == "Select at least one filter")
         #expect(shape.messages.filters[1].control.label == "0")
@@ -122,7 +126,7 @@ struct PaneContextMessagesIncludeFilterTests {
     enum ResolvedReplacementPath: Sendable, CaseIterable { case ageRefresh, bodyPreparation, detailProjection }
 
     @Test(
-        "Prepared Resolved selections retain original kinds through every real replacement path",
+        "Prepared Resolved selections retain independent membership through every real replacement path",
         arguments: ResolvedReplacementPath.allCases)
     func resolvedMembershipSurvivesPreparation(path: ResolvedReplacementPath) async throws {
         let pane = PaneId.generateUUIDv7()
@@ -151,13 +155,12 @@ struct PaneContextMessagesIncludeFilterTests {
         let identities = originals.map {
             MessagesListItemModel.ItemIdentity.message(.init(sourcePaneId: pane.uuid, messageId: $0.id.uuid))
         }
-        let memberships = [1, 8, 2]
         #expect(model.groups.map(\.kind) == [.resolved])
         #expect(model.groups.flatMap(\.items).map(\.id) == identities)
         #expect(model.unreadCount == 0)
-        for mask in 0..<16 {
+        for mask in 0..<32 {
             let selected = try #require(model.filters.first { $0.id == mask })
-            let expected = identities.enumerated().compactMap { mask & memberships[$0.offset] != 0 ? $0.element : nil }
+            let expected = mask & 16 != 0 ? identities : []
             #expect(selected.groups.flatMap(\.items).map(\.id) == expected, "\(path), include mask \(mask)")
             #expect(selected.groups.map(\.kind) == (expected.isEmpty ? [] : [.resolved]))
             #expect(selected.isEnabled, "Zero live counts must remain clickable")
@@ -171,7 +174,8 @@ struct PaneContextMessagesIncludeFilterTests {
                     })
             }
         }
-        #expect(MessagesFilterModel.chipMemberships.map { model.filters[$0].control.label } == ["0", "0", "0", "0"])
+        #expect(
+            MessagesFilterModel.chipMemberships.map { model.filters[$0].control.label } == ["0", "0", "0", "0", "3"])
         #expect(model.filters[0].noLoadedContent?.label == "Select at least one filter")
     }
 
@@ -352,7 +356,7 @@ struct PaneContextMessagesIncludeFilterTests {
             let panel = try view(scene, "pane-context.popover-panel")
             let height = panel.bounds.height
             #expect(scene.host.interactions.selectedFilter == (kind == .needsYou ? 1 : 8))
-            for selection in [15, 0, 4, 9] {
+            for selection in [31, 0, 4, 9, 16] {
                 try await scene.filter(selection)
                 scene.host.native.layout()
                 #expect(panel.bounds.height == height, "A typed opening cannot adopt another filter's content height")

@@ -37,7 +37,7 @@ struct PaneContextSessionsBridgeTests {
         }
     }
 
-    @Test("real session end keeps nonblocking asks answerable and attention active while unconfirming prior answers")
+    @Test("real session end reports Ended while keeping nonblocking asks actionable and unconfirming prior answers")
     func sessionEndPreservesOpenAskAndReceipt() async throws {
         try await withPaneContextSessionsBridge { fixture in
             let binding = try await fixture.bindConversation("first")
@@ -78,7 +78,8 @@ struct PaneContextSessionsBridgeTests {
                     == .ask(
                         .question, .freeText(placeholder: nil), .nonBlocking,
                         .answered(by: .localUser, value: .text("prior"), receipt: .unconfirmed)))
-            #expect(statusWithAsk?.status == .needsYou(.question))
+            #expect(statusWithAsk?.status == .idle(.ended))
+            #expect(await fixture.service.readDisplay(paneId: fixture.paneId)?.own.kinds.needsYou == 1)
 
             let lateAnswer = await fixture.service.answer(
                 .init(messageId: openAsk.messageId, paneId: fixture.paneId, by: .localUser, value: .text("still valid"))
@@ -88,6 +89,7 @@ struct PaneContextSessionsBridgeTests {
             #expect(lateAnswer == .answered)
             #expect(recorded == .answered(.text("still valid")))
             #expect(statusAfterAnswer?.status == .idle(.ended))
+            #expect(await fixture.service.readDisplay(paneId: fixture.paneId)?.own.kinds.needsYou == 0)
             let lateDetail = try await fixture.detail()
             #expect(
                 lateDetail.messages.first { $0.id == openAsk.messageId }?.shape
@@ -97,6 +99,91 @@ struct PaneContextSessionsBridgeTests {
             try await acknowledgeAnswer(openAsk.messageId, writer: writer, fixture: fixture)
             let acknowledgedDetail = try await fixture.detail()
             #expect(acknowledgedDetail.messages == lateDetail.messages)
+        }
+    }
+
+    @Test(
+        "startup repairs the interrupted receipt callback using the actual persisted Sessions binding",
+        arguments: [false, true])
+    func restartAfterBindingCommit(replaced: Bool) async throws {
+        try await withPaneContextSessionsBridge { fixture in
+            let binding = try await fixture.bindConversation("first")
+            let writer = try fixture.sender(binding)
+            let pending = fixture.ask(writer: writer, reason: .question)
+            let unanswered = fixture.ask(writer: writer, reason: .question)
+            try #require(await fixture.service.send(pending) == .created(pending.messageId))
+            try #require(await fixture.service.send(unanswered) == .created(unanswered.messageId))
+            try #require(
+                await fixture.service.answer(
+                    .init(messageId: pending.messageId, paneId: fixture.paneId, by: .localUser, value: .text("old")))
+                    == .answered)
+            let before = try await fixture.detail()
+            try #require(
+                before.messages.first { $0.id == pending.messageId }?.shape
+                    == .ask(
+                        .question, .freeText(placeholder: nil), .nonBlocking,
+                        .answered(by: .localUser, value: .text("old"), receipt: .notYetConfirmed)))
+
+            // Commit Sessions persistence without its delivery callback, as if interrupted at that boundary.
+            let repository = fixture.makeRepository()
+            _ = try #require(await repository.endLiveBinding(expectedBinding: binding, endedAt: fixture.time.now))
+            var replacementAsk: PaneMessageSendRequest?
+            if replaced {
+                let replacement = try await repository.applyHook(
+                    .init(
+                        paneId: fixture.paneId.uuid, providerIdentifier: fixture.provider.identifier,
+                        providerVersion: fixture.provider.version, sessionId: "replacement",
+                        eventName: .sessionStart, turnId: nil, signal: .sessionStart,
+                        recordId: UUIDv7.generate(), admittedAt: fixture.time.now, chain: TestMainAgentChain.observation
+                    ),
+                    eligibility: .eligible)
+                let committed: SessionsHookCommit?
+                if case .committed(let value) = replacement { committed = value } else { committed = nil }
+                let replacementBinding = try #require(committed, "Expected replacement to commit, got \(replacement)")
+                    .binding
+                let liveAsk = fixture.ask(writer: try fixture.sender(replacementBinding), reason: .question)
+                try #require(await fixture.service.send(liveAsk) == .created(liveAsk.messageId))
+                try #require(
+                    await fixture.service.answer(
+                        .init(messageId: liveAsk.messageId, paneId: fixture.paneId, by: .localUser, value: .text("new"))
+                    )
+                        == .answered)
+                replacementAsk = liveAsk
+            }
+            await fixture.service.stop()
+            await fixture.ingestion.finish()
+
+            let restartedService = fixture.makeService()
+            let restartedIngestion = fixture.makeIngestion()
+            fixture.bridge.connect(service: restartedService, ingestion: restartedIngestion)
+            do {
+                let read = await restartedService.readDetail(.init(paneId: fixture.paneId, page: .first))
+                guard case .detail(let detail) = read else {
+                    Issue.record("Expected real restarted detail, got \(read)")
+                    await restartedService.stop()
+                    await restartedIngestion.finish()
+                    return
+                }
+                #expect(
+                    detail.messages.first { $0.id == pending.messageId }?.shape
+                        == .ask(
+                            .question, .freeText(placeholder: nil), .nonBlocking,
+                            .answered(by: .localUser, value: .text("old"), receipt: .unconfirmed)))
+                #expect(
+                    detail.messages.first { $0.id == unanswered.messageId }?.shape
+                        == .ask(.question, .freeText(placeholder: nil), .nonBlocking, .open))
+                if let replacementAsk {
+                    #expect(
+                        detail.messages.first { $0.id == replacementAsk.messageId }?.shape
+                            == .ask(
+                                .question, .freeText(placeholder: nil), .nonBlocking,
+                                .answered(by: .localUser, value: .text("new"), receipt: .notYetConfirmed)))
+                }
+                #expect(detail.ownSession?.status == (replaced ? .unknown : .idle(.ended)))
+                #expect(await restartedService.readDisplay(paneId: fixture.paneId)?.own.kinds.needsYou == 1)
+                await restartedService.stop()
+                await restartedIngestion.finish()
+            }
         }
     }
 

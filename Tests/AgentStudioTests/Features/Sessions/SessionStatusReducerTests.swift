@@ -28,7 +28,7 @@ struct SessionStatusReducerTests {
         #expect(untouched.status == .unknown)
     }
 
-    @Test("ask reasons outrank every hook state and follow approval > question > blocked")
+    @Test("ask reasons outrank live turn states and follow approval > question > blocked")
     func askPrecedenceTable() {
         let summaries: [(OpenAskSummary, AgentSessionStatus)] = [
             (.init(sequence: 1, approval: 1, question: 1, blocked: 1), .needsYou(.approval)),
@@ -37,8 +37,7 @@ struct SessionStatusReducerTests {
         ]
         let hooks: [SessionStatusInput] = [
             .userPromptSubmit, .stop, .interrupt,
-            .stopFailure(.init(category: "authentication_failed")), .sessionEnd,
-            .bindingReplaced(by: UUIDv7.generate()),
+            .stopFailure(.init(category: "authentication_failed")),
         ]
         for (summary, expected) in summaries {
             for hook in hooks {
@@ -168,20 +167,32 @@ struct SessionStatusReducerTests {
         #expect(fixture.state.providerPrompts.isEmpty)
     }
 
-    @Test("end and replacement override working, failed and done while keeping own asks")
+    @Test("end and replacement report Ended while preserving every outstanding ask reason")
     func endAndReplacementTable() {
         let turns: [SessionStatusInput] = [.toolActivity, .stopFailure(.init(category: "failed")), .stop]
         let endings: [SessionStatusInput] = [.sessionEnd, .bindingReplaced(by: UUIDv7.generate())]
+        let summaries: [OpenAskSummary] = [
+            .init(sequence: 1, approval: 0, question: 0, blocked: 0),
+            .init(sequence: 1, approval: 1, question: 1, blocked: 1),
+            .init(sequence: 1, approval: 0, question: 1, blocked: 1),
+            .init(sequence: 1, approval: 0, question: 0, blocked: 1),
+        ]
         for turn in turns {
             for ending in endings {
-                for hasAsk in [false, true] {
+                for summary in summaries {
                     var fixture = StatusReducerFixture()
                     fixture.send(turn)
                     fixture.send(.permission(toolName: "Bash", questions: nil))
-                    if hasAsk { fixture.send(.openAsks(.init(sequence: 1, approval: 0, question: 0, blocked: 1))) }
+                    fixture.send(.openAsks(summary))
                     fixture.send(ending)
                     #expect(fixture.state.providerPrompts.isEmpty)
-                    #expect(fixture.status == (hasAsk ? .needsYou(.blocked) : .idle(.ended)))
+                    #expect(fixture.state.openAsks == summary)
+                    #expect(fixture.status == .idle(.ended))
+
+                    let delayed = OpenAskSummary(sequence: 2, approval: 1, question: 1, blocked: 1)
+                    fixture.send(.openAsks(delayed))
+                    #expect(fixture.state.openAsks == delayed)
+                    #expect(fixture.status == .idle(.ended))
                 }
             }
         }
@@ -197,7 +208,9 @@ struct SessionStatusReducerTests {
         fresh.send(.sessionStart(generation: generation))
         #expect(fresh.state.binding == .bound(generation))
         #expect(fresh.status == .unknown)
-        #expect(old.status == .needsYou(.approval))
+        #expect(old.status == .idle(.ended))
+        #expect(old.state.openAsks.approval == 1)
+        #expect(fresh.state.openAsks.approval == 0)
     }
 
     @Test("stale and equal ask sequences cannot resurrect resolved NEEDS YOU")

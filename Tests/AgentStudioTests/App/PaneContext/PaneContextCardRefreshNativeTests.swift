@@ -88,7 +88,7 @@ struct PaneContextCardRefreshNativeTests {
         let opening = try mounted.native.presentationDecisions.opening(for: try #require(producer.press))
         try await mounted.completeOpening(producer)
         try await mounted.rendered()
-        try expectNativeFilters(mounted, selection: 15)
+        try expectNativeFilters(mounted, selection: 31)
         #expect(mounted.native.find("pane-context.group.failed") != nil)
         #expect(mounted.native.find("pane-context.group.needsYou") != nil)
         #expect(mounted.value?.shape?.messagesTarget == .top)
@@ -161,7 +161,7 @@ struct PaneContextCardRefreshNativeTests {
         }
     }
     private func expectNativeFilters(_ mounted: PaneContextPreparedNativeHost, selection: Int) throws {
-        for (index, membership) in [1, 2, 4, 8].enumerated() {
+        for (index, membership) in [1, 2, 4, 8, 16].enumerated() {
             let filter = try #require(
                 mounted.native.find(PaneContextPopoverControlProjection.controls().filters[index + 1].identifier)
                     as? any NSAccessibilityProtocol)

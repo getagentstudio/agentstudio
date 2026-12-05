@@ -561,14 +561,9 @@ struct AgentApprovalToolbarControl: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .trailing, spacing: AppStyles.General.Spacing.tight) {
-                    Text(item.outcomeBadge)
-                        .font(.system(size: AppStyles.General.Typography.textXs, weight: .medium))
-                        .foregroundStyle(resolvedBadgeForeground(for: item.outcome))
-                        .padding(.horizontal, AppStyles.General.Spacing.standard)
-                        .padding(.vertical, AppStyles.General.Spacing.tight / 2)
-                        .background {
-                            Capsule().fill(Color.white.opacity(AppStyles.General.Fill.muted))
-                        }
+                    PaneContextOutcomeBadge(
+                        item.outcomeBadge, style: glyph.style,
+                        accessibilityIdentifier: "agent-approvals.outcome-badge." + item.id.uuidString)
                     metadataItem(MetadataSymbol.age, compactAge(item.id))
                         .font(.system(size: AppStyles.General.Typography.textXs))
                         .foregroundStyle(.secondary)
@@ -577,14 +572,6 @@ struct AgentApprovalToolbarControl: View {
                 .fixedSize()
             }
             .font(.system(size: AppStyles.General.Typography.textSm))
-        }
-    }
-
-    private func resolvedBadgeForeground(for outcome: SidebarActionNotice.Outcome) -> Color {
-        switch outcome {
-        case .approved: AppStyles.Shell.Sidebar.chipSuccessColor
-        case .denied, .failed: AppStyles.Shell.Sidebar.chipDangerColor
-        case .cancelled, .revoked, .other: .secondary
         }
     }
 

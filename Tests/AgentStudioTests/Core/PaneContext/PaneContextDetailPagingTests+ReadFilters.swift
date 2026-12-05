@@ -31,6 +31,7 @@ extension PaneContextDetailPagingTests {
             _ = try #require(before.agentLine)
             let initialMessageIds = Set(before.messages.map { $0.id })
             #expect(initialMessageIds == [ask.messageId, live.messageId])
+            #expect(before.resolvedCountsBySource == [fixture.paneId: 1])
 
             // Change only wall time; the controlled scheduler has not fired.
             fixture.time.shiftWallTime(by: lifetime)
@@ -47,6 +48,7 @@ extension PaneContextDetailPagingTests {
             #expect(filtered.agentLine == before.agentLine)
             let filteredMessageIds = filtered.messages.map { $0.id }
             #expect(filteredMessageIds == [live.messageId])
+            #expect(filtered.resolvedCountsBySource.isEmpty)
             #expect(filtered.revision.value > before.revision.value)
             let storedAfterRead = try await readFilterStorageFacts(fixture)
             #expect(storedAfterRead.revision == storedBefore.revision)
@@ -110,6 +112,7 @@ extension PaneContextDetailPagingTests {
             let expectedMessageIds = Set(ids.suffix(20))
             #expect(noMutations)
             #expect(returnedMessageIds == expectedMessageIds)
+            #expect(detail.resolvedCountsBySource == [fixture.paneId: 20])
             let beforeSweep = try await readFilterStorageFacts(fixture)
             #expect(beforeSweep.hiddenCount == 0)
             await service.deadlineReached()
@@ -117,6 +120,7 @@ extension PaneContextDetailPagingTests {
             #expect(afterSweep.hiddenCount == 5)
             let maintained = try await fixture.detail(service)
             #expect(maintained.messages == detail.messages)
+            #expect(maintained.resolvedCountsBySource == detail.resolvedCountsBySource)
             #expect(maintained.revision.value >= detail.revision.value)
         }
     }

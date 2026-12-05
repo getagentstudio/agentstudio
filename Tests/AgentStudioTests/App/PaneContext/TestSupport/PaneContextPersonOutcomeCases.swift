@@ -5,10 +5,10 @@ import Foundation
 enum PaneContextPersonOutcomeCases {
     struct AnswerCase: Sendable {
         let result: AnswerAskResult
-        let shown: String
+        let shown: String?
     }
     static let answerCases: [AnswerCase] = [
-        .init(result: .answered, shown: "Answered"),
+        .init(result: .answered, shown: nil),
         .init(result: .refused(.alreadyAnswered), shown: "Already answered"),
         .init(result: .refused(.handedBack), shown: "Handed back"),
         .init(result: .refused(.dismissed), shown: "Dismissed"),

@@ -31,7 +31,7 @@ extension PaneContextUIRoundFramesTests {
     @MainActor @Observable
     final class CombinedInputs {
         var model: MessagesPopoverModel
-        var selection = 15
+        var selection = 31
         var details: PaneContextMessageTextValue?
         var feedback: String?
         @ObservationIgnored var geometry: [PaneContextTextBodyKey: PaneContextMessageBodyGeometry] = [:]
@@ -49,6 +49,7 @@ extension PaneContextUIRoundFramesTests {
                 location: .pane, feedback: inputs.feedback, width: width, height: .contentSized(maximumHeight: 480),
                 actions: .init(
                     answer: { _, _, _ in }, dismiss: { _, _ in }, dismissAllNotices: {},
+                    clearResolved: { _, _ in }, clearAllResolved: {},
                     runAction: { _, _, _ in }, goToPane: { _ in }, moreMessages: { _ in }, moreSources: { _ in },
                     dismissPopover: {}, captureBodyGeometry: { inputs.geometry[$0] = $1 }),
                 interactions: .init(
@@ -162,7 +163,7 @@ extension PaneContextUIRoundFramesTests {
             try applyLocalView(panel)
             let openingHeight = panel.bounds.height
             let filters = PaneContextPopoverControlProjection.controls().filters
-            for (index, membership) in [1, 2, 4, 8].enumerated() where (15 ^ frame.membership) & membership != 0 {
+            for (index, membership) in [1, 2, 4, 8, 16].enumerated() where (31 ^ frame.membership) & membership != 0 {
                 try native.press(filters[index + 1].identifier)
             }
             native.layout()
@@ -188,9 +189,9 @@ extension PaneContextUIRoundFramesTests {
         case .filterOne: selection = 2
         case .filterTwo: selection = 9
         case .filterEmpty: selection = 12
-        default: selection = 15
+        default: selection = 31
         }
-        for (index, membership) in [1, 2, 4, 8].enumerated() where (15 ^ selection) & membership != 0 {
+        for (index, membership) in [1, 2, 4, 8, 16].enumerated() where (31 ^ selection) & membership != 0 {
             try native.press(controls[index + 1].identifier)
         }
     }

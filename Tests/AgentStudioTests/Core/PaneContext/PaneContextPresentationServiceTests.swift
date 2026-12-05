@@ -136,8 +136,11 @@ struct PaneContextPresentationServiceTests {
                 await fixture.service.withdraw(
                     messageId: reply.messageId, paneId: storage.paneId, writer: storage.sender) == .withdrawn)
             let after = try await fixture.display()
-            #expect(after.own == .zero)
-            #expect(after.includingDrawers == .zero)
+            #expect(after.own.kinds == .zero)
+            #expect(after.includingDrawers.kinds == .zero)
+            #expect(after.own.resolved == 3)
+            #expect(after.includingDrawers.resolved == 3)
+            #expect(after.own.oldestOpenAsk == nil)
             #expect(after.revision.value > before.revision.value)
             #expect(await fixture.latestPublished(storage.paneId) == .set(after))
         }

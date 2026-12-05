@@ -14,6 +14,7 @@ struct PaneContextPopoverInteractionIndex: Sendable {
         let body: String
         let explanation: String?
         let content: Content
+        let isResolvedHistory: Bool
     }
     struct Entry: Sendable, Equatable {
         let signature: Signature
@@ -27,10 +28,12 @@ struct PaneContextPopoverInteractionIndex: Sendable {
     let entries: [MessageRowModel.Key: Entry]
     let versions: [MessageRowModel.Key: UUID]
     let noticeVersions: [MessageRowModel.Key: UUID]
+    let resolvedHistoryVersions: [MessageRowModel.Key: UUID]
     let providerEntries: [PaneContextTextBodyKey: ProviderEntry]
     let providerVersions: [PaneContextTextBodyKey: UUID]
     static let empty = Self(
-        entries: [:], versions: [:], noticeVersions: [:], providerEntries: [:], providerVersions: [:])
+        entries: [:], versions: [:], noticeVersions: [:], resolvedHistoryVersions: [:],
+        providerEntries: [:], providerVersions: [:])
 
     nonisolated static func prepare(
         _ snapshot: PaneContextPopoverSnapshot, baseline: Self,
@@ -79,7 +82,7 @@ struct PaneContextPopoverInteractionIndex: Sendable {
         for message in observed {
             let key = MessageRowModel.Key(sourcePaneId: message.sourcePaneId.uuid, messageId: message.id.uuid)
             guard scope?.contains(key.sourcePaneId) != false else { continue }
-            guard PaneContextPresentationRules.messageGroup(for: message) != nil else {
+            guard let group = PaneContextPresentationRules.messageGroup(for: message) else {
                 entries.removeValue(forKey: key)
                 continue
             }
@@ -89,7 +92,8 @@ struct PaneContextPopoverInteractionIndex: Sendable {
             case .ask(let reason, let form, _, let state): content = .ask(reason, form, live: state == .open)
             }
             let signature = Signature(
-                sender: message.sender, body: message.body, explanation: message.why, content: content)
+                sender: message.sender, body: message.body, explanation: message.why, content: content,
+                isResolvedHistory: group == .resolved)
             if entries[key]?.signature != signature {
                 entries[key] = .init(signature: signature, version: UUIDv7.generate())
             }
@@ -100,6 +104,9 @@ struct PaneContextPopoverInteractionIndex: Sendable {
             entries: entries, versions: entries.mapValues(\.version),
             noticeVersions: entries.compactMapValues { entry in
                 if case .notice = entry.signature.content { entry.version } else { nil }
+            },
+            resolvedHistoryVersions: entries.compactMapValues { entry in
+                entry.signature.isResolvedHistory ? entry.version : nil
             }, providerEntries: providerEntries, providerVersions: providerEntries.mapValues(\.version))
     }
 }

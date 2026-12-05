@@ -15,10 +15,12 @@ enum PaneContextPopoverControlProjection {
                 control(
                     .filterPaneMessageKind($0),
                     identifier: "pane-context.filter." + ($0.map { String(describing: $0) } ?? "all"))
-            },
+            } + [control(.filterResolvedPaneMessages(count: 0), identifier: "pane-context.filter.resolved")],
             submit: control(.submitPaneMessageAnswer, identifier: "pane-context.submit"),
             dismiss: control(.dismissPaneMessage, identifier: "pane-context.dismiss"),
             dismissAllNotices: compactControl(.dismissAllPaneNotices, identifier: "pane-context.dismiss-all-notices"),
+            clearResolved: control(.clearResolvedPaneMessage, identifier: "pane-context.clear-resolved"),
+            clearAllResolved: control(.clearAllResolvedPaneMessages, identifier: "pane-context.clear-all-resolved"),
             goToPane: compactControl(.goToMessagePane, identifier: "pane-context.go-to-pane"),
             openFile: control(.openPaneMessageFile, identifier: "pane-context.open-file"),
             openPullRequest: control(.openPaneMessagePullRequest, identifier: "pane-context.open-pull-request"),

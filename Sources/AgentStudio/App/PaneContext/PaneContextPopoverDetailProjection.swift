@@ -88,14 +88,18 @@ enum PaneContextPopoverDetailProjection {
     {
         let owner = snapshot.capture.sources[snapshot.identity.key.paneId]
         let display = owner?.display
-        let counts =
-            snapshot.demand.includingDrawers && owner?.structuralFacts?.isDrawerChild != true
-            ? display?.includingDrawers.kinds : display?.own.kinds
+        let includingDrawers = snapshot.demand.includingDrawers && owner?.structuralFacts?.isDrawerChild != true
+        let counts = includingDrawers ? display?.includingDrawers.kinds : display?.own.kinds
+        let resolvedCount =
+            includingDrawers
+            ? detail.resolvedCountsBySource.values.reduce(0, +)
+            : detail.resolvedCountsBySource[detail.paneId, default: 0]
         let titles = snapshot.capture.sources.compactMapValues { $0.display?.agentTitle ?? $0.title }
         let target: PaneContextMessagesTarget
         if case .messages(let requested) = snapshot.demand.content { target = requested } else { target = .top }
         return PaneContextPopoverShapingKernel.shape(
-            detail, sourceTitles: titles, counts: counts ?? .zero, messagesTarget: target, now: snapshot.wallNow)
+            detail, sourceTitles: titles, counts: counts ?? .zero, resolvedCount: resolvedCount,
+            messagesTarget: target, now: snapshot.wallNow)
     }
 
     private nonisolated static func toolbar(

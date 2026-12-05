@@ -13,7 +13,7 @@ import Testing
 @Suite("Centered Messages empty states", .serialized)
 struct PaneContextMessagesEmptyStateTests {
     enum EmptyState: String, CaseIterable {
-        case allOff, nothingMatches, needsYou, failed, done, info, general
+        case allOff, nothingMatches, needsYou, failed, done, info, resolved, general
         var selection: Int {
             switch self {
             case .allOff: 0
@@ -22,7 +22,8 @@ struct PaneContextMessagesEmptyStateTests {
             case .failed: 2
             case .done: 4
             case .info: 8
-            case .general: 15
+            case .resolved: 16
+            case .general: 31
             }
         }
     }
@@ -62,7 +63,7 @@ struct PaneContextMessagesEmptyStateTests {
                 inputs.model = await shape(state == .nothingMatches ? .filterEmpty : nil, pane: pane).messages
             }
             let filters = PaneContextPopoverControlProjection.controls().filters
-            for (index, membership) in [1, 2, 4, 8].enumerated() where (15 ^ state.selection) & membership != 0 {
+            for (index, membership) in [1, 2, 4, 8, 16].enumerated() where (31 ^ state.selection) & membership != 0 {
                 try native.press(filters[index + 1].identifier)
             }
             native.layout()

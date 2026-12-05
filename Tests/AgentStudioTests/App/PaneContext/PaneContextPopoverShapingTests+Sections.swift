@@ -40,7 +40,9 @@ extension PaneContextPopoverShapingTests {
             }
             #expect(chip == .init(kind: .done, count: unreadDone))
         }
-        #expect(shape.messages.groups.dropFirst().allSatisfy { $0.header == .plain })
+        #expect(shape.messages.groups[1].header == .plain)
+        #expect(shape.messages.groups[2].header == .resolved(count: 1))
+        #expect(shape.messages.resolvedCount == 1)
         #expect(Self.rows(shape).filter { $0.isDimmed }.count == 3)
         #expect(shape.messages.pages.count == (unreadDone > 1 ? 1 : 0))
         #expect(shape.messages.unreadCount == unreadDone)

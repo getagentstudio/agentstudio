@@ -38,10 +38,12 @@ enum PaneContextPopoverShapingKernel {
     nonisolated static func shape(
         _ detail: PaneContextDetail,
         sourceTitles: [PaneId: String], counts: PaneMessageKindCounts,
-        messagesTarget: PaneContextMessagesTarget = .top, now: Date
+        resolvedCount: Int? = nil, messagesTarget: PaneContextMessagesTarget = .top, now: Date
     ) -> PaneContextPopoverShape {
         let messages = messages(
-            detail: detail, counts: counts, scopedSummaries: detail.scopedSessions, titles: sourceTitles, now: now)
+            detail: detail, counts: counts,
+            resolvedCount: resolvedCount ?? detail.resolvedCountsBySource.values.reduce(0, +),
+            scopedSummaries: detail.scopedSessions, titles: sourceTitles, now: now)
         let resolvedTarget: PaneContextMessagesTarget
         if case .section(let kind) = messagesTarget, !messages.model.groups.contains(where: { $0.kind == kind }) {
             resolvedTarget = .top

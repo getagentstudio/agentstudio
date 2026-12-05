@@ -66,6 +66,87 @@ struct PaneContextPopoverControllerPagingTests {
         }
     }
 
+    @Test("Clear resolved delegates the scope once and reports typed failure", arguments: [false, true])
+    func clearResolvedUsesCurrentScope(includingDrawers: Bool) async throws {
+        let pane = PaneId.generateUUIDv7()
+        let settled = try PaneContextPopoverShapingTests.message(
+            paneId: pane, shape: .notice(.withdrawn), importance: .attention)
+        let ports = PaneContextPopoverTestPorts(
+            PaneContextPopoverShapingTests.detail(paneId: pane, messages: [settled]))
+        await ports.configureClearResolved(.unavailable(.commitFailed))
+        try await PaneContextPreparedDetailFixture.withOpen(
+            pane: pane, ports: ports, includingDrawers: includingDrawers
+        ) { fixture, handle in
+            let result = await fixture.bindings.performPerson(.clearResolved(nil), handle: handle)
+            #expect(result.resolution == .clearResolved(.unavailable(.commitFailed)))
+            #expect(result.presentation == .keepPopover)
+            #expect(await ports.clearResolvedCalls.count == 1)
+            #expect(await ports.clearResolvedCalls.first?.0 == pane)
+            #expect(await ports.clearResolvedCalls.first?.1 == includingDrawers)
+            #expect(await ports.clearResolvedCalls.first?.2 == nil)
+            #expect(await ports.dismissAllCalls.isEmpty)
+            #expect(await ports.dismissals.isEmpty)
+            #expect(handle.atom.value?.content.feedback == "Clear resolved unavailable: commit failed")
+        }
+    }
+
+    @Test("Only a currently resolved message can delegate individual clear")
+    func clearResolvedRowRejectsOpenAskAndActiveNotice() async throws {
+        let pane = PaneId.generateUUIDv7()
+        let open = try PaneContextPopoverShapingTests.message(
+            paneId: pane, shape: .ask(.question, .freeText(placeholder: nil), .nonBlocking, .open),
+            importance: .attention)
+        let unread = try PaneContextPopoverShapingTests.message(
+            paneId: pane, shape: .notice(.unread), importance: .attention)
+        let settled = try PaneContextPopoverShapingTests.message(
+            paneId: pane, shape: .notice(.withdrawn), importance: .attention)
+        let ports = PaneContextPopoverTestPorts(
+            PaneContextPopoverShapingTests.detail(paneId: pane, messages: [open, unread, settled]))
+        await ports.configureClearResolved(.cleared(count: 1))
+        try await PaneContextPreparedDetailFixture.withOpen(pane: pane, ports: ports) { fixture, handle in
+            for active in [open, unread] {
+                let result = await fixture.bindings.performPerson(
+                    .clearResolved(.init(paneId: pane, messageId: active.id)), handle: handle)
+                #expect(result.resolution == .refused(.clearResolvedNotAvailable))
+            }
+            #expect(await ports.clearResolvedCalls.isEmpty)
+            let result = await fixture.bindings.performPerson(
+                .clearResolved(.init(paneId: pane, messageId: settled.id)), handle: handle)
+            #expect(result.resolution == .clearResolved(.cleared(count: 1)))
+            #expect(await ports.clearResolvedCalls.count == 1)
+            #expect(await ports.clearResolvedCalls.first?.0 == pane)
+            #expect(await ports.clearResolvedCalls.first?.1 == true)
+            #expect(await ports.clearResolvedCalls.first?.2 == .init(paneId: pane, messageId: settled.id))
+            #expect(handle.atom.value?.content.feedback == nil)
+        }
+    }
+
+    @Test("Individual history clearing retains the popover owner and exact drawer source")
+    func clearResolvedDrawerCarriesOwnerAndSource() async throws {
+        let owner = PaneId.generateUUIDv7()
+        let drawer = PaneId.generateUUIDv7()
+        let history = try PaneContextPopoverShapingTests.message(
+            paneId: drawer, shape: .notice(.withdrawn), importance: .attention)
+        let detail = PaneContextPopoverShapingTests.detail(
+            paneId: owner, drawers: [.init(sourcePaneId: drawer, messages: [history])])
+        let ports = PaneContextPopoverTestPorts(detail)
+        await ports.configureClearResolved(.cleared(count: 1))
+        let sources = [
+            owner: PaneContextPreparedDetailFixture.source(owner, children: [drawer]),
+            drawer: PaneContextPreparedDetailFixture.source(drawer, parent: owner),
+        ]
+        let preparedFixture = PaneContextPreparedDetailFixture.self
+        try await preparedFixture.withOpen(pane: owner, ports: ports, sources: sources) { fixture, handle in
+            let target = PaneContextMessageKey(paneId: drawer, messageId: history.id)
+            let result = await fixture.bindings.performPerson(.clearResolved(target), handle: handle)
+            #expect(result.resolution == .clearResolved(.cleared(count: 1)))
+            #expect(await ports.clearResolvedCalls.count == 1)
+            #expect(await ports.clearResolvedCalls.first?.0 == owner)
+            #expect(await ports.clearResolvedCalls.first?.1 == true)
+            #expect(await ports.clearResolvedCalls.first?.2 == target)
+        }
+    }
+
     @Test
     func messagePagingAndSourcePagingAccumulateWithoutLosingOtherCursors() async throws {
         let owner = PaneId.generateUUIDv7()

@@ -60,6 +60,11 @@ struct PaneContextUIAdapter: PaneContextDetailReading, PaneContextPersonActing {
     func dismissAllNotices(paneId: PaneId, includingDrawers: Bool) async -> DismissAllNoticesResult {
         await person.dismissAllNotices(paneId: paneId, includingDrawers: includingDrawers)
     }
+    func clearResolvedMessages(paneId: PaneId, includingDrawers: Bool, target: PaneContextMessageKey?) async
+        -> ClearResolvedMessagesResult
+    {
+        await person.clearResolvedMessages(paneId: paneId, includingDrawers: includingDrawers, target: target)
+    }
     func markRead(messageId: AgentMessageId, paneId: PaneId) async -> MarkReadResult {
         await person.markRead(messageId: messageId, paneId: paneId)
     }
