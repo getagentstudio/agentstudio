@@ -52,7 +52,8 @@ extension PaneContextApprovalNativeTests {
             let expected =
                 (approve ? "Answered: Approved" : "Answered: Denied")
                 + (hasReason ? " · Reviewed the migration" : "")
-            #expect(mounted.native.labels().contains("Resolved"))
+            #expect(mounted.native.labels().contains("Resolved 1"))
+            #expect(mounted.native.labels().contains(approve ? "Approved" : "Denied"))
             #expect(mounted.native.labels().contains(expected))
             let row = mounted.value?.shape?.messages.groups.first { $0.kind == .resolved }?.items.first
             guard case .message(let message) = row else { throw ConfirmedApprovalFailure.missingRow }

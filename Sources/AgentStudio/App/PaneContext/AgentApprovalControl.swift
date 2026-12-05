@@ -18,6 +18,7 @@ enum AgentApprovalControl: String {
     case resolvedNeutralGlyph = "resolved-neutral-glyph"
     case approveOnce = "approve-once"
     case allowForWindow = "allow-for-window"
+    case chooseApprovalDuration = "choose-duration"
     case deny
     case denialReason = "denial-reason"
     case grantScope = "grant-scope"
@@ -44,6 +45,7 @@ enum AgentApprovalControl: String {
             scope: scope,
             approveOnce: Self.approveOnce.presentation,
             allowForWindow: allowForWindowPresentation(for: selectedWindow),
+            durationMenu: Self.chooseApprovalDuration.presentation,
             selectedDurationSeconds: selectedWindow.durationSeconds,
             windowChoices: IPCActionTimedGrantPolicy.WindowOption.allCases.map { option in
                 .init(
@@ -126,6 +128,10 @@ enum AgentApprovalControl: String {
             ActionSpec(
                 label: "Approve 5 min", helpText: "Allow this agent session to act within the selected scope",
                 icon: .system(.clock))
+        case .chooseApprovalDuration:
+            ActionSpec(
+                label: "Choose approval duration", helpText: "Choose a timed approval duration",
+                icon: .system(.chevronDown))
         case .deny:
             ActionSpec(label: "Deny", helpText: "Deny this approval request", icon: .system(.xmark))
         case .denialReason:

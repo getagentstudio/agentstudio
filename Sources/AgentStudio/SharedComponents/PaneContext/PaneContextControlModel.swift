@@ -40,6 +40,8 @@ package struct PaneContextPopoverControls: Sendable, Equatable {
     package let submit: PaneContextControlModel
     package let dismiss: PaneContextControlModel
     package let dismissAllNotices: PaneContextControlModel
+    package let clearResolved: PaneContextControlModel
+    package let clearAllResolved: PaneContextControlModel
     package let goToPane: PaneContextControlModel
     package let openFile: PaneContextControlModel
     package let openPullRequest: PaneContextControlModel
@@ -51,6 +53,7 @@ package struct PaneContextPopoverControls: Sendable, Equatable {
         requiredField: PaneContextControlModel, filter: PaneContextControlModel, filters: [PaneContextControlModel],
         submit: PaneContextControlModel,
         dismiss: PaneContextControlModel, dismissAllNotices: PaneContextControlModel,
+        clearResolved: PaneContextControlModel, clearAllResolved: PaneContextControlModel,
         goToPane: PaneContextControlModel,
         openFile: PaneContextControlModel, openPullRequest: PaneContextControlModel,
         moreMessages: PaneContextControlModel,
@@ -66,6 +69,8 @@ package struct PaneContextPopoverControls: Sendable, Equatable {
         self.submit = submit
         self.dismiss = dismiss
         self.dismissAllNotices = dismissAllNotices
+        self.clearResolved = clearResolved
+        self.clearAllResolved = clearAllResolved
         self.goToPane = goToPane
         self.openFile = openFile
         self.openPullRequest = openPullRequest

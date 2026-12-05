@@ -10,6 +10,7 @@ struct PaneContextDetailSnapshot: Sendable {
     let readTimeVersions: [PaneContextReadTimeVersion]
     let initialCursors: [LiveMessageCursor?]
     let hasDismissibleNotices: Bool
+    let resolvedCountsBySource: [PaneId: Int]
 }
 
 struct PaneContextDetailVersion: Sendable, Equatable {
@@ -87,11 +88,21 @@ func capturePaneContextDetail(
 ) throws -> PaneContextDetailSnapshot? {
     guard try !PaneContextStorage.isRetired(database, paneId: paneId) else { return nil }
     let instant = now()
+    var resolvedCountsBySource: [PaneId: Int] = [:]
     let messages: [[PaneContextStoredMessage]] = try sources.map { source in
         guard try !PaneContextStorage.isRetired(database, paneId: source) else { return [] }
         let loaded = try PaneContextStorage.messages(database, paneId: source)
         let hidden = hiddenPaneContextSettledKeys(loaded.map(PaneContextRetentionMessage.init), now: instant)
-        return loaded.filter { !$0.displayHidden && !hidden.contains(PaneContextRetentionMessage($0).key) }
+        var resolved = 0
+        let visible = loaded.filter { message in
+            guard !message.displayHidden && !hidden.contains(PaneContextRetentionMessage(message).key) else {
+                return false
+            }
+            if PaneContextPresentationRules.messageGroup(for: message.detail) == .resolved { resolved += 1 }
+            return true
+        }
+        if resolved > 0 { resolvedCountsBySource[source] = resolved }
+        return visible
     }
     let cursors = messages.map { rows -> LiveMessageCursor? in
         guard let newest = rows.filter({ liveRank($0.detail) != nil }).map(\.position).max() else { return nil }
@@ -113,7 +124,7 @@ func capturePaneContextDetail(
             case .notice(.read), .notice(.unread): true
             case .notice(.dismissed), .notice(.withdrawn), .ask: false
             }
-        })
+        }, resolvedCountsBySource: resolvedCountsBySource)
 }
 
 /// One read's stack-local accounting; the service remains the read owner.
@@ -263,7 +274,8 @@ private struct PaneContextDetailPageAssembly {
             paneId: request.paneId, revision: revision, agentTitle: snapshot.title, agentLine: snapshot.line,
             scopedSessions: scopedSessions, hasDismissibleNotices: snapshot.hasDismissibleNotices,
             messages: ownerIndex.map { selectedMessages[$0] } ?? [], drawerMessages: drawers,
-            links: .unknown, pullRequests: .notApplicable, truncation: truncation())
+            links: .unknown, pullRequests: .notApplicable, truncation: truncation(),
+            resolvedCountsBySource: snapshot.resolvedCountsBySource)
     }
 }
 

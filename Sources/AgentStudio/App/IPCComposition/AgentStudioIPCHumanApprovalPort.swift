@@ -201,11 +201,18 @@ final class ApprovalPresentationUpdates: Sendable {
                 case .failed: .failed
                 case .other: notice.outcome
                 }
+            let grantedWindowDurationSeconds: Int?
+            if case .receipt = outcome, case .allowForWindow(let seconds, _)? = review?.1 {
+                grantedWindowDurationSeconds = seconds
+            } else {
+                grantedWindowDurationSeconds = nil
+            }
             state.append(
                 .init(
                     id: notice.id, correlationId: notice.correlationId, title: title, entries: entries, createdAt: now,
                     outcome: noticeOutcome, caller: request?.requesterLabel, target: preview?.destination,
-                    method: preview?.method, commandSummary: preview?.summary, targetPaneId: preview?.targetPaneId))
+                    method: preview?.method, commandSummary: preview?.summary, targetPaneId: preview?.targetPaneId,
+                    grantedWindowDurationSeconds: grantedWindowDurationSeconds))
         }
         pendingPublication.continuation.yield(())
     }

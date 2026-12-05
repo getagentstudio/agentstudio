@@ -109,18 +109,22 @@ struct PaneContextPopoverKernelParityTests {
                 .init(kind: .info, items: [.message(info)], omittedPromptCount: 0),
             ]
             let controls = PaneContextPopoverControlProjection.controls().filters
-            let labels = ["All", "0", "0", "0", "0"]
-            let accessibilityLabels = ["All", "Needs you, 0", "Failed, 0", "Done, 0", "Info, 0"]
-            let chipKinds: [KindChipModel.Kind?] = [nil, .needsYou, .failure, .done, .info]
+            let labels = ["All", "0", "0", "0", "0", "0"]
+            let accessibilityLabels = ["All", "Needs you, 0", "Failed, 0", "Done, 0", "Info, 0", "Resolved, 0"]
+            let chipKinds: [KindChipModel.Kind?] = [nil, .needsYou, .failure, .done, .info, nil]
             let icons: [PaneContextControlModel.Icon] = [
                 .system("line.3.horizontal.decrease.circle"), .system("flag"), .system("xmark"),
-                .system("checkmark"), .system("info.circle"),
+                .system("checkmark"), .system("info.circle"), .system("clock"),
             ]
-            // D104a literal include table: zero is empty; all four memberships include every group.
+            // Literal include table: history has no rows in this fixture; the fifth bit is independent.
             let selections: [(control: Int, groups: [Int])] = [
                 (0, []), (1, [1]), (2, [0]), (0, [0, 1]),
                 (3, []), (0, [1]), (0, [0]), (0, [0, 1]),
                 (4, [2]), (0, [1, 2]), (0, [0, 2]), (0, [0, 1, 2]),
+                (0, [2]), (0, [1, 2]), (0, [0, 2]), (0, [0, 1, 2]),
+                (5, []), (0, [1]), (0, [0]), (0, [0, 1]),
+                (0, []), (0, [1]), (0, [0]), (0, [0, 1]),
+                (0, [2]), (0, [1, 2]), (0, [0, 2]), (0, [0, 1, 2]),
                 (0, [2]), (0, [1, 2]), (0, [0, 2]), (0, [0, 1, 2]),
             ]
             let filters = selections.enumerated().map { selection, expected in
@@ -131,14 +135,18 @@ struct PaneContextPopoverKernelParityTests {
                     accessibilityLabel: accessibilityLabels[expected.control],
                     accessibilityHelp: controls[expected.control].accessibilityHelp)
                 let emptyAction: LocalActionSpec =
-                    selection == 0
-                    ? .paneMessageFilterNoneSelected : .paneMessageFilterEmpty(kinds: [.done])
+                    switch selection {
+                    case 0: .paneMessageFilterNoneSelected
+                    case 4: .paneMessageFilterEmpty(kinds: [.done])
+                    case 16: .paneMessageFilterEmpty(kinds: [], includesResolved: true)
+                    default: .paneMessageFilterEmpty(kinds: [.done], includesResolved: true)
+                    }
                 let status = PaneContextPopoverControlProjection.control(
                     emptyAction, identifier: "pane-context.filter-no-loaded")
                 return MessagesFilterModel(
                     id: selection, control: control, groups: expected.groups.map { groups[$0] },
                     kind: chipKinds[expected.control], isEnabled: true,
-                    noLoadedContent: selection == 0 || selection == 4 ? status : nil)
+                    noLoadedContent: expected.groups.isEmpty ? status : nil)
             }
             return .init(
                 paneId: owner, revision: .init(1), agentTitle: "Agent",

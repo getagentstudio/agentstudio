@@ -57,6 +57,60 @@ struct ApprovalNoticeProjectionTests {
         #expect(updates.currentSnapshot.recentNotices.first?.outcome == .other)
     }
 
+    @Test(
+        "Timed grant history uses the actual decision despite misleading result prose",
+        arguments: IPCActionTimedGrantPolicy.WindowOption.allCases)
+    func approvedWindowProjectsTypedDuration(window: IPCActionTimedGrantPolicy.WindowOption) async {
+        let updates = ApprovalPresentationUpdates()
+        defer { updates.finish() }
+        let requestId = UUIDv7.generate()
+        let workspaceId = UUIDv7.generate()
+        let prompt = SidebarPendingApprovalPresentation(
+            requestId: requestId, requesterLabel: "Claimed codex · pid 123",
+            defaultScope: .workspace(workspaceId), offersWholeAppScope: false, actions: [])
+        updates.replacePending([prompt])
+        #expect(
+            updates.beginDecision(
+                requestId: requestId,
+                decision: .allowForWindow(
+                    durationSeconds: window.durationSeconds,
+                    scope: .workspace(workspaceId))))
+        updates.settle(
+            .init(
+                id: requestId, correlationId: UUIDv7.generate(), title: "Action completed",
+                entries: ["Previous operation ran for 1 hour", "Waited 30 min"], outcome: .approved),
+            outcome: .receipt)
+
+        let snapshot = updates.currentSnapshot
+        #expect(snapshot.recentNotices.first?.grantedWindowDurationSeconds == window.durationSeconds)
+        let resolved = await ApprovalsPopoverModel.prepare(snapshot)
+        #expect(resolved.resolved.first?.outcomeBadge == "Allowed · \(window.shortLabel)")
+    }
+
+    @Test("Once and unreviewed receipts never infer a timed grant from result text")
+    func proseCannotInventTimedGrant() async {
+        let updates = ApprovalPresentationUpdates()
+        defer { updates.finish() }
+        let requestId = UUIDv7.generate()
+        updates.replacePending([
+            .init(
+                requestId: requestId, requesterLabel: "Claimed codex · pid 123",
+                defaultScope: .app, offersWholeAppScope: false, actions: [])
+        ])
+        #expect(updates.beginDecision(requestId: requestId, decision: .approveOnce))
+        for id in [requestId, UUIDv7.generate()] {
+            updates.settle(
+                .init(
+                    id: id, correlationId: UUIDv7.generate(), title: "Action completed",
+                    entries: ["Allowed for 1 hour (workspace)"], outcome: .approved),
+                outcome: .receipt)
+        }
+        let snapshot = updates.currentSnapshot
+        #expect(snapshot.recentNotices.allSatisfy { $0.grantedWindowDurationSeconds == nil })
+        let resolved = await ApprovalsPopoverModel.prepare(snapshot)
+        #expect(resolved.resolved.map(\.outcomeBadge) == ["Allowed", "Allowed"])
+    }
+
     @Test("Pending approval projection preserves caller session ID and origin pane ID")
     func pendingApprovalProjectsCallerIdentity() {
         let originPaneId = UUIDv7.generate()

@@ -73,7 +73,7 @@ struct PaneContextPopoverScrollNativeTests {
             try await mounted.open()
             let outcome = try await mounted.native.scrolling.completed(requested: .top, handingToProxy: .top)
             #expect(outcome == .applied)
-            #expect(mounted.interactions.selectedFilter == 15)
+            #expect(mounted.interactions.selectedFilter == 31)
             try expectEveryFilterOn(mounted)
         }
     }
@@ -106,7 +106,7 @@ struct PaneContextPopoverScrollNativeTests {
                 handingToProxy: .message(.init(sourcePaneId: fixture.pane.uuid, messageId: fixture.info.id.uuid)))
             #expect(outcome == .applied)
             #expect(await fixture.ports.exactRequests == [key])
-            #expect(mounted.interactions.selectedFilter == 15)
+            #expect(mounted.interactions.selectedFilter == 31)
             try expectEveryFilterOn(mounted)
         }
     }
@@ -163,8 +163,8 @@ struct PaneContextPopoverScrollNativeTests {
         let entry: PaneContextPopoverEntry =
             genericCounter
             ? .messagesAction(controls.messages, target: .top) : .kind(.init(kind: .info, count: 1))
-        let initialSelection = genericCounter ? 15 : 8
-        let manualSelection = genericCounter ? 14 : 9
+        let initialSelection = genericCounter ? 31 : 8
+        let manualSelection = genericCounter ? 30 : 9
         let mounted = owners.makeNativeHost(
             paneId: pane, entry: entry, wallNow: Date(timeIntervalSince1970: 4))
         do {

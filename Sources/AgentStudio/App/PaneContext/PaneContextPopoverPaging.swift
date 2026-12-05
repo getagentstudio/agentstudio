@@ -46,7 +46,7 @@ enum PaneContextPopoverPaging {
         return .detail(
             copy(
                 next, scopedSessions: next.scopedSessions, messages: mergeMessages(previous.messages, next.messages),
-                drawers: drawers, truncation: truncation))
+                drawers: drawers, truncation: truncation, resolvedCountsBySource: next.resolvedCountsBySource))
     }
 
     @concurrent nonisolated static func dropSource(
@@ -69,7 +69,8 @@ enum PaneContextPopoverPaging {
                 nextSourcesAfter: previous.truncation?.nextSourcesAfter)
         return copy(
             previous, scopedSessions: previous.scopedSessions.filter { $0.sourcePaneId != source },
-            messages: previous.messages, drawers: drawers, truncation: truncation)
+            messages: previous.messages, drawers: drawers, truncation: truncation,
+            resolvedCountsBySource: previous.resolvedCountsBySource.filter { $0.key != source })
     }
 
     private nonisolated static func mergeMessages(
@@ -88,12 +89,13 @@ enum PaneContextPopoverPaging {
 
     private nonisolated static func copy(
         _ detail: PaneContextDetail, scopedSessions: [PaneContextScopedSessionSummary], messages: [AgentMessageDetail],
-        drawers: [DrawerMessageGroup], truncation: DetailTruncation?
+        drawers: [DrawerMessageGroup], truncation: DetailTruncation?, resolvedCountsBySource: [PaneId: Int]
     ) -> PaneContextDetail {
         .init(
             paneId: detail.paneId, revision: detail.revision, agentTitle: detail.agentTitle,
             agentLine: detail.agentLine, scopedSessions: scopedSessions,
             hasDismissibleNotices: detail.hasDismissibleNotices, messages: messages,
-            drawerMessages: drawers, links: detail.links, pullRequests: detail.pullRequests, truncation: truncation)
+            drawerMessages: drawers, links: detail.links, pullRequests: detail.pullRequests, truncation: truncation,
+            resolvedCountsBySource: resolvedCountsBySource)
     }
 }

@@ -96,6 +96,8 @@ package enum LocalActionSpec {
     case selectPaneMessageChoice(AskChoice)
     case dismissPaneMessage
     case dismissAllPaneNotices
+    case clearResolvedPaneMessage
+    case clearAllResolvedPaneMessages
     case openPaneMessageFile
     case openPaneMessagePullRequest
     case loadMorePaneMessages
@@ -107,9 +109,10 @@ package enum LocalActionSpec {
     case filterPaneMessages
     case filterPaneMessageKind(MessageKind?)
     case filterPaneMessageCount(kind: MessageKind, count: Int)
+    case filterResolvedPaneMessages(count: Int)
     case paneMessageFilterNoneSelected
     case paneMessageFilterNoLoadedContent
-    case paneMessageFilterEmpty(kinds: [MessageKind])
+    case paneMessageFilterEmpty(kinds: [MessageKind], includesResolved: Bool = false)
 
     case quickOpen
     case commandPalette
@@ -280,6 +283,16 @@ package enum LocalActionSpec {
                 label: "Dismiss all notices",
                 helpText: "Dismiss all notices in this pane and its drawer panes; asks stay open",
                 icon: .system(.trash))
+        case .clearResolvedPaneMessage:
+            return ActionSpec(
+                label: "Clear resolved message", helpText: "Hide this resolved message from history",
+                icon: .system(.xmarkCircle))
+        case .clearAllResolvedPaneMessages:
+            return ActionSpec(
+                label: "Clear resolved",
+                helpText:
+                    "Hide resolved messages in this pane and its drawer panes; keep outstanding questions and notices",
+                icon: .system(.trash))
         case .openPaneMessageFile:
             return ActionSpec(label: "Open file", helpText: "Open this message's file", icon: .system(.docText))
         case .openPaneMessagePullRequest:
@@ -306,6 +319,8 @@ package enum LocalActionSpec {
             let type = Self.filterPaneMessageKind(kind).actionSpec
             let label = type.label + ", " + String(count)
             return ActionSpec(label: label, helpText: type.label, icon: type.icon)
+        case .filterResolvedPaneMessages(let count):
+            return ActionSpec(label: "Resolved, \(count)", helpText: "Resolved messages", icon: .system(.clock))
         case .paneMessageFilterNoneSelected:
             return ActionSpec(
                 label: "Select at least one filter", helpText: "Select at least one filter",
@@ -314,7 +329,7 @@ package enum LocalActionSpec {
             return ActionSpec(
                 label: "No messages loaded for this filter.", helpText: "No messages loaded for this filter.",
                 icon: .system(.line3Horizontal))
-        case .paneMessageFilterEmpty(let kinds):
+        case .paneMessageFilterEmpty(let kinds, let includesResolved):
             let names = kinds.map { kind in
                 switch kind {
                 case .needsYou: "needs you"
@@ -323,7 +338,8 @@ package enum LocalActionSpec {
                 case .info: "info"
                 }
             }
-            let label = "No " + names.joined(separator: " or ") + " messages"
+            let selectedNames = names + (includesResolved ? ["resolved"] : [])
+            let label = "No " + selectedNames.joined(separator: " or ") + " messages"
             return ActionSpec(label: label, helpText: label, icon: .system(.line3HorizontalDecreaseCircle))
         case .filterPaneMessageKind(let kind):
             let label: String
@@ -556,7 +572,7 @@ extension LocalActionSpec {
         switch self {
         case .dismissAllPaneNotices: "Dismiss all"
         case .goToMessagePane: "To pane"
-        case .filterPaneMessageCount(_, let count): String(count)
+        case .filterPaneMessageCount(_, let count), .filterResolvedPaneMessages(let count): String(count)
         default: actionSpec.label
         }
     }

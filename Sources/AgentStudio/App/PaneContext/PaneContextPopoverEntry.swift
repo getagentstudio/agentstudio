@@ -14,7 +14,8 @@ enum PaneContextMessagesTarget: Sendable, Equatable {
         case .section(.failed): 2
         case .section(.done): 4
         case .section(.info): 8
-        case .top, .message, .section(.resolved): 15
+        case .section(.resolved): 16
+        case .top, .message: MessagesFilterModel.allMemberships
         }
     }
 }

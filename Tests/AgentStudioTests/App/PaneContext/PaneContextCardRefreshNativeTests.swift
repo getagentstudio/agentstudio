@@ -88,13 +88,13 @@ struct PaneContextCardRefreshNativeTests {
         let opening = try mounted.native.presentationDecisions.opening(for: try #require(producer.press))
         try await mounted.completeOpening(producer)
         try await mounted.rendered()
-        try expectNativeFilters(mounted, selection: 15)
+        try expectNativeFilters(mounted, selection: 31)
         #expect(mounted.native.find("pane-context.group.failed") != nil)
         #expect(mounted.native.find("pane-context.group.needsYou") != nil)
         #expect(mounted.value?.shape?.messagesTarget == .top)
         // D99/D104a: generic card entry starts all-on. Keep only Needs you through real include toggles.
         let controls = PaneContextPopoverControlProjection.controls().filters
-        for index in [2, 3, 4] {
+        for index in [2, 3, 4, 5] {
             try mounted.native.press(controls[index].identifier)
             try await mounted.bodyLayoutsPrepared()
         }
@@ -161,7 +161,7 @@ struct PaneContextCardRefreshNativeTests {
         }
     }
     private func expectNativeFilters(_ mounted: PaneContextPreparedNativeHost, selection: Int) throws {
-        for (index, membership) in [1, 2, 4, 8].enumerated() {
+        for (index, membership) in [1, 2, 4, 8, 16].enumerated() {
             let filter = try #require(
                 mounted.native.find(PaneContextPopoverControlProjection.controls().filters[index + 1].identifier)
                     as? any NSAccessibilityProtocol)

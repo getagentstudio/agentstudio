@@ -199,14 +199,14 @@ package enum SessionStatusReducer {
     }
 
     package static func status(of state: SessionStatusState) -> AgentSessionStatus {
-        let reasons = state.providerPrompts.values.map(\.reason)
-        if state.openAsks.approval > 0 || reasons.contains(.approval) { return .needsYou(.approval) }
-        if state.openAsks.question > 0 || reasons.contains(.question) { return .needsYou(.question) }
-        if state.openAsks.blocked > 0 || reasons.contains(.blocked) { return .needsYou(.blocked) }
         switch state.binding {
         case .ended, .replaced: return .idle(.ended)
         case .bound: break
         }
+        let reasons = state.providerPrompts.values.map(\.reason)
+        if state.openAsks.approval > 0 || reasons.contains(.approval) { return .needsYou(.approval) }
+        if state.openAsks.question > 0 || reasons.contains(.question) { return .needsYou(.question) }
+        if state.openAsks.blocked > 0 || reasons.contains(.blocked) { return .needsYou(.blocked) }
         switch state.turn {
         case .notStarted: return .unknown
         case .working: return .working(.active)

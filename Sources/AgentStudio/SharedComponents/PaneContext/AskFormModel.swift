@@ -37,6 +37,7 @@ package enum AskFormModel: Sendable, Equatable {
         package let scope: String
         package let approveOnce: PaneContextControlModel
         package let allowForWindow: PaneContextControlModel
+        package let durationMenu: PaneContextControlModel
         package let selectedDurationSeconds: Int
         package let windowChoices: [TimedApprovalWindowChoice]
         package let deny: PaneContextControlModel
@@ -46,6 +47,7 @@ package enum AskFormModel: Sendable, Equatable {
             scope: String,
             approveOnce: PaneContextControlModel,
             allowForWindow: PaneContextControlModel,
+            durationMenu: PaneContextControlModel,
             selectedDurationSeconds: Int,
             windowChoices: [TimedApprovalWindowChoice],
             deny: PaneContextControlModel,
@@ -54,6 +56,7 @@ package enum AskFormModel: Sendable, Equatable {
             self.scope = scope
             self.approveOnce = approveOnce
             self.allowForWindow = allowForWindow
+            self.durationMenu = durationMenu
             self.selectedDurationSeconds = selectedDurationSeconds
             self.windowChoices = windowChoices
             self.deny = deny

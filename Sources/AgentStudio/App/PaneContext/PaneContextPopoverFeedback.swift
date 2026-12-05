@@ -13,14 +13,11 @@ enum PaneContextPopoverFeedback {
         case .decodeFailed(let field): "decode failed: \(field)"
         }
     }
-    @concurrent nonisolated static func answer(_ result: AnswerAskResult, location: PaneContextPopoverLocation) async
+    @concurrent nonisolated static func answer(_ result: AnswerAskResult, location _: PaneContextPopoverLocation) async
         -> String?
     {
         switch result {
-        case .answered:
-            switch location {
-            case .sidebar, .pane: "Answered"
-            }
+        case .answered: nil
         case .unavailable(let failure): "Answer unavailable: \(storage(failure))"
         case .refused(let refusal): refusalText(refusal)
         }

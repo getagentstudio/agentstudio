@@ -8,6 +8,7 @@ import {
 	bridgeProductOperationResultAcknowledgedResponseSchema,
 	bridgeProductOperationResultRequestSchema,
 	bridgeProductOperationResultResponseSchema,
+	type BridgeProductOperationResultResponse,
 } from '../../src/core/comm-worker/bridge-product-operation-wire-contracts.js';
 import { bridgeProductControlRequestSchema } from '../../src/core/comm-worker/bridge-product-session-contracts.js';
 import {
@@ -16,7 +17,59 @@ import {
 	type BridgeProductViewScopeRequest,
 } from '../../src/core/comm-worker/bridge-product-view-control-wire-contracts.js';
 
-/** Faults an old result after real native admission of a newer scope; native execution is not held. */
+type ScopeStage = 'intermediate' | 'successor';
+
+function requireViewAcceptance(props: {
+	readonly request: BridgeProductViewScopeRequest | BridgeProductViewResnapshotRequest;
+	readonly result: BridgeProductOperationResultResponse;
+}): void {
+	const accepted = bridgeProductViewAcceptedResponseSchema.parse(props.result.result);
+	assertBridgeProductResponseCorrelation({ request: props.request, response: accepted });
+	const expectedKind =
+		props.request.kind === 'subscription.setScope'
+			? 'subscription.scopeAccepted'
+			: 'subscription.resnapshotAccepted';
+	if (
+		accepted.kind !== expectedKind ||
+		accepted.scopeRevision !== props.request.scopeRevision ||
+		accepted.subscriptionId !== props.request.subscriptionId ||
+		accepted.subscriptionKind !== props.request.subscriptionKind ||
+		accepted.handle !== props.request.handle ||
+		accepted.incarnation !== props.request.incarnation ||
+		accepted.domain !== props.request.domain
+	)
+		throw new Error('View acceptance does not match its admission');
+}
+
+/** A genuine stale-scope refusal already is the late outcome this fixture needs. */
+export function prepareHeldResnapshotRefusal(props: {
+	readonly operationId: string;
+	readonly request: BridgeProductViewResnapshotRequest;
+	readonly result: BridgeProductOperationResultResponse;
+}): BridgeProductOperationResultResponse {
+	if (props.result.operationId !== props.operationId)
+		throw new Error('Old resnapshot result operation identity mismatch');
+	if (props.result.outcome === 'refused' && props.result.failureCode === 'superseded')
+		return props.result;
+	if (props.result.outcome !== 'succeeded')
+		throw new Error(
+			`Native fixture operation failed: ${JSON.stringify({
+				operationId: props.result.operationId,
+				outcome: props.result.outcome,
+				failureCode: props.result.failureCode,
+				request: props.request,
+			})}`,
+		);
+	requireViewAcceptance({ request: props.request, result: props.result });
+	return bridgeProductOperationResultResponseSchema.parse({
+		...props.result,
+		failureCode: 'superseded',
+		outcome: 'refused',
+		result: null,
+	});
+}
+
+/** Holds a correlated old result until a real newer scope settles; native execution is not held. */
 export async function installSupersededResnapshotFault(
 	page: Page,
 	signal: AbortSignal,
@@ -24,6 +77,7 @@ export async function installSupersededResnapshotFault(
 ): Promise<{
 	readonly arm: () => void;
 	readonly held: Promise<BridgeProductViewResnapshotRequest>;
+	readonly armScope: (stage: ScopeStage) => void;
 	readonly newerScope: Promise<number>;
 	readonly consumed: Promise<void>;
 	readonly intermediate: { readonly held: Promise<number>; readonly settled: Promise<void> } | null;
@@ -52,11 +106,19 @@ export async function installSupersededResnapshotFault(
 	void consumed.promise.catch((): void => {});
 	void failure.promise.catch((): void => {});
 	let armed = false;
+	let oldAdmissionPending = false;
+	let oldResultHeld = false;
+	let scopeStage: ScopeStage | null = null;
+	let intermediateAdmissionPending = false;
+	let intermediateRevision: number | null = null;
 	let older: {
 		readonly operationId: string;
 		readonly request: BridgeProductViewResnapshotRequest;
 	} | null = null;
-	const scopes = new Map<string, BridgeProductViewScopeRequest>();
+	const scopes = new Map<
+		string,
+		{ readonly request: BridgeProductViewScopeRequest; readonly stage: ScopeStage }
+	>();
 	let latestScopeRevision = -1;
 	const pending = new Set<Promise<void>>();
 	const failedViews: string[] = [];
@@ -120,7 +182,8 @@ export async function installSupersededResnapshotFault(
 		const resultRequest = bridgeProductOperationResultRequestSchema.safeParse(body);
 		if (resultRequest.success) {
 			const target = older;
-			const scope = scopes.get(resultRequest.data.operationId);
+			const stagedScope = scopes.get(resultRequest.data.operationId);
+			const scope = stagedScope?.request;
 			if (target?.operationId !== resultRequest.data.operationId && scope === undefined) {
 				await route.continue();
 				return;
@@ -128,11 +191,20 @@ export async function installSupersededResnapshotFault(
 			const response = await route.fetch({ timeout: 0 });
 			try {
 				let result = bridgeProductOperationResultResponseSchema.parse(await response.json());
+				if (result.operationId !== resultRequest.data.operationId)
+					throw new Error('Staged operation result identity mismatch');
 				if (
 					intermediate !== null &&
 					scope !== undefined &&
 					result.operationId === intermediateOperationId
 				) {
+					if (result.outcome === 'succeeded') requireViewAcceptance({ request: scope, result });
+					else if (
+						result.outcome !== 'cancelled' &&
+						!(result.outcome === 'refused' && result.failureCode === 'superseded')
+					)
+						throw new Error(`Native fixture intermediate scope failed: ${result.outcome}`);
+					intermediateRevision = scope.scopeRevision;
 					intermediate.held.resolve(scope.scopeRevision);
 					await Promise.race([newerScope.promise, failure.promise]);
 					result = bridgeProductOperationResultResponseSchema.parse({
@@ -143,23 +215,17 @@ export async function installSupersededResnapshotFault(
 					});
 				}
 				if (target?.operationId === resultRequest.data.operationId) {
-					if (result.outcome !== 'succeeded')
-						throw new Error(
-							`Native fixture operation failed: ${JSON.stringify({
-								operationId: result.operationId,
-								outcome: result.outcome,
-								failureCode: result.failureCode,
-								request: target.request,
-							})}`,
-						);
+					const refused = prepareHeldResnapshotRefusal({
+						operationId: target.operationId,
+						request: target.request,
+						result,
+					});
+					console.info(
+						`SUPERSEDED_RESNAPSHOT_OLD_RESULT old=${target.request.scopeRevision} native=${result.outcome}${result.failureCode === null ? '' : `/${result.failureCode}`}`,
+					);
+					oldResultHeld = true;
 					held.resolve(target.request);
 					await release.promise;
-					const refused = bridgeProductOperationResultResponseSchema.parse({
-						...result,
-						failureCode: 'superseded',
-						outcome: 'refused',
-						result: null,
-					});
 					await route.fulfill({
 						status: 200,
 						contentType: 'application/json',
@@ -173,26 +239,19 @@ export async function installSupersededResnapshotFault(
 							result.failureCode === 'superseded');
 					if (!superseded && result.outcome !== 'succeeded')
 						throw new Error(`Native fixture scope failed: ${result.outcome}`);
-					if (result.outcome === 'succeeded') {
-						const accepted = bridgeProductViewAcceptedResponseSchema.parse(result.result);
-						assertBridgeProductResponseCorrelation({ request: scope, response: accepted });
-						if (
-							accepted.kind !== 'subscription.scopeAccepted' ||
-							accepted.scopeRevision !== scope.scopeRevision ||
-							accepted.subscriptionId !== scope.subscriptionId ||
-							accepted.handle !== scope.handle ||
-							accepted.incarnation !== scope.incarnation ||
-							accepted.domain !== scope.domain
-						)
-							throw new Error('Scope acceptance does not match its admission');
-					}
+					if (result.outcome === 'succeeded') requireViewAcceptance({ request: scope, result });
 					await route.fulfill({
 						status: 200,
 						contentType: 'application/json',
 						body: JSON.stringify(result),
 					});
 					// A cancelled intermediate result is not the end of the newest desired scope.
-					if (result.outcome === 'succeeded' && scope.scopeRevision === latestScopeRevision)
+					if (
+						stagedScope?.stage === 'successor' &&
+						result.outcome === 'succeeded' &&
+						scope.scopeRevision === latestScopeRevision &&
+						(intermediateRevision === null || scope.scopeRevision > intermediateRevision)
+					)
 						newerScope.resolve(scope.scopeRevision);
 					if (result.operationId === intermediateOperationId) intermediate?.settled.resolve();
 				}
@@ -209,31 +268,44 @@ export async function installSupersededResnapshotFault(
 		const control = request.data;
 		const hold =
 			armed &&
+			!oldAdmissionPending &&
 			older === null &&
 			control.kind === 'subscription.resnapshot' &&
 			control.subscriptionKind === 'file.metadata';
+		const stage = scopeStage;
 		const replace =
+			oldResultHeld &&
 			older !== null &&
+			stage !== null &&
 			control.kind === 'subscription.setScope' &&
 			control.subscriptionId === older.request.subscriptionId &&
-			control.scopeRevision > older.request.scopeRevision;
+			control.subscriptionKind === older.request.subscriptionKind &&
+			control.handle === older.request.handle &&
+			control.incarnation === older.request.incarnation &&
+			control.domain === older.request.domain &&
+			control.scopeRevision > (intermediateRevision ?? older.request.scopeRevision) &&
+			(stage === 'successor' ||
+				(intermediateOperationId === null && !intermediateAdmissionPending));
 		if (!hold && !replace) {
 			await route.continue();
 			return;
 		}
-		if (replace && control.kind === 'subscription.setScope')
-			latestScopeRevision = Math.max(latestScopeRevision, control.scopeRevision);
+		if (hold) oldAdmissionPending = true;
+		if (replace && control.kind === 'subscription.setScope') {
+			if (stage === 'intermediate') intermediateAdmissionPending = true;
+			else latestScopeRevision = Math.max(latestScopeRevision, control.scopeRevision);
+		}
 		const response = await route.fetch({ timeout: 0 });
 		try {
 			const admission = bridgeProductAdmissionResponseSchema.parse(await response.json());
 			if (admission.kind !== 'operation.admitted')
 				throw new Error('Native refused the fault fixture admission');
+			assertBridgeProductResponseCorrelation({ request: control, response: admission });
 			if (hold && control.kind === 'subscription.resnapshot')
 				older = { operationId: admission.operationId, request: control };
-			if (replace && control.kind === 'subscription.setScope') {
-				scopes.set(admission.operationId, control);
-				if (intermediate !== null && intermediateOperationId === null)
-					intermediateOperationId = admission.operationId;
+			if (replace && control.kind === 'subscription.setScope' && stage !== null) {
+				scopes.set(admission.operationId, { request: control, stage });
+				if (stage === 'intermediate') intermediateOperationId = admission.operationId;
 			}
 			await route.fulfill({ response });
 		} finally {
@@ -272,6 +344,15 @@ export async function installSupersededResnapshotFault(
 			armed = true;
 		},
 		held: heldResult,
+		armScope: (stage): void => {
+			if (!oldResultHeld || (stage === 'intermediate' && intermediate === null))
+				throw new Error('Scope observation armed before its held-result prerequisite');
+			if (stage === 'successor' && intermediate !== null && intermediateRevision === null)
+				throw new Error('Successor scope observation requires a held intermediate result');
+			if (scopeStage === stage || scopeStage === 'successor')
+				throw new Error('Scope observation stage already armed');
+			scopeStage = stage;
+		},
 		newerScope: newerResult,
 		consumed: consumedResult,
 		intermediate: intermediateResult,

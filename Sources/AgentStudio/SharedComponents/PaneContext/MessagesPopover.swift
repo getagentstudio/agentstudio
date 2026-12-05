@@ -6,6 +6,8 @@ package struct MessagesPopoverActions {
     package let answer: @MainActor (UUID, UUID, AskFormDraft) -> Void
     package let dismiss: @MainActor (UUID, UUID) -> Void
     package let dismissAllNotices: @MainActor () -> Void
+    package let clearResolved: @MainActor (UUID, UUID) -> Void
+    package let clearAllResolved: @MainActor () -> Void
     package let runAction: @MainActor (UUID, UUID, MessageActionModel) -> Void
     package let goToPane: @MainActor (UUID) -> Void
     package let moreMessages: @MainActor (MessagePageCursorModel) -> Void
@@ -16,6 +18,8 @@ package struct MessagesPopoverActions {
         answer: @escaping @MainActor (UUID, UUID, AskFormDraft) -> Void,
         dismiss: @escaping @MainActor (UUID, UUID) -> Void,
         dismissAllNotices: @escaping @MainActor () -> Void,
+        clearResolved: @escaping @MainActor (UUID, UUID) -> Void,
+        clearAllResolved: @escaping @MainActor () -> Void,
         runAction: @escaping @MainActor (UUID, UUID, MessageActionModel) -> Void,
         goToPane: @escaping @MainActor (UUID) -> Void,
         moreMessages: @escaping @MainActor (MessagePageCursorModel) -> Void,
@@ -26,6 +30,8 @@ package struct MessagesPopoverActions {
         self.answer = answer
         self.dismiss = dismiss
         self.dismissAllNotices = dismissAllNotices
+        self.clearResolved = clearResolved
+        self.clearAllResolved = clearAllResolved
         self.runAction = runAction
         self.goToPane = goToPane
         self.moreMessages = moreMessages
@@ -153,6 +159,7 @@ package struct MessagesPopover: View {
                                             messageApplication: messageApplication,
                                             draft: interactions.draft(row.key),
                                             isDetailsSelected: isDetails,
+                                            isResolvedHistory: group.kind == .resolved,
                                             isRowHighlighted: isDetails || defaultActiveKey == itemKey,
                                             onDetails: { selectedDetails = $0 }
                                         )
@@ -169,6 +176,12 @@ package struct MessagesPopover: View {
                                         )
                                     }
                                 }
+                            }
+                            if case .resolved(let count) = group.header, count > group.items.count {
+                                Text("+\(count - group.items.count) more resolved not shown")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityIdentifier("pane-context.omitted-resolved")
                             }
                             if group.omittedPromptCount > 0 {
                                 Text("+\(group.omittedPromptCount) more not shown").font(.caption).foregroundStyle(
@@ -208,6 +221,10 @@ package struct MessagesPopover: View {
                     PaneContextActionButton(
                         controls.dismissAllNotices, role: .utility(octiconLoader), action: actions.dismissAllNotices)
                 }
+                if model.resolvedCount > 0 {
+                    PaneContextActionButton(
+                        controls.clearAllResolved, role: .utility(octiconLoader), action: actions.clearAllResolved)
+                }
                 Spacer()
                 PaneContextActionButton(controls.goToPane, role: .utility(octiconLoader)) { actions.goToPane(paneId) }
             }
@@ -221,6 +238,7 @@ package struct MessagesPopover: View {
         switch group.header {
         case .plain: nil
         case .kindChip(let model, _): model.count
+        case .resolved(let count): count
         }
     }
 
@@ -234,7 +252,7 @@ package struct MessagesPopover: View {
                 .font(.system(size: AppStyles.General.Typography.textBase, weight: .semibold))
                 .foregroundStyle(.primary)
             if model.unreadCount > 0 {
-                Text(String(model.unreadCount))
+                Text("\(model.unreadCount) unread")
                     .font(.system(size: AppStyles.General.Typography.textBase))
                     .foregroundStyle(.secondary)
             }
@@ -290,6 +308,7 @@ struct MessagePopoverRow: View {
     let messageApplication: PaneContextMessageTextApplication?
     @Binding var draft: AskFormDraft
     let isDetailsSelected: Bool
+    let isResolvedHistory: Bool
     let isRowHighlighted: Bool
     let onDetails: @MainActor (PaneContextMessageTextValue) -> Void
     @State private var bodyGeometry: PaneContextMessageBodyGeometry?
@@ -358,35 +377,12 @@ struct MessagePopoverRow: View {
         }
     }
 
-    private var trailingBadge: (text: String, foreground: Color)? {
-        if let settledLabel = row.settledLabel {
-            return Self.settledBadge(for: settledLabel)
-        }
-        if case .ask(let reason, _, _, _) = row.shape {
-            return Self.openAskBadge(for: reason)
-        }
-        return nil
-    }
-
     private var trailingCluster: some View {
         HStack(alignment: .top, spacing: AppStyles.General.Spacing.standard) {
             Group {
-                if let badge = trailingBadge {
+                if let badge = PaneContextMessageOutcomeBadge.project(row.shape) {
                     VStack(alignment: .trailing, spacing: AppStyles.General.Spacing.tight) {
-                        Text(badge.text)
-                            .font(.system(size: AppStyles.General.Typography.textXs, weight: .medium))
-                            .foregroundStyle(badge.foreground)
-                            .lineLimit(1)
-                            .padding(.horizontal, AppStyles.General.Spacing.standard)
-                            .padding(.vertical, AppStyles.General.Spacing.tight / 2)
-                            .background {
-                                Capsule().fill(Color.white.opacity(AppStyles.General.Fill.muted))
-                            }
-                            .background {
-                                AccessibilityLabelBridge(
-                                    identifier: "pane-context.message-badge." + row.key.controlScope,
-                                    label: badge.text, role: .staticText)
-                            }
+                        PaneContextOutcomeBadge(badge.text, tone: badge.tone, scope: row.key.controlScope)
                         trailingAgeLabel(row.age.text, scope: row.key.controlScope)
                     }
                 } else {
@@ -394,7 +390,15 @@ struct MessagePopoverRow: View {
                 }
             }
             .frame(width: AppStyles.Components.PaneContext.trailingMetadataWidth, alignment: .trailing)
-            if showsDismissInRowHead {
+            if isResolvedHistory {
+                PaneContextActionButton(
+                    controls.clearResolved, role: .rowDismiss(octiconLoader), scope: row.key.controlScope
+                ) {
+                    actions.clearResolved(row.id, row.sourcePaneId)
+                }
+                .frame(width: AppStyles.General.Button.compact)
+                .offset(y: -AppStyles.General.Spacing.tight)
+            } else if showsDismissInRowHead {
                 dismiss
                     .frame(width: AppStyles.General.Button.compact)
                     .offset(y: -AppStyles.General.Spacing.tight)
@@ -418,25 +422,6 @@ struct MessagePopoverRow: View {
                 identifier: "pane-context.message-age." + scope,
                 label: age, role: .staticText)
         }
-    }
-
-    private static func openAskBadge(for reason: AskReasonModel) -> (text: String, foreground: Color) {
-        switch reason {
-        case .approval: ("Approval", AppStyles.Shell.Sidebar.chipWarningColor)
-        case .question: ("Question", AppStyles.Shell.Sidebar.chipWarningColor)
-        case .blocked: ("Blocked", AppStyles.Shell.Sidebar.chipWarningColor)
-        }
-    }
-
-    private static func settledBadge(for settledLabel: String) -> (text: String, foreground: Color) {
-        let lower = settledLabel.lowercased()
-        if lower.contains("approved") { return ("Approved", AppStyles.Shell.Sidebar.chipSuccessColor) }
-        if lower.contains("denied") { return ("Denied", AppStyles.Shell.Sidebar.chipDangerColor) }
-        if lower.contains("answered") { return ("Answered", AppStyles.Shell.Sidebar.chipSuccessColor) }
-        if lower.contains("withdrawn") { return ("Withdrawn", .secondary) }
-        if lower.contains("dismissed") { return ("Dismissed", .secondary) }
-        if lower.contains("expired") { return ("Expired", .secondary) }
-        return ("Resolved", .secondary)
     }
 
     @ViewBuilder private var rowActions: some View {
