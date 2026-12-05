@@ -94,7 +94,7 @@ struct PaneContextCardRefreshNativeTests {
         #expect(mounted.value?.shape?.messagesTarget == .top)
         // D99/D104a: generic card entry starts all-on. Keep only Needs you through real include toggles.
         let controls = PaneContextPopoverControlProjection.controls().filters
-        for index in [2, 3, 4] {
+        for index in [2, 3, 4, 5] {
             try mounted.native.press(controls[index].identifier)
             try await mounted.bodyLayoutsPrepared()
         }

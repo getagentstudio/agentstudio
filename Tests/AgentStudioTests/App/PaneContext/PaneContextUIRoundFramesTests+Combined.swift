@@ -127,7 +127,7 @@ extension PaneContextUIRoundFramesTests {
         case allOn, needsYou, needsYouAndInfo, allOff, nothingMatches
         var membership: Int {
             switch self {
-            case .allOn: 15
+            case .allOn: 31
             case .needsYou: 1
             case .needsYouAndInfo: 9
             case .allOff: 0
