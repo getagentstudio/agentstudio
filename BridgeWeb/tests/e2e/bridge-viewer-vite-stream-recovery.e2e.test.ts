@@ -110,12 +110,16 @@ test.for([
 					phase = 'hold old resnapshot and accept newer File demand';
 					const held = await server.testLaunch.observeStep(phase, resnapshotFault.held).value();
 					await page.getByTestId('worktree-file-search-toggle').click();
+					resnapshotFault.armScope(
+						resnapshotFault.intermediate === null ? 'successor' : 'intermediate',
+					);
 					await page.getByTestId('worktree-file-search-input').fill(fixture.oracle.largeFilePath);
 					let intermediateRevision: number | null = null;
 					if (resnapshotFault.intermediate !== null) {
 						intermediateRevision = await server.testLaunch
 							.observeStep('intermediate scope result held', resnapshotFault.intermediate.held)
 							.value();
+						resnapshotFault.armScope('successor');
 						await page.getByTestId('worktree-file-search-input').fill('');
 						await server.testLaunch
 							.observeStep(
