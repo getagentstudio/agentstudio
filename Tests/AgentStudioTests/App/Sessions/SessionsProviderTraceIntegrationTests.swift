@@ -139,15 +139,15 @@ struct SessionsProviderTraceIntegrationTests {
         #expect(reopened?.status == .working(.active))
     }
 
-    @Test("the sequenced ask port wins after an ended binding and ignores delayed summaries")
+    @Test("the sequenced ask port updates a live binding and preserves Ended")
     func openAsksJoinTheirOwnBinding() async throws {
         try await withRecordedStatusIngestion { ingestion, adapter, paneId in
             try await sendRecordedStatus("Elicitation.SessionStart", adapter: adapter, paneId: paneId)
-            let generation = try #require(try await ingestion.sessionSummary(paneId: paneId)?.bindingGeneration)
+            let baseline = try #require(try await ingestion.sessionSummary(paneId: paneId))
+            let generation = baseline.bindingGeneration
             await ingestion.receiveOpenAskSummary(
                 .init(
                     bindingGenerationId: generation, summary: .init(sequence: 1, approval: 1, question: 0, blocked: 0)))
-            try await sendRecordedStatus("Elicitation.SessionEnd", adapter: adapter, paneId: paneId)
             #expect(try await ingestion.sessionSummary(paneId: paneId)?.status == .needsYou(.approval))
             await ingestion.receiveOpenAskSummary(
                 .init(
@@ -155,6 +155,16 @@ struct SessionsProviderTraceIntegrationTests {
             await ingestion.receiveOpenAskSummary(
                 .init(
                     bindingGenerationId: generation, summary: .init(sequence: 1, approval: 1, question: 0, blocked: 0)))
+            #expect(try await ingestion.sessionSummary(paneId: paneId)?.status == baseline.status)
+            await ingestion.receiveOpenAskSummary(
+                .init(
+                    bindingGenerationId: generation, summary: .init(sequence: 3, approval: 1, question: 0, blocked: 0)))
+            #expect(try await ingestion.sessionSummary(paneId: paneId)?.status == .needsYou(.approval))
+            try await sendRecordedStatus("Elicitation.SessionEnd", adapter: adapter, paneId: paneId)
+            #expect(try await ingestion.sessionSummary(paneId: paneId)?.status == .idle(.ended))
+            await ingestion.receiveOpenAskSummary(
+                .init(
+                    bindingGenerationId: generation, summary: .init(sequence: 4, approval: 1, question: 0, blocked: 0)))
             #expect(try await ingestion.sessionSummary(paneId: paneId)?.status == .idle(.ended))
         }
     }
