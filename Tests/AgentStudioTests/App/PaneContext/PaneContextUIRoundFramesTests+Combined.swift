@@ -62,7 +62,7 @@ extension PaneContextUIRoundFramesTests {
     @Test(
         "Combined D83/D84a/D85 component review originals",
         .enabled(if: ProcessInfo.processInfo.environment["AGENTSTUDIO_UI_ROUND_REVIEW"] == "1"),
-        arguments: CombinedFrame.reviewCases, [440, 480])
+        arguments: CombinedFrame.reviewCases, [440, 480, 560])
     func renderCombinedFrames(frame: CombinedFrame, width: Int) async throws {
         installTestCoreAtomsIfNeeded()
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
@@ -88,6 +88,9 @@ extension PaneContextUIRoundFramesTests {
             for root in native.roots { root.appearance = NSAppearance(named: .darkAqua) }
             native.layout()
             let panel = try #require(native.find("pane-context.popover-panel") as? NSView)
+            if frame == .shortRows || frame == .proseClosed || frame == .questionOpen {
+                #expect(abs(panel.bounds.width - CGFloat(width)) <= 1, "Capture the requested primary width")
+            }
             try applyLocalView(panel)
             inputs.model = await Self.prepareCombinedBodies(inputs.model, geometry: inputs.geometry, pane: pane)
             native.layout()

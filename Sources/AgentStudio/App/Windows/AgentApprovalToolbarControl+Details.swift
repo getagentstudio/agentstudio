@@ -55,7 +55,8 @@ extension AgentApprovalToolbarControl {
                 metadata(icon: MetadataSymbol.pane, "Target pane", value: action.target)
                 metadata(
                     icon: MetadataSymbol.age, "Wait timeout",
-                    value: "\(request.waitLabel) (expires in \(labels.remaining[request.id] ?? "—"))")
+                    value: request.waitLabel
+                        + (labels.remaining[request.id].map { " (expires in \($0))" } ?? ""))
             }
         }
         .font(.system(size: AppStyles.General.Typography.textSm))
@@ -66,7 +67,9 @@ extension AgentApprovalToolbarControl {
             metadataGrid {
                 metadata(icon: "checkmark.shield", "Scope", value: grant.scopeLabel)
                 metadata(icon: MetadataSymbol.agent, "Caller", value: grant.caller)
-                metadata(icon: MetadataSymbol.age, "Remaining", value: "\(labels.remaining[grant.id] ?? "—") left")
+                if let remaining = labels.remaining[grant.id] {
+                    metadata(icon: MetadataSymbol.age, "Remaining", value: remaining + " left")
+                }
             }
         }
         .font(.system(size: AppStyles.General.Typography.textSm))
@@ -189,11 +192,17 @@ extension AgentApprovalToolbarControl {
         static let age = "clock"
     }
 
-    func rowTitle(_ title: String) -> some View {
+    func rowTitle(_ title: String, scope: String? = nil) -> some View {
         Text(title)
             .font(.system(size: AppStyles.General.Typography.textBase, weight: .medium))
             .foregroundStyle(.primary)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                if let scope {
+                    AccessibilityLabelBridge(
+                        identifier: "agent-approvals.row-title." + scope, label: title, role: .staticText)
+                }
+            }
     }
 
     func metadataLine<Items: View>(@ViewBuilder items: () -> Items) -> some View {

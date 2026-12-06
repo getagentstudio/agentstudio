@@ -233,12 +233,22 @@ extension PaneContextUIRoundFramesTests {
         let scope = galleryScope(pane, row.id)
         let badge = try #require(host.native.find("pane-context.message-badge." + scope) as? NSView)
         let age = try #require(host.native.find("pane-context.message-age." + scope) as? NSView)
+        let title = try #require(host.native.find("pane-context.message-text." + scope) as? NSView)
+        let panel = try #require(host.native.find("pane-context.popover-panel") as? NSView)
         #expect(badge.accessibilityLabel() == row.badge)
         let badgeFrame = badge.convert(badge.bounds, to: nil)
         let ageFrame = age.convert(age.bounds, to: nil)
-        #expect(badgeFrame.width <= AppStyles.Components.PaneContext.trailingMetadataWidth)
+        let titleFrame = title.convert(title.bounds, to: nil)
+        let panelFrame = panel.convert(panel.bounds, to: nil)
         #expect(ageFrame.width <= AppStyles.Components.PaneContext.trailingMetadataWidth)
-        #expect(abs(badgeFrame.maxX - ageFrame.maxX) <= 1)
+        #expect(abs(badgeFrame.midY - titleFrame.midY) <= 3, "Outcome badge shares the first title line")
+        #expect(ageFrame.maxY <= titleFrame.minY, "Age stays on the second line below the title")
+        if let settled = host.native.find("pane-context.settled." + scope) as? NSView {
+            let settledFrame = settled.convert(settled.bounds, to: nil)
+            #expect(abs(settledFrame.midY - ageFrame.midY) <= 3, "Settled description shares the age line")
+        }
+        let rightInset = AppStyles.Components.PopoverPanel.contentPadding + AppStyles.General.Spacing.loose
+        #expect(abs(panelFrame.maxX - ageFrame.maxX - rightInset) <= 2, "Age keeps the body action's right inset")
     }
 
     private func captureGalleryPanel(_ host: PaneContextPreparedNativeHost, name: String) throws {

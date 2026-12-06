@@ -280,6 +280,7 @@ package struct AskAnswerForm: View {
             AccessibilityPressBridge(
                 identifier: option.control.identifier(in: scope), label: option.control.label,
                 value: isSelected ? "Selected" : "Not selected",
+                role: .radioButton, isSelected: isSelected,
                 help: option.control.tooltip.text,
                 action: { draft.setChoice(option.id, selected: true, allowsMultiple: false) })
         }
@@ -296,6 +297,7 @@ package struct AskAnswerForm: View {
             AccessibilityPressBridge(
                 identifier: option.control.identifier(in: scope), label: option.control.label,
                 value: isSelected ? "Selected" : "Not selected",
+                role: .checkBox, isSelected: isSelected,
                 help: option.control.tooltip.text,
                 action: { draft.setChoice(option.id, selected: !isSelected, allowsMultiple: true) })
         }

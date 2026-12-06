@@ -5,6 +5,7 @@ package struct AccessibilityPressBridge: NSViewRepresentable {
     let identifier: String
     let label: String
     let value: String?
+    let role: NSAccessibility.Role
     let isEnabled: Bool
     let isSelected: Bool
     let help: String?
@@ -14,6 +15,7 @@ package struct AccessibilityPressBridge: NSViewRepresentable {
         identifier: String,
         label: String,
         value: String? = nil,
+        role: NSAccessibility.Role = .button,
         isEnabled: Bool = true,
         isSelected: Bool = false,
         help: String? = nil,
@@ -22,6 +24,7 @@ package struct AccessibilityPressBridge: NSViewRepresentable {
         self.identifier = identifier
         self.label = label
         self.value = value
+        self.role = role
         self.isEnabled = isEnabled
         self.isSelected = isSelected
         self.help = help
@@ -33,6 +36,7 @@ package struct AccessibilityPressBridge: NSViewRepresentable {
         view.identifier = NSUserInterfaceItemIdentifier(identifier)
         view.label = label
         view.value = value
+        view.role = role
         view.isEnabled = isEnabled
         view.isSelected = isSelected
         view.help = help
@@ -44,6 +48,7 @@ package struct AccessibilityPressBridge: NSViewRepresentable {
         nsView.identifier = NSUserInterfaceItemIdentifier(identifier)
         nsView.label = label
         nsView.value = value
+        nsView.role = role
         nsView.isEnabled = isEnabled
         nsView.isSelected = isSelected
         nsView.help = help
@@ -55,6 +60,7 @@ package struct AccessibilityPressBridge: NSViewRepresentable {
 package final class AccessibilityPressBridgeView: NSView {
     var label = ""
     var value: String?
+    var role: NSAccessibility.Role = .button
     var isEnabled = true
     var isSelected = false
     var help: String?
@@ -65,7 +71,7 @@ package final class AccessibilityPressBridgeView: NSView {
     }
 
     package override func accessibilityRole() -> NSAccessibility.Role? {
-        .button
+        role
     }
 
     package override func accessibilityIdentifier() -> String {

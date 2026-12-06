@@ -68,15 +68,6 @@ enum AgentApprovalControl: String {
                 icon: .system(.clock)))
     }
 
-    static func grantScopePresentation(for window: IPCActionTimedGrantPolicy.WindowOption) -> PaneContextControlModel {
-        presentation(
-            Self.grantScope.rawValue,
-            action: ActionSpec(
-                label: window.shortLabel,
-                helpText: "Choose where the \(window.durationPhrase) grant applies",
-                icon: .system(.clock)))
-    }
-
     static func toolbarPresentation() -> PaneContextControlModel {
         presentation("toolbar", action: toolbarActionSpec())
     }
@@ -137,7 +128,7 @@ enum AgentApprovalControl: String {
         case .denialReason:
             ActionSpec(label: "Reason (optional)", helpText: "Explain the denial", icon: .system(.docText))
         case .grantScope:
-            ActionSpec(label: "5m", helpText: "Choose where the 5-minute grant applies", icon: .system(.clock))
+            ActionSpec(label: "Grant scope", helpText: "Choose where the agent grant applies", icon: .system(.folder))
         case .workspace:
             ActionSpec(
                 label: "Workspace", helpText: "Keep the timed grant in the target workspace", icon: .system(.folder))
