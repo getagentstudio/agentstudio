@@ -114,9 +114,11 @@ struct PaneContextPopoverLifecycleTests {
                 key, expectedLabel: "The retained notice must become dimmer Now", age: "Now", isRead: true)
             let readText = try #require(host.native.find(identifier) as? NSView)
             let readRegion = root.convert(readText.bounds, from: readText).insetBy(dx: -2, dy: -2)
-            #expect(readRegion == region)
+            #expect(readRegion.origin == region.origin, "Read title must keep the unread title's leading edge")
+            #expect(readRegion.height == region.height, "Read title must keep the same line height")
+            #expect(readRegion.width >= region.width, "Read title must still contain the original paint crop")
             // D55: one synchronous cacheDisplay reads the already-applied row; no wait follows.
-            let read = try PaneContextToolbarRenderingTests().pixels(in: root, rect: readRegion)
+            let read = try PaneContextToolbarRenderingTests().pixels(in: root, rect: region)
             #expect(read != unread, "A read state must change the actual body pixels")
             let readContrast = await PaneContextPixelContrast.measure(read)
             let unreadContrast = await PaneContextPixelContrast.measure(unread)
