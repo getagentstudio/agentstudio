@@ -55,6 +55,25 @@ test.for([
 			let ownerObservation: Awaited<
 				ReturnType<typeof installSelectedContentOwnerObservation>
 			> | null = null;
+			const reportRetentionFailure = (kind: 'sample' | 'exception', value: unknown): void => {
+				const retainedFailures = failures?.readRetained();
+				const controlCorrelations =
+					retainedFailures !== null &&
+					typeof retainedFailures === 'object' &&
+					'controlCorrelations' in retainedFailures
+						? retainedFailures.controlCorrelations
+						: null;
+				const retentionOutcome =
+					kind === 'exception'
+						? {
+								name: value instanceof Error ? value.name : 'unknown',
+								message: value instanceof Error ? value.message : String(value),
+							}
+						: value;
+				process.stderr.write(
+					`STREAM_RECOVERY_RETENTION_FAILURE ${JSON.stringify({ scenario, phase, kind, retentionOutcome, controlCorrelations })}\n`,
+				);
+			};
 			try {
 				server = await startBridgeViewerOwnedViteProductServer(fixture.oracle);
 				if (streamState !== 'direct') proxy = await startBridgeStreamFaultProxy(server.origin);
@@ -201,10 +220,16 @@ test.for([
 						{
 							name: 'retention observation',
 							run: async (): Promise<void> => {
-								if (retention !== null)
-									expect
-										.soft(await retention.stop(), 'last-complete selected File must remain mounted')
-										.toBeNull();
+								if (retention === null) return;
+								let sample: Awaited<ReturnType<typeof retention.stop>>;
+								try {
+									sample = await retention.stop();
+								} catch (error: unknown) {
+									reportRetentionFailure('exception', error);
+									throw error;
+								}
+								if (sample !== null) reportRetentionFailure('sample', sample);
+								expect.soft(sample, 'last-complete selected File must remain mounted').toBeNull();
 							},
 						},
 						{
