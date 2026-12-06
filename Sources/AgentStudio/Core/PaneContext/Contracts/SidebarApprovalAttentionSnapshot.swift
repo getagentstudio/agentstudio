@@ -92,6 +92,7 @@ package struct SidebarActionNotice: Equatable, Identifiable, Sendable {
     package let entries: [String]
     package let createdAt: Date
     package let outcome: Outcome
+    package let grantedWindowDurationSeconds: Int?
     package let caller: String?
     package let target: String?
     package let method: String?
@@ -101,7 +102,7 @@ package struct SidebarActionNotice: Equatable, Identifiable, Sendable {
     package init(
         id: UUID, correlationId: UUID, title: String, entries: [String] = [], createdAt: Date = .distantPast,
         outcome: Outcome = .other, caller: String? = nil, target: String? = nil, method: String? = nil,
-        commandSummary: String? = nil, targetPaneId: UUID? = nil
+        commandSummary: String? = nil, targetPaneId: UUID? = nil, grantedWindowDurationSeconds: Int? = nil
     ) {
         self.id = id
         self.correlationId = correlationId
@@ -109,6 +110,7 @@ package struct SidebarActionNotice: Equatable, Identifiable, Sendable {
         self.entries = entries
         self.createdAt = createdAt
         self.outcome = outcome
+        self.grantedWindowDurationSeconds = grantedWindowDurationSeconds
         self.caller = caller
         self.target = target
         self.method = method

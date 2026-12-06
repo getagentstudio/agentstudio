@@ -7,11 +7,13 @@ package struct MessagesPopoverModel: Sendable, Equatable {
     package let nextSourcesAfter: UUID?
     package let hasNotices: Bool
     package let unreadCount: Int
+    package let resolvedCount: Int
     package let filters: [MessagesFilterModel]
 
     package init(
         groups: [MessagesGroupModel], pages: [MessagePageCursorModel], remainingLiveSources: Int,
-        nextSourcesAfter: UUID?, hasNotices: Bool, unreadCount: Int, filters: [MessagesFilterModel]
+        nextSourcesAfter: UUID?, hasNotices: Bool, unreadCount: Int, resolvedCount: Int = 0,
+        filters: [MessagesFilterModel]
     ) {
         self.groups = groups
         self.pages = pages
@@ -19,6 +21,7 @@ package struct MessagesPopoverModel: Sendable, Equatable {
         self.nextSourcesAfter = nextSourcesAfter
         self.hasNotices = hasNotices
         self.unreadCount = unreadCount
+        self.resolvedCount = resolvedCount
         self.filters = filters
     }
 
@@ -40,13 +43,15 @@ package struct MessagesPopoverModel: Sendable, Equatable {
         }
         return .init(
             groups: groups, pages: pages, remainingLiveSources: remainingLiveSources,
-            nextSourcesAfter: nextSourcesAfter, hasNotices: hasNotices, unreadCount: unreadCount, filters: filters)
+            nextSourcesAfter: nextSourcesAfter, hasNotices: hasNotices, unreadCount: unreadCount,
+            resolvedCount: resolvedCount, filters: filters)
     }
 }
 
-/// Each opening owns an include mask: all four bits show all types, zero shows no rows.
+/// Each opening owns an include mask: five groups, zero shows no rows.
 package struct MessagesFilterModel: Sendable, Equatable, Identifiable {
-    package static let chipMemberships = [1, 2, 4, 8]
+    package static let chipMemberships = [1, 2, 4, 8, 16]
+    package static let allMemberships = 31
     package let id: Int
     package let control: PaneContextControlModel
     package let groups: [MessagesGroupModel]
@@ -97,6 +102,7 @@ package struct MessagesGroupModel: Sendable, Equatable {
     package enum Header: Sendable, Equatable {
         case plain
         case kindChip(KindChipModel, PaneContextControlModel)
+        case resolved(count: Int)
     }
     package enum Kind: String, Hashable, Sendable {
         case failed, needsYou, done, info, resolved

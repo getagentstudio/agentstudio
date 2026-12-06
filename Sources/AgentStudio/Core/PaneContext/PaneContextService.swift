@@ -16,6 +16,7 @@ final class PaneContextRetirementMailboxBox: Sendable {
 
 struct PaneContextStartupCommit: Sendable {
     let settlements: [(PaneContextMessageKey, PaneContextSettlementCommit)]
+    let reconciledReceiptSources: Set<PaneId>
 }
 
 private enum PaneContextMessageActionAdmission: Sendable {
@@ -121,7 +122,10 @@ package actor PaneContextService: PaneContextDetailReading, PaneContextPersonAct
                                 currentBindingGeneration: binding)
                         )
                     }
-                    return PaneContextStartupCommit(settlements: settlements)
+                    let reconciledReceiptSources = try Self.reconcilePendingAnswerReceipts(
+                        database, currentBindingGeneration: binding)
+                    return PaneContextStartupCommit(
+                        settlements: settlements, reconciledReceiptSources: reconciledReceiptSources)
                 }
             }
         }
@@ -140,16 +144,45 @@ package actor PaneContextService: PaneContextDetailReading, PaneContextPersonAct
             return
         }
         didOpen = true
-        recordInvalidations(
-            Set(
-                startup.settlements.compactMap { key, commit in
-                    if case .settled = commit.result { return key.paneId }
-                    return nil
-                }))
+        let settledSources = Set(
+            startup.settlements.compactMap { key, commit in
+                if case .settled = commit.result { return key.paneId }
+                return nil
+            })
+        recordInvalidations(settledSources.union(startup.reconciledReceiptSources))
         for (key, commit) in startup.settlements { await acceptSettlement(commit, key: key) }
         try await drainRetirements()
         await refreshDeadline()
         await startPresentation()
+    }
+
+    /// A binding end can commit before its receipt callback runs. Reconcile in the
+    /// startup writer transaction against the Sessions owner's exact current binding.
+    private static func reconcilePendingAnswerReceipts(
+        _ database: Database, currentBindingGeneration: @Sendable (PaneId, Database) throws -> UUID?
+    ) throws -> Set<PaneId> {
+        let pendingBindings = try Row.fetchAll(
+            database,
+            sql: """
+                SELECT DISTINCT pane_id, sender_binding_generation FROM pane_request
+                WHERE state = 'answered' AND receipt = 'notYetConfirmed'
+                """)
+        var affectedSources = Set<PaneId>()
+        for row in pendingBindings {
+            let paneId = PaneId(existingUUID: try PaneContextStorage.uuid(row, "pane_id"))
+            let generation = try PaneContextStorage.uuid(row, "sender_binding_generation")
+            guard try currentBindingGeneration(paneId, database) != generation else { continue }
+            try database.execute(
+                sql: """
+                    UPDATE pane_request SET receipt = 'unconfirmed'
+                    WHERE pane_id = ? AND sender_binding_generation = ?
+                        AND state = 'answered' AND receipt = 'notYetConfirmed'
+                    """,
+                arguments: [paneId.uuidString, generation.uuidString])
+            if database.changesCount > 0 { affectedSources.insert(paneId) }
+        }
+        for source in affectedSources { try PaneContextStorage.bumpRevision(database, paneId: source) }
+        return affectedSources
     }
 
     func isPendingRetirement(_ paneId: PaneId) -> Bool {

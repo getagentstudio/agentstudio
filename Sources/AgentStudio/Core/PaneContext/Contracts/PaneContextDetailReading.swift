@@ -78,6 +78,7 @@ package struct PaneContextDetail: Sendable, Equatable {
     package let agentLine: AgentLineDetail?
     package let scopedSessions: [PaneContextScopedSessionSummary]
     package let hasDismissibleNotices: Bool
+    package let resolvedCountsBySource: [PaneId: Int]
     package let messages: [AgentMessageDetail]
     package let drawerMessages: [DrawerMessageGroup]
     package let links: PaneLinksDetail
@@ -95,7 +96,8 @@ package struct PaneContextDetail: Sendable, Equatable {
         drawerMessages: [DrawerMessageGroup],
         links: PaneLinksDetail,
         pullRequests: PullRequestSummaryDetail,
-        truncation: DetailTruncation?
+        truncation: DetailTruncation?,
+        resolvedCountsBySource: [PaneId: Int]? = nil
     ) {
         self.paneId = paneId
         self.revision = revision
@@ -108,6 +110,26 @@ package struct PaneContextDetail: Sendable, Equatable {
         self.links = links
         self.pullRequests = pullRequests
         self.truncation = truncation
+        // In-memory callers without service metadata supply complete message fixtures.
+        self.resolvedCountsBySource =
+            resolvedCountsBySource
+            ?? Self.visibleResolvedCounts(
+                paneId: paneId, messages: messages, drawers: drawerMessages)
+    }
+
+    private static func visibleResolvedCounts(
+        paneId: PaneId, messages: [AgentMessageDetail], drawers: [DrawerMessageGroup]
+    ) -> [PaneId: Int] {
+        var counts: [PaneId: Int] = [:]
+        let own = messages.count { PaneContextPresentationRules.messageGroup(for: $0) == .resolved }
+        if own > 0 { counts[paneId] = own }
+        for drawer in drawers {
+            let count = drawer.messages.count {
+                PaneContextPresentationRules.messageGroup(for: $0) == .resolved
+            }
+            if count > 0 { counts[drawer.sourcePaneId] = count }
+        }
+        return counts
     }
 
     /// The public IPC identity field describes the requested pane, while native prompts use the full scope.

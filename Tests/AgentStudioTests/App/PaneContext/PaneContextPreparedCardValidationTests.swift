@@ -11,9 +11,9 @@ import Testing
 @MainActor
 @Suite("Pending card validation and resolved obligations", .serialized)
 struct PaneContextPreparedCardValidationTests {
-    enum Command: Sendable, CaseIterable { case answer, dismiss }
+    enum Command: Sendable, CaseIterable { case answer, dismiss, clearResolved, clearAllResolved }
 
-    @Test("Card identity never authorizes an ask command", arguments: Command.allCases)
+    @Test("Card identity never authorizes an ask or history clear command", arguments: Command.allCases)
     func cardMetadataHasNoAskActionAuthority(_ command: Command) async throws {
         let pane = PaneId.generateUUIDv7()
         let id = AgentMessageId.generateUUIDv7()
@@ -31,12 +31,15 @@ struct PaneContextPreparedCardValidationTests {
                 draft.text = "Card has no answer authority"
                 intent = .answer(target, draft)
             case .dismiss: intent = .dismiss(target)
+            case .clearResolved: intent = .clearResolved(target)
+            case .clearAllResolved: intent = .clearResolved(nil)
             }
             let result = await fixture.bindings.performPerson(intent, handle: handle)
             #expect(result.resolution == .refused(.requestNotCurrent))
             #expect(result.presentation == .keepPopover)
             #expect(await ports.answers.isEmpty)
             #expect(await ports.dismissals.isEmpty)
+            #expect(await ports.clearResolvedCalls.isEmpty)
             #expect(await ports.requests.isEmpty)
         }
     }

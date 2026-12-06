@@ -56,9 +56,11 @@ import {
 	type BridgeProductMetadataStreamLifecycleObservation,
 	type BridgeProductMetadataStreamFailureStage,
 } from './bridge-product-metadata-stream-health-diagnostics.js';
+import { createPhysicalMetadataScopeControlMux } from './bridge-product-physical-scope-control.js';
 import { BridgeProductReadAhead } from './bridge-product-read-ahead.js';
 import { encodeBridgeProductRequestBody } from './bridge-product-request-body.js';
 import type { BridgeProductRequestExecutor } from './bridge-product-request-executor.js';
+import { resnapshotRetainedView } from './bridge-product-retained-view-resnapshot.js';
 import {
 	BridgeProductControlRequestError,
 	type BridgeProductControlMux,
@@ -238,7 +240,15 @@ class BridgeProductTransportSessionImpl implements BridgeProductTransportSession
 		this.#deadlineClock = props.deadlineClock ?? defaultBridgeProductDeadlineClock;
 		this.#onViewRecoveryStatus = props.onViewRecoveryStatus;
 		this.#viewScopeOwner = new BridgeProductViewScopeOwner({
-			controlMux: props.controlMux,
+			controlMux: createPhysicalMetadataScopeControlMux({
+				controlMux: this.#controlMux,
+				readPhysicalReadiness: () => ({
+					fromRecovery:
+						this.#metadataReady !== null && this.#metadataReady !== this.#physicalMetadataReady,
+					recovering: this.#metadataRecoveryInFlight,
+					ready: this.#physicalMetadataReady?.promise ?? null,
+				}),
+			}),
 			createIdentifier: (): string => this.#createIdentifier('subscription'),
 			deadlineClock: this.#deadlineClock,
 			maximumConsecutiveResnapshots:
@@ -554,7 +564,10 @@ class BridgeProductTransportSessionImpl implements BridgeProductTransportSession
 		return this.#openMetadataStream(null);
 	}
 
-	#openMetadataStream(resumeFromStreamSequence: number | null): Promise<void> {
+	#openMetadataStream(
+		resumeFromStreamSequence: number | null,
+		ready: BridgeProductDeferred<void> = createBridgeProductDeferred<void>(),
+	): Promise<void> {
 		const request = bridgeProductMetadataStreamRequestSchema.parse({
 			kind: 'metadataStream.open',
 			metadataStreamId: this.#createIdentifier('metadata-stream'),
@@ -563,7 +576,6 @@ class BridgeProductTransportSessionImpl implements BridgeProductTransportSession
 			wireVersion: this.#authority.bootstrap.wireVersion,
 			workerInstanceId: this.#authority.bootstrap.workerInstanceId,
 		});
-		const ready = createBridgeProductDeferred<void>();
 		this.#physicalMetadataReady = ready;
 		if (this.#metadataReady === null) this.#metadataReady = ready;
 		const readTask = this.#readMetadataStream(request);
@@ -601,6 +613,9 @@ class BridgeProductTransportSessionImpl implements BridgeProductTransportSession
 		}
 		this.#publishMetadataStreamTransition('restartScheduled');
 		this.#metadataRecoveryInFlight = true;
+		const physicalReady = createBridgeProductDeferred<void>();
+		void physicalReady.promise.catch((): void => {});
+		this.#physicalMetadataReady = physicalReady;
 		const recoveryReady = createBridgeProductDeferred<void>();
 		void recoveryReady.promise.catch((): void => {});
 		this.#metadataRecoveryAttemptedSinceProgress = true;
@@ -623,7 +638,7 @@ class BridgeProductTransportSessionImpl implements BridgeProductTransportSession
 					if (subscription !== undefined) await subscription.applyReconciliation(outcome);
 				}),
 			);
-			await this.#openMetadataStream(response.metadataStreamSequenceBarrier);
+			await this.#openMetadataStream(response.metadataStreamSequenceBarrier, physicalReady);
 			const retainedSubscriptionIds = new Set(
 				response.reconciliation.flatMap((outcome) =>
 					outcome.disposition === 'retained' ? [outcome.subscriptionId] : [],
@@ -631,32 +646,17 @@ class BridgeProductTransportSessionImpl implements BridgeProductTransportSession
 			);
 			await Promise.all(
 				[...retainedSubscriptionIds].map(async (subscriptionId): Promise<void> => {
-					try {
-						await this.#viewScopeOwner.resnapshot(subscriptionId);
-					} catch (error) {
-						if (
-							!(error instanceof BridgeProductControlRequestError) ||
-							error.code !== 'unknown_subscription'
-						)
-							throw error;
-						const subscription = this.#subscriptions.get(subscriptionId);
-						if (subscription === undefined) return;
-						const claim = subscription.reconciliationClaim();
-						if (claim === null) return;
-						// Native has definitively lost this ID. The existing per-surface reset
-						// recovery opens a new E3 or publishes Retry when its budget is spent.
-						await subscription.applyReconciliation({
-							disposition: 'reopenRequired',
-							reason: 'native_missing',
-							requiredWorkerDerivationEpoch: claim.workerDerivationEpoch,
-							subscriptionId: claim.subscriptionId,
-							subscriptionKind: claim.subscriptionKind,
-						});
-					}
+					await resnapshotRetainedView({
+						owner: this.#viewScopeOwner,
+						readSubscription: () => this.#subscriptions.get(subscriptionId),
+						subscriptionId,
+					});
 				}),
 			);
 			recoveryReady.resolve();
 		} catch (error) {
+			physicalReady.reject(error);
+			if (this.#physicalMetadataReady === physicalReady) this.#physicalMetadataReady = null;
 			recoveryReady.reject(error);
 			if (this.#metadataReady === recoveryReady) this.#metadataReady = null;
 			throw error;

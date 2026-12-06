@@ -28,6 +28,8 @@ interface DesiredView {
 	readonly subscriptionId: string;
 	readonly subscriptionKind: ViewKind;
 	currentAdmission: AbortController | null;
+	currentScopeSettlement: Promise<BridgeProductViewScopeSettlement> | null;
+	acceptedScopeRevision: number | null;
 	scopeRevision: number;
 	desiredScope: ViewScope;
 	recoveryStatus: BridgeWorkerViewRecoveryStatusEvent['status'] | null;
@@ -116,6 +118,8 @@ export class BridgeProductViewScopeOwner {
 		this.#views.set(props.subscriptionId, {
 			consecutiveResnapshots: 0,
 			currentAdmission: null,
+			currentScopeSettlement: null,
+			acceptedScopeRevision: null,
 			desiredScope: props.scope,
 			recoveryStatus: null,
 			handle: this.#createIdentifier(),
@@ -168,48 +172,81 @@ export class BridgeProductViewScopeOwner {
 		const abortAdmission = (): void => admission.abort(props.signal?.reason);
 		props.signal?.addEventListener('abort', abortAdmission, { once: true });
 		if (props.signal?.aborted === true) abortAdmission();
-		try {
-			await this.#controlMux.setViewScope({
-				domain: 'default',
-				handle: view.handle,
-				incarnation: view.incarnation,
-				scope: props.scope,
-				scopeRevision,
-				signal: admission.signal,
-				subscriptionId: view.subscriptionId,
-				subscriptionKind: view.subscriptionKind,
-			});
-			if (view.scopeRevision !== scopeRevision) return { kind: 'cancelled' };
-			if (admission.signal.aborted) {
-				view.awaitingBegin = false;
-				return { kind: 'cancelled' };
-			}
-			if (view.awaitingBegin) this.#armReplacementBeginDeadline(view, 'default');
-			return { kind: 'accepted', scopeRevision };
-		} catch (error) {
-			if (admission.signal.aborted) {
+		const settlement = (async (): Promise<BridgeProductViewScopeSettlement> => {
+			try {
+				await this.#controlMux.setViewScope({
+					domain: 'default',
+					handle: view.handle,
+					incarnation: view.incarnation,
+					scope: props.scope,
+					scopeRevision,
+					signal: admission.signal,
+					subscriptionId: view.subscriptionId,
+					subscriptionKind: view.subscriptionKind,
+				});
+				if (view.scopeRevision !== scopeRevision) return { kind: 'cancelled' };
+				if (admission.signal.aborted) {
+					view.awaitingBegin = false;
+					return { kind: 'cancelled' };
+				}
+				view.acceptedScopeRevision = scopeRevision;
+				if (view.awaitingBegin) this.#armReplacementBeginDeadline(view, 'default');
+				return { kind: 'accepted', scopeRevision };
+			} catch (error) {
+				if (admission.signal.aborted) {
+					if (view.scopeRevision === scopeRevision) view.awaitingBegin = false;
+					return { kind: 'cancelled' };
+				}
 				if (view.scopeRevision === scopeRevision) view.awaitingBegin = false;
-				return { kind: 'cancelled' };
+				throw error;
+			} finally {
+				props.signal?.removeEventListener('abort', abortAdmission);
+				if (view.currentAdmission === admission) view.currentAdmission = null;
 			}
-			if (view.scopeRevision === scopeRevision) view.awaitingBegin = false;
-			throw error;
-		} finally {
-			props.signal?.removeEventListener('abort', abortAdmission);
-			if (view.currentAdmission === admission) view.currentAdmission = null;
-		}
+		})();
+		view.currentScopeSettlement = settlement;
+		return settlement;
 	}
 
 	async resnapshot(subscriptionId: string, domain = 'default'): Promise<void> {
-		const view = this.#views.get(subscriptionId);
-		if (view === undefined) return;
-		await this.requestResnapshot({
-			domain,
-			handle: view.handle,
-			incarnation: view.incarnation,
-			scopeRevision: view.scopeRevision,
-			subscriptionId: view.subscriptionId,
-			subscriptionKind: view.subscriptionKind,
-		});
+		while (true) {
+			const view = this.#views.get(subscriptionId);
+			if (view === undefined) return;
+			const scopeRevision = view.scopeRevision;
+			if (scopeRevision > 0 && view.acceptedScopeRevision !== scopeRevision) {
+				const settlement = view.currentScopeSettlement;
+				if (settlement === null) throw new Error('Current view scope has no E4 settlement.');
+				let outcome: BridgeProductViewScopeSettlement;
+				try {
+					outcome = await settlement;
+				} catch (error) {
+					if (this.#views.get(subscriptionId) !== view) return;
+					if (view.scopeRevision !== scopeRevision) continue;
+					throw error;
+				}
+				if (this.#views.get(subscriptionId) !== view) return;
+				if (view.scopeRevision !== scopeRevision) continue;
+				if (outcome.kind === 'cancelled') {
+					const renewed = await this.setScope({ scope: view.desiredScope, subscriptionId });
+					if (this.#views.get(subscriptionId) !== view) return;
+					if (renewed.kind === 'cancelled' && view.scopeRevision === scopeRevision + 1) {
+						throw new Error('Current view scope admission cancelled without a successor.');
+					}
+					continue;
+				}
+			}
+			if (scopeRevision > 0 && view.acceptedScopeRevision !== scopeRevision) {
+				throw new Error('View resnapshot requires a current accepted scope.');
+			}
+			return this.requestResnapshot({
+				domain,
+				handle: view.handle,
+				incarnation: view.incarnation,
+				scopeRevision,
+				subscriptionId: view.subscriptionId,
+				subscriptionKind: view.subscriptionKind,
+			});
+		}
 	}
 
 	requestResnapshot(request: ViewResnapshotAdmissionProps): Promise<void> {

@@ -41,9 +41,13 @@ struct PaneContextPopoverPerformanceTests {
                 onHeightWrite: { writes.append($0) })
             mounted = host
             try await host.open()
-            #expect(host.interactions.selectedFilter == 15, "The mixed 13-body proof opens all message types")
+            #expect(host.interactions.selectedFilter == 31, "The mixed 13-body proof opens all message types")
             try await finishOpeningLayouts(host)
             let row = MessageRowModel.Key(sourcePaneId: fixture.ownerId.uuid, messageId: initial.uuid)
+            let openingBodyGeometry = try #require(host.value?.bodyMeasurements[.message(row)])
+            let openingTitle = try #require(
+                host.native.find("pane-context.message-text." + row.controlScope) as? NSView)
+            let openingTitleWidth = openingTitle.bounds.width
             _ = try host.appliedMessage(
                 row, expectedLabel: PaneContextF10Scene.initialNotice + " Now", age: "Now", isRead: false)
             try await host.rendered()
@@ -69,6 +73,8 @@ struct PaneContextPopoverPerformanceTests {
             _ = try host.appliedMessage(
                 row, expectedLabel: PaneContextF10Scene.initialNotice + " 1 min ago", age: "1 min ago", isRead: false)
             try await host.rendered()
+            try assertStableTitleGeometry(
+                host, row: row, openingWidth: openingTitleWidth, openingGeometry: openingBodyGeometry)
             #expect(fixture.statements.end().isEmpty, "The real mounted minute update must perform no SQL")
             #expect(writes.count - openingWrites <= 3, "A minute label may cause at most one write per height region")
             #expect(
@@ -110,6 +116,15 @@ struct PaneContextPopoverPerformanceTests {
             try? await trace.close()
             throw error
         }
+    }
+
+    private func assertStableTitleGeometry(
+        _ host: PaneContextPreparedNativeHost, row: MessageRowModel.Key,
+        openingWidth: CGFloat, openingGeometry: PaneContextMessageBodyMeasurement
+    ) throws {
+        let minuteTitle = try #require(host.native.find("pane-context.message-text." + row.controlScope) as? NSView)
+        #expect(minuteTitle.bounds.width == openingWidth, "Minute age changes cannot resize the title")
+        #expect(host.value?.bodyMeasurements[.message(row)] == openingGeometry)
     }
 
     private func finishOpeningLayouts(_ host: PaneContextPreparedNativeHost) async throws {

@@ -67,12 +67,14 @@ actor PaneContextPopoverTestPorts: PaneContextDetailReading, PaneContextPersonAc
     private(set) var readsMarked: [(AgentMessageId, PaneId)] = []
     private(set) var actions: [MessageActionRequest] = []
     private(set) var dismissAllCalls: [(PaneId, Bool)] = []
+    private(set) var clearResolvedCalls: [(PaneId, Bool, PaneContextMessageKey?)] = []
     private var answerResults: [AnswerAskResult] = []
     var answerResult: AnswerAskResult = .answered
     var dismissResult: DismissResult = .done
     var markReadResult: MarkReadResult = .done
     var actionResult: MessageActionResult = .notFound
     var dismissAllResult: DismissAllNoticesResult = .dismissed(count: 0)
+    var clearResolvedResult: ClearResolvedMessagesResult = .cleared(count: 0)
     init(_ detail: PaneContextDetail, results: [PaneContextReadResult] = [], heldReads: Set<Int> = []) {
         fallback = detail
         self.results = results
@@ -87,6 +89,7 @@ actor PaneContextPopoverTestPorts: PaneContextDetailReading, PaneContextPersonAc
     func configureMarkRead(_ result: MarkReadResult) { markReadResult = result }
     func configureAction(_ result: MessageActionResult) { actionResult = result }
     func configureDismissAll(_ result: DismissAllNoticesResult) { dismissAllResult = result }
+    func configureClearResolved(_ result: ClearResolvedMessagesResult) { clearResolvedResult = result }
     func configureExactReads(_ results: [MessageReadResult], held: Set<Int> = []) {
         exactResults = results
         heldExactReads = held
@@ -171,6 +174,12 @@ actor PaneContextPopoverTestPorts: PaneContextDetailReading, PaneContextPersonAc
     func dismissAllNotices(paneId: PaneId, includingDrawers: Bool) async -> DismissAllNoticesResult {
         dismissAllCalls.append((paneId, includingDrawers))
         return dismissAllResult
+    }
+    func clearResolvedMessages(paneId: PaneId, includingDrawers: Bool, target: PaneContextMessageKey?) async
+        -> ClearResolvedMessagesResult
+    {
+        clearResolvedCalls.append((paneId, includingDrawers, target))
+        return clearResolvedResult
     }
     func finish() async throws {
         await invalidationPort.finish()

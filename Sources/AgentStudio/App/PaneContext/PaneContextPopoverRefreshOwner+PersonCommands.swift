@@ -136,6 +136,8 @@ extension PaneContextPopoverRefreshOwner {
             } else {
                 resolution = .refused(.actionNotAvailable)
             }
+        case .clearResolved(let key):
+            resolution = await clearResolvedMessages(key, command: command, context: context)
         case .dismissAllNotices:
             guard personIsCurrent(command) else { return retiredPerson(command) }
             resolution = .dismissAll(
@@ -145,11 +147,34 @@ extension PaneContextPopoverRefreshOwner {
         return await finishPerson(command, resolution: resolution, context: context)
     }
 
+    private func clearResolvedMessages(
+        _ key: PaneContextMessageKey?, command: PersonCommand, context: PersonContext
+    ) async -> PaneContextPopoverPersonCompletion.Resolution {
+        func permitsClear(_ snapshot: PaneContextActionSnapshot) -> Bool {
+            guard case .messages(let detail) = snapshot, detail != nil else { return false }
+            guard let key else { return true }
+            let message = PaneContextPopoverAnswerParsing.message(key.messageId, source: key.paneId, snapshot: snapshot)
+            return message.map { PaneContextPresentationRules.messageGroup(for: $0) == .resolved } ?? false
+        }
+        guard permitsClear(context.snapshot) else { return .refused(.clearResolvedNotAvailable) }
+        guard let current = await personContext(command), personIsCurrent(command) else {
+            return .refused(.openingRetired)
+        }
+        guard permitsClear(current.snapshot) else { return .refused(.clearResolvedNotAvailable) }
+        let result = await command.service.person.clearResolvedMessages(
+            paneId: command.key.paneId, includingDrawers: current.includingDrawers, target: key)
+        return .clearResolved(result)
+    }
+
     private func cardRequestRefusal(_ context: PersonContext, command: PersonCommand)
         -> PaneContextPopoverPersonCompletion?
     {
-        guard case .card = context.snapshot, command.intent.messageKey != nil else { return nil }
-        return .init(id: command.id, resolution: .refused(.requestNotCurrent), presentation: .keepPopover)
+        guard case .card = context.snapshot else { return nil }
+        switch command.intent {
+        case .dismissAllNotices: return nil
+        case .answer, .dismiss, .runAction, .clearResolved:
+            return .init(id: command.id, resolution: .refused(.requestNotCurrent), presentation: .keepPopover)
+        }
     }
 
     func retiredPerson(_ command: PersonCommand) -> PaneContextPopoverPersonCompletion {
@@ -209,9 +234,13 @@ extension PaneContextPopoverRefreshOwner {
             }
         case .action(let result): await PaneContextPopoverFeedback.action(result)
         case .dismissAll(let result): await PaneContextPopoverFeedback.dismissAll(result)
+        case .clearResolved(.cleared): nil
+        case .clearResolved(.unavailable(let failure)):
+            "Clear resolved unavailable: \(await PaneContextPopoverFeedback.unavailable(failure))"
         case .refused(.answerInMessages): "Answer this ask in Messages"
         case .refused(.dismissNotAvailable): "This message cannot be dismissed here"
         case .refused(.actionNotAvailable): "This message action is not available here"
+        case .refused(.clearResolvedNotAvailable): "Resolved history cannot be cleared here"
         case .refused(.requestNotCurrent), .refused(.openingRetired): nil
         }
     }

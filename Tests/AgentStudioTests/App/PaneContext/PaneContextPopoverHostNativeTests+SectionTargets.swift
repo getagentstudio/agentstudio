@@ -64,7 +64,7 @@ extension PaneContextPopoverHostNativeTests {
             try await mounted.open()
             try await mounted.rendered()
             #expect(mounted.interactions.selectedFilter == selection)
-            for (offset, membership) in [1, 2, 4, 8].enumerated() {
+            for (offset, membership) in [1, 2, 4, 8, 16].enumerated() {
                 let identifier = PaneContextPopoverControlProjection.controls().filters[offset + 1].identifier
                 let chip = try #require(mounted.native.find(identifier) as? any NSAccessibilityProtocol)
                 #expect(chip.isAccessibilitySelected() == (membership == selection))

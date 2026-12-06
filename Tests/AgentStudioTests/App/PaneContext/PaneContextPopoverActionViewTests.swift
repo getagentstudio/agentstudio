@@ -59,6 +59,7 @@ struct PaneContextPopoverActionViewTests {
                 dismissed = messageId
             },
             dismissAllNotices: {},
+            clearResolved: { _, _ in }, clearAllResolved: {},
             runAction: { messageId, source, action in
                 #expect(messageId == noticeId.uuid)
                 #expect(source == paneId.uuid)
@@ -120,6 +121,7 @@ struct PaneContextPopoverActionViewTests {
         let actions = MessagesPopoverActions(
             answer: { _, _, _ in }, dismiss: { _, _ in dismissed = true },
             dismissAllNotices: { dismissedAll = true },
+            clearResolved: { _, _ in }, clearAllResolved: {},
             runAction: { _, _, _ in }, goToPane: { _ in }, moreMessages: { _ in }, moreSources: { _ in },
             dismissPopover: {}, captureBodyGeometry: { _, _ in })
         try Self.withMounted(
@@ -158,6 +160,7 @@ struct PaneContextPopoverActionViewTests {
         let actions = MessagesPopoverActions(
             answer: { _, _, _ in answers += 1 }, dismiss: { _, _ in dismissals += 1 },
             dismissAllNotices: {},
+            clearResolved: { _, _ in }, clearAllResolved: {},
             runAction: { _, _, _ in }, goToPane: { focused = $0 }, moreMessages: { _ in }, moreSources: { _ in },
             dismissPopover: {}, captureBodyGeometry: { _, _ in })
         try Self.withMounted(
@@ -179,7 +182,7 @@ struct PaneContextPopoverActionViewTests {
 
     private static func interactions(_ model: MessagesPopoverModel) -> MessagesPopoverBindings {
         let owner = PaneContextPopoverInteractionState()
-        owner.beginOpening(1, initialSelection: 15)
+        owner.beginOpening(1, initialSelection: 31)
         let versions = Dictionary(uniqueKeysWithValues: model.messageRows.map { ($0.key, UUIDv7.generate()) })
         return owner.bindings(versions: versions, opening: 1, currentVersions: { versions })
     }

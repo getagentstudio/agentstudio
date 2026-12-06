@@ -1,5 +1,6 @@
 import AgentStudioInfrastructure
 import Foundation
+import GRDB
 import Testing
 
 @testable import AgentStudioCore
@@ -116,6 +117,86 @@ struct PaneContextAnswerPositionTests {
             await service.sessionEnded(bindingGenerationId: try fixture.bindingGenerationId)
 
             #expect(try await answerReceipt(fixture, service, id: ask.messageId) == .unconfirmed)
+        }
+    }
+
+    enum StartupBinding: CaseIterable, Sendable { case active, ended, replaced }
+
+    @Test(
+        "Startup reconciles only pending receipts whose exact binding is no longer active",
+        arguments: StartupBinding.allCases)
+    func startupReconcilesPendingReceipt(binding: StartupBinding) async throws {
+        try await withPaneContextService { fixture, service in
+            let confirmedAsk = fixture.ask()
+            try await fixture.sendCreated(confirmedAsk, to: service)
+            try #require(
+                await service.answer(
+                    .init(
+                        messageId: confirmedAsk.messageId, paneId: fixture.paneId, by: .localUser,
+                        value: .text("confirmed")))
+                    == .answered)
+            let acknowledgedPage = try await fixture.changes(service)
+            _ = try await fixture.changes(service, after: acknowledgedPage.nextPosition.value)
+            let confirmedReceipt = AnswerReceipt.confirmed(at: fixture.time.now)
+            try #require(try await answerReceipt(fixture, service, id: confirmedAsk.messageId) == confirmedReceipt)
+
+            let pendingAsk = fixture.ask(blocking: true)
+            let openAsk = fixture.ask()
+            try await fixture.sendCreated(pendingAsk, to: service)
+            try await fixture.sendCreated(openAsk, to: service)
+            try #require(
+                await service.answer(
+                    .init(
+                        messageId: pendingAsk.messageId, paneId: fixture.paneId, by: .localUser, value: .text("pending")
+                    ))
+                    == .answered)
+            let replay = try await fixture.changes(service, after: acknowledgedPage.nextPosition.value)
+            try #require(replay.entries.map(\.messageId) == [pendingAsk.messageId])
+            try #require(try await answerReceipt(fixture, service, id: pendingAsk.messageId) == .notYetConfirmed)
+
+            // The Sessions binding commit survives, but the receipt callback never commits.
+            switch binding {
+            case .active: break
+            case .ended:
+                try await fixture.databasePool.write { database in
+                    try database.execute(
+                        sql: "DELETE FROM test_pane_context_binding WHERE pane_id = ?",
+                        arguments: [fixture.paneId.uuidString])
+                }
+            case .replaced:
+                try await fixture.bind(
+                    .session(
+                        provider: try BridgeAgentProviderName("claude-code"),
+                        sessionRef: try BridgeAgentSessionRef("replacement"),
+                        bindingGeneration: UUIDv7.generate()))
+            }
+            await service.stop()
+
+            let restarted = fixture.makeService()
+            do {
+                let expected: AnswerReceipt = binding == .active ? .notYetConfirmed : .unconfirmed
+                #expect(try await answerReceipt(fixture, restarted, id: pendingAsk.messageId) == expected)
+                #expect(try await answerReceipt(fixture, restarted, id: confirmedAsk.messageId) == confirmedReceipt)
+                #expect(
+                    await restarted.waitForAskOutcome(messageId: pendingAsk.messageId, paneId: fixture.paneId)
+                        == .answered(.text("pending")))
+                #expect(
+                    try await fixture.detail(restarted).messages.first { $0.id == openAsk.messageId }?.shape
+                        == .ask(.question, .freeText(placeholder: nil), .nonBlocking, .open))
+                #expect(await restarted.readDisplay(paneId: fixture.paneId)?.own.kinds.needsYou == 1)
+                #expect(
+                    try await fixture.changes(restarted, after: acknowledgedPage.nextPosition.value).entries
+                        == replay.entries)
+                #expect(try await answerReceipt(fixture, restarted, id: pendingAsk.messageId) == expected)
+                _ = try await fixture.changes(restarted, after: replay.nextPosition.value)
+                #expect(
+                    try await answerReceipt(fixture, restarted, id: pendingAsk.messageId)
+                        == (binding == .active ? .confirmed(at: fixture.time.now) : .unconfirmed))
+                await restarted.stop()
+            } catch {
+                await restarted.stop()
+                throw error
+            }
         }
     }
 

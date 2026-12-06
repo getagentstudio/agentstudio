@@ -10,6 +10,14 @@ struct PaneMessageCountFoldTests {
     func outstandingStateTable(scenario: PaneMessageCountCase) throws {
         let source = PaneId.generateUUIDv7()
         let message = try countedMessage(source: source, importance: scenario.importance, shape: scenario.shape)
+        let resolved: Int
+        switch scenario.shape {
+        case .ask(_, _, _, .open): resolved = 0
+        case .ask: resolved = 1
+        case .notice(.withdrawn): resolved = 1
+        case .notice(.read) where scenario.importance == .attention || scenario.importance == .failure: resolved = 1
+        case .notice: resolved = 0
+        }
         let expected = PaneMessageCounts(
             kinds: .init(
                 failure: scenario.expectedType == .attention && scenario.importance == .failure ? 1 : 0,
@@ -19,11 +27,11 @@ struct PaneMessageCountFoldTests {
                 info: scenario.expectedType == .informational && scenario.importance == .info ? 1 : 0),
             newestOpenBlockingAskId: scenario.expectedType == .needsApproval ? message.detail.id : nil,
             oldestOpenAsk: scenario.expectedType == .needsApproval || scenario.expectedType == .needsReply
-                ? .init(paneId: source, messageId: message.detail.id) : nil)
+                ? .init(paneId: source, messageId: message.detail.id) : nil, resolved: resolved)
         #expect(PaneMessageCountFold.summarize(messages: [message], sourceOrder: [source]) == expected)
     }
 
-    @Test("Counts are additive across outstanding messages and exclude settled rows")
+    @Test("Outstanding and resolved counts are independent and additive")
     func mixedOutstandingMessages() throws {
         let owner = PaneId.generateUUIDv7()
         let blocking = try countedMessage(
@@ -40,7 +48,7 @@ struct PaneMessageCountFoldTests {
                 == PaneMessageCounts(
                     kinds: .init(failure: 1, needsYou: 2, done: 1, info: 0),
                     newestOpenBlockingAskId: blocking.detail.id,
-                    oldestOpenAsk: .init(paneId: owner, messageId: blocking.detail.id)))
+                    oldestOpenAsk: .init(paneId: owner, messageId: blocking.detail.id), resolved: 1))
     }
 
     @Test("Later drawer receive time wins even with a lower source position")

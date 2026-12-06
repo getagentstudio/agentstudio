@@ -81,12 +81,12 @@ extension PaneContextStorage {
                     throw PaneContextStorageFailure.decode("answer_kind")
                 }
                 _ = try answerReceipt(row)
-                countedState = .settled
-            case "handedBack", "dismissed", "expired", "withdrawn", "stale": countedState = .settled
+                countedState = .resolved
+            case "handedBack", "dismissed", "expired", "withdrawn", "stale": countedState = .resolved
             default: throw PaneContextStorageFailure.decode("state")
             }
         case .notice:
-            countedState = try noticeState(row) == .unread ? .unreadNotice(importance) : .settled
+            countedState = try PaneMessageCountInput.noticeState(noticeState(row), importance: importance)
         }
         let position = try unsigned(row, .position)
         let displayHidden = try flag(row, .displayHidden)

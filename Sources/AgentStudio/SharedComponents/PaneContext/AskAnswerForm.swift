@@ -74,36 +74,55 @@ package struct AskAnswerForm: View {
                     labelIdentifier: form.reason.identifier(in: scope) + ".label",
                     tooltip: form.reason.tooltip)
                 grantScope()
-                HStack(spacing: AppStyles.General.Spacing.standard) {
-                    leadingAction()
-                    Spacer(minLength: 0)
-                    PaneContextActionButton(
-                        form.deny,
-                        role: .iconAlternative(iconTint: AppStyles.Shell.Sidebar.chipDangerColor, octiconLoader),
-                        scope: scope
-                    ) { onDecision(.deny) }
-                    PaneContextActionButton(
-                        form.approveOnce,
-                        role: .iconAlternative(iconTint: AppStyles.General.Accent.primaryColor, octiconLoader),
-                        scope: scope
-                    ) { onDecision(.approveOnce) }
-                    if form.windowChoices.count > 1 {
-                        PaneContextSplitCommitButton(
-                            form.allowForWindow,
-                            scope: scope,
-                            octiconLoader: octiconLoader,
-                            choices: form.windowChoices.map {
-                                .init(id: $0.durationSeconds, label: $0.label, isSelected: $0.isSelected)
-                            },
-                            onPrimary: { onDecision(.allowForWindow(durationSeconds: form.selectedDurationSeconds)) },
-                            onSelectChoice: { onDecision(.allowForWindow(durationSeconds: $0)) })
-                    } else {
-                        PaneContextActionButton(form.allowForWindow, role: .iconCommit(octiconLoader), scope: scope) {
-                            onDecision(.allowForWindow(durationSeconds: form.selectedDurationSeconds))
-                        }
+                let navigation = leadingAction().fixedSize(horizontal: true, vertical: false)
+                let decisions = approvalDecisionButtons(form, octiconLoader: octiconLoader, onDecision: onDecision)
+                    .fixedSize(horizontal: true, vertical: false)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: AppStyles.General.Spacing.standard) {
+                        navigation
+                        Spacer(minLength: 0)
+                        decisions
+                    }
+                    VStack(alignment: .leading, spacing: AppStyles.General.Spacing.standard) {
+                        navigation
+                        decisions.frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
             })
+    }
+
+    private static func approvalDecisionButtons(
+        _ form: AskFormModel.TimedApprovalReview, octiconLoader: OcticonLoader,
+        onDecision: @escaping @MainActor (AskFormModel.TimedApprovalSelection) -> Void
+    ) -> some View {
+        HStack(spacing: AppStyles.General.Spacing.standard) {
+            PaneContextActionButton(
+                form.deny,
+                role: .iconAlternative(iconTint: AppStyles.Shell.Sidebar.chipDangerColor, octiconLoader),
+                scope: form.scope
+            ) { onDecision(.deny) }
+            PaneContextActionButton(
+                form.approveOnce,
+                role: .iconAlternative(iconTint: AppStyles.General.Accent.primaryColor, octiconLoader),
+                scope: form.scope
+            ) { onDecision(.approveOnce) }
+            if form.windowChoices.count > 1 {
+                PaneContextSplitCommitButton(
+                    form.allowForWindow,
+                    menuControl: form.durationMenu,
+                    scope: form.scope,
+                    octiconLoader: octiconLoader,
+                    choices: form.windowChoices.map {
+                        .init(id: $0.durationSeconds, label: $0.label, isSelected: $0.isSelected)
+                    },
+                    onPrimary: { onDecision(.allowForWindow(durationSeconds: form.selectedDurationSeconds)) },
+                    onSelectChoice: { onDecision(.allowForWindow(durationSeconds: $0)) })
+            } else {
+                PaneContextActionButton(form.allowForWindow, role: .iconCommit(octiconLoader), scope: form.scope) {
+                    onDecision(.allowForWindow(durationSeconds: form.selectedDurationSeconds))
+                }
+            }
+        }
     }
 
     package static func approvalReview<ScopeContent: View>(
@@ -261,6 +280,7 @@ package struct AskAnswerForm: View {
             AccessibilityPressBridge(
                 identifier: option.control.identifier(in: scope), label: option.control.label,
                 value: isSelected ? "Selected" : "Not selected",
+                role: .radioButton, isSelected: isSelected,
                 help: option.control.tooltip.text,
                 action: { draft.setChoice(option.id, selected: true, allowsMultiple: false) })
         }
@@ -277,6 +297,7 @@ package struct AskAnswerForm: View {
             AccessibilityPressBridge(
                 identifier: option.control.identifier(in: scope), label: option.control.label,
                 value: isSelected ? "Selected" : "Not selected",
+                role: .checkBox, isSelected: isSelected,
                 help: option.control.tooltip.text,
                 action: { draft.setChoice(option.id, selected: !isSelected, allowsMultiple: true) })
         }

@@ -22,6 +22,7 @@ enum PaneContextFocusedMessageProjection {
             paneId: detail.paneId, revision: detail.revision, agentTitle: detail.agentTitle,
             agentLine: detail.agentLine, scopedSessions: detail.scopedSessions,
             hasDismissibleNotices: detail.hasDismissibleNotices, messages: messages, drawerMessages: drawers,
-            links: detail.links, pullRequests: detail.pullRequests, truncation: detail.truncation)
+            links: detail.links, pullRequests: detail.pullRequests, truncation: detail.truncation,
+            resolvedCountsBySource: detail.resolvedCountsBySource)
     }
 }

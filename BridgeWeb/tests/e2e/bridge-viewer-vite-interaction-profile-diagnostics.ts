@@ -1,13 +1,19 @@
 import type { Page, Response } from 'playwright';
 
+import type { BridgeProductRequestErrorCode } from '../../src/core/comm-worker/bridge-product-contract-primitives.js';
 import {
 	bridgeProductAdmissionResponseSchema,
 	bridgeProductOperationResultRequestSchema,
 	bridgeProductOperationResultResponseSchema,
 } from '../../src/core/comm-worker/bridge-product-operation-wire-contracts.js';
+import type { BridgeProductOperationResultResponse } from '../../src/core/comm-worker/bridge-product-operation-wire-contracts.js';
 import {
 	bridgeProductControlRequestSchema,
 	bridgeProductControlResponseSchema,
+} from '../../src/core/comm-worker/bridge-product-session-contracts.js';
+import type {
+	BridgeProductControlRequest,
+	BridgeProductControlResponse,
 } from '../../src/core/comm-worker/bridge-product-session-contracts.js';
 import type { BridgeWorkerHealthEvent } from '../../src/core/comm-worker/bridge-worker-contracts.js';
 import { annotationProjectionQueryResultDiagnostic } from './bridge-viewer-vite-annotation-projection-test-support.ts';
@@ -29,6 +35,30 @@ interface ControlRejectionObservation {
 	readonly retryable: boolean;
 	readonly safeMessage: string | null;
 }
+
+interface ControlCorrelationObservation {
+	readonly atEpochMilliseconds: number;
+	readonly code: BridgeProductRequestErrorCode | null;
+	readonly nextExpectedRequestSequence: number | null;
+	readonly operationId: string | null;
+	readonly outcome: BridgeProductOperationResultResponse['outcome'] | 'admitted' | 'rejected';
+	readonly requestId: string | null;
+	readonly requestKind: BridgeProductControlRequest['kind'] | null;
+	readonly requestSequence: number | null;
+	readonly responseKind:
+		| BridgeProductControlResponse['kind']
+		| BridgeProductOperationResultResponse['kind']
+		| 'operation.admitted';
+	readonly subscriptionId: string | null;
+	readonly subscriptionKind:
+		| Extract<BridgeProductControlRequest, { kind: 'subscription.cancel' }>['subscriptionKind']
+		| null;
+}
+
+type ControlRequestCorrelation = Pick<
+	ControlCorrelationObservation,
+	'requestId' | 'requestKind' | 'requestSequence' | 'subscriptionId' | 'subscriptionKind'
+>;
 
 interface ResyncObservation {
 	readonly atEpochMilliseconds: number;
@@ -67,6 +97,7 @@ export async function observeInteractionProfileFailures(page: Page): Promise<{
 	readonly dispose: () => Promise<void>;
 	readonly read: () => Promise<{
 		readonly annotationQueries: readonly AnnotationQueryObservation[];
+		readonly controlCorrelations: readonly ControlCorrelationObservation[];
 		readonly controlRejections: readonly ControlRejectionObservation[];
 		readonly metadataHealthHistory: readonly MetadataHealthDiagnostic[];
 		readonly resyncs: readonly ResyncObservation[];
@@ -76,6 +107,7 @@ export async function observeInteractionProfileFailures(page: Page): Promise<{
 	}>;
 }> {
 	const annotationQueries: AnnotationQueryObservation[] = [];
+	const controlCorrelations: ControlCorrelationObservation[] = [];
 	const controlRejections: ControlRejectionObservation[] = [];
 	const resyncs: ResyncObservation[] = [];
 	const resnapshots: ResnapshotObservation[] = [];
@@ -83,8 +115,13 @@ export async function observeInteractionProfileFailures(page: Page): Promise<{
 		string,
 		{ readonly claimedSubscriptionIds: readonly string[]; readonly requestSequence: number }
 	>();
+	const pendingControlByOperationId = new Map<string, ControlRequestCorrelation>();
 	const pendingReads = new Set<Promise<void>>();
 	let unreadableControlResponseCount = 0;
+	const retainControlCorrelation = (observation: ControlCorrelationObservation): void => {
+		controlCorrelations.push(observation);
+		if (controlCorrelations.length > 96) controlCorrelations.shift();
+	};
 	await page.addInitScript((): void => {
 		let latest: MetadataHealthDiagnostic | undefined;
 		const history: MetadataHealthDiagnostic[] = [];
@@ -106,18 +143,43 @@ export async function observeInteractionProfileFailures(page: Page): Promise<{
 			const responseBody: unknown = await response.json();
 			const resultRequest = bridgeProductOperationResultRequestSchema.safeParse(requestBody);
 			if (resultRequest.success) {
-				const pendingResync = pendingResyncByOperationId.get(resultRequest.data.operationId);
-				if (pendingResync === undefined) return;
 				const result = bridgeProductOperationResultResponseSchema.safeParse(responseBody);
 				if (!result.success) return;
-				const reconciliation = bridgeProductControlResponseSchema.safeParse(result.data.result);
+				const operationId = result.data.operationId;
+				const requestCorrelation =
+					operationId === resultRequest.data.operationId
+						? pendingControlByOperationId.get(operationId)
+						: undefined;
+				const controlResult = bridgeProductControlResponseSchema.safeParse(result.data.result);
+				retainControlCorrelation({
+					atEpochMilliseconds: Date.now(),
+					code:
+						controlResult.success && controlResult.data.kind === 'request.error'
+							? controlResult.data.code
+							: result.data.failureCode,
+					nextExpectedRequestSequence:
+						controlResult.success && 'nextExpectedRequestSequence' in controlResult.data
+							? (controlResult.data.nextExpectedRequestSequence ?? null)
+							: null,
+					operationId,
+					outcome: result.data.outcome,
+					requestId: requestCorrelation?.requestId ?? null,
+					requestKind: requestCorrelation?.requestKind ?? null,
+					requestSequence: requestCorrelation?.requestSequence ?? null,
+					responseKind: controlResult.success ? controlResult.data.kind : result.data.kind,
+					subscriptionId: requestCorrelation?.subscriptionId ?? null,
+					subscriptionKind: requestCorrelation?.subscriptionKind ?? null,
+				});
+				if (requestCorrelation !== undefined) pendingControlByOperationId.delete(operationId);
+				const pendingResync = pendingResyncByOperationId.get(resultRequest.data.operationId);
+				if (pendingResync === undefined) return;
 				resyncs.push({
 					atEpochMilliseconds: Date.now(),
 					claimedSubscriptionIds: pendingResync.claimedSubscriptionIds,
 					operationId: resultRequest.data.operationId,
 					reconciliation:
-						reconciliation.success && reconciliation.data.kind === 'resync.accepted'
-							? reconciliation.data.reconciliation.map((outcome) => ({
+						controlResult.success && controlResult.data.kind === 'resync.accepted'
+							? controlResult.data.reconciliation.map((outcome) => ({
 									disposition: outcome.disposition,
 									reason: 'reason' in outcome ? outcome.reason : null,
 									subscriptionId: outcome.subscriptionId,
@@ -125,15 +187,67 @@ export async function observeInteractionProfileFailures(page: Page): Promise<{
 								}))
 							: [],
 					requestSequence: pendingResync.requestSequence,
-					responseKind: reconciliation.success ? reconciliation.data.kind : result.data.outcome,
+					responseKind: controlResult.success ? controlResult.data.kind : result.data.outcome,
 				});
 				if (resyncs.length > 32) resyncs.shift();
 				pendingResyncByOperationId.delete(resultRequest.data.operationId);
 				return;
 			}
 			const request = bridgeProductControlRequestSchema.parse(requestBody);
+			const requestCorrelation: ControlRequestCorrelation = {
+				requestId: request.requestId,
+				requestKind: request.kind,
+				requestSequence: request.requestSequence,
+				subscriptionId: 'subscriptionId' in request ? request.subscriptionId : null,
+				subscriptionKind:
+					'subscriptionKind' in request
+						? request.subscriptionKind
+						: request.kind === 'subscription.open'
+							? request.subscription.subscriptionKind
+							: null,
+			};
+			const admission = bridgeProductAdmissionResponseSchema.safeParse(responseBody);
+			if (admission.success) {
+				retainControlCorrelation({
+					atEpochMilliseconds: Date.now(),
+					code: admission.data.kind === 'request.error' ? admission.data.code : null,
+					nextExpectedRequestSequence:
+						admission.data.kind === 'request.error'
+							? admission.data.nextExpectedRequestSequence
+							: null,
+					operationId:
+						admission.data.kind === 'operation.admitted' ? admission.data.operationId : null,
+					outcome: admission.data.kind === 'operation.admitted' ? 'admitted' : 'rejected',
+					...requestCorrelation,
+					responseKind: admission.data.kind,
+				});
+				if (admission.data.kind === 'operation.admitted') {
+					const operationId = admission.data.operationId;
+					const earlierResultIndex = controlCorrelations.findIndex(
+						(observation) =>
+							observation.operationId === operationId &&
+							observation.responseKind !== 'operation.admitted',
+					);
+					if (earlierResultIndex >= 0) {
+						const earlierResult = controlCorrelations[earlierResultIndex];
+						if (earlierResult !== undefined) {
+							controlCorrelations[earlierResultIndex] = {
+								...earlierResult,
+								...requestCorrelation,
+							};
+						}
+					}
+					if (earlierResultIndex < 0) {
+						pendingControlByOperationId.set(operationId, requestCorrelation);
+						if (pendingControlByOperationId.size > 64) {
+							const oldestOperationId = pendingControlByOperationId.keys().next().value;
+							if (oldestOperationId !== undefined)
+								pendingControlByOperationId.delete(oldestOperationId);
+						}
+					}
+				}
+			}
 			if (request.kind === 'workerSession.resync') {
-				const admission = bridgeProductAdmissionResponseSchema.safeParse(responseBody);
 				if (admission.success && admission.data.kind === 'operation.admitted') {
 					pendingResyncByOperationId.set(admission.data.operationId, {
 						claimedSubscriptionIds: request.activeSubscriptions.map(
@@ -206,6 +320,7 @@ export async function observeInteractionProfileFailures(page: Page): Promise<{
 		},
 		readRetained: (): unknown => ({
 			annotationQueries: [...annotationQueries],
+			controlCorrelations: [...controlCorrelations],
 			controlRejections: [...controlRejections],
 			resyncs: [...resyncs],
 			resnapshots: [...resnapshots],
@@ -215,6 +330,7 @@ export async function observeInteractionProfileFailures(page: Page): Promise<{
 		read: async () => {
 			return {
 				annotationQueries: [...annotationQueries],
+				controlCorrelations: [...controlCorrelations],
 				controlRejections: [...controlRejections],
 				metadataHealthHistory: await page.evaluate(
 					() => window.bridgeInteractionMetadataHealthHistory ?? [],

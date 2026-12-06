@@ -15,6 +15,7 @@ package struct PaneContextMessageText: View {
         let octiconLoader: OcticonLoader
         let isDetailsSelected: Bool
         let showsBodyDetails: Bool
+        let showsExplanation: Bool
         let showsAge: Bool
         let onDetails: @MainActor () -> Void
     }
@@ -37,14 +38,15 @@ package struct PaneContextMessageText: View {
     package init(
         value: PaneContextMessageTextValue, application: PaneContextMessageTextApplication? = nil,
         octiconLoader: OcticonLoader, isDetailsSelected: Bool = false, showsBodyDetails: Bool = true,
-        showsAge: Bool = true,
+        showsExplanation: Bool = true, showsAge: Bool = true,
         onDetails: @escaping @MainActor () -> Void,
         onBodyGeometry: @escaping @MainActor (PaneContextTextBodyKey, PaneContextMessageBodyGeometry) -> Void
     ) {
         content = .prepared(
             .init(
                 value: value, application: application, octiconLoader: octiconLoader,
-                isDetailsSelected: isDetailsSelected, showsBodyDetails: showsBodyDetails, showsAge: showsAge,
+                isDetailsSelected: isDetailsSelected, showsBodyDetails: showsBodyDetails,
+                showsExplanation: showsExplanation, showsAge: showsAge,
                 onDetails: onDetails))
         self.onBodyGeometry = onBodyGeometry
     }
@@ -93,7 +95,7 @@ package struct PaneContextMessageText: View {
                 Text(messageBody).font(text.font.paintFont).lineSpacing(text.font.lineSpacing)
                     .foregroundStyle(.primary)
             }
-            if let explanation {
+            if showsExplanation, let explanation {
                 Text(explanation).font(.system(size: AppStyles.General.Typography.textSm)).foregroundStyle(.secondary)
             }
             if showsAgeRow {
@@ -120,6 +122,13 @@ package struct PaneContextMessageText: View {
         switch content {
         case .plain: true
         case .prepared(let text): text.showsAge
+        }
+    }
+
+    private var showsExplanation: Bool {
+        switch content {
+        case .plain: true
+        case .prepared(let text): text.showsExplanation
         }
     }
 
