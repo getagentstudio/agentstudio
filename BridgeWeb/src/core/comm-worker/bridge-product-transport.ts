@@ -243,6 +243,8 @@ class BridgeProductTransportSessionImpl implements BridgeProductTransportSession
 			controlMux: createPhysicalMetadataScopeControlMux({
 				controlMux: this.#controlMux,
 				readPhysicalReadiness: () => ({
+					fromRecovery:
+						this.#metadataReady !== null && this.#metadataReady !== this.#physicalMetadataReady,
 					recovering: this.#metadataRecoveryInFlight,
 					ready: this.#physicalMetadataReady?.promise ?? null,
 				}),

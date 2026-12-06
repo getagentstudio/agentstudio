@@ -3,6 +3,15 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { createBridgeProductDeferred } from './bridge-product-async-queue.js';
 import { bridgeProductBatchFrameSchema } from './bridge-product-batch-wire-contracts.js';
 import {
+	bridgeProductAdmissionResponseSchema,
+	bridgeProductOperationResultRequestSchema,
+	bridgeProductOperationResultResponseSchema,
+} from './bridge-product-operation-wire-contracts.js';
+import {
+	bridgeProductControlRequestSchema,
+	type BridgeProductControlRequest,
+} from './bridge-product-session-contracts.js';
+import {
 	createTransportHarness,
 	disposeTransportHarnesses,
 	metadataAccepted,
@@ -18,6 +27,214 @@ afterEach(async (): Promise<void> => {
 		await disposeTransportHarnesses();
 	} finally {
 		vi.unstubAllGlobals();
+	}
+});
+
+test('a refused pre-recovery File E4 joins replacement physical readiness and is readmitted once', async () => {
+	const recoveryStatuses: string[] = [];
+	const harness = createTransportHarness({
+		onViewRecoveryStatus: (event): void => {
+			recoveryStatuses.push(event.status);
+		},
+	});
+	const installed = createBridgeProductDeferred<number>();
+	const installedScopes: unknown[] = [];
+	harness.transport.setBatchFrameSinks?.({
+		install: async (installation): Promise<void> => {
+			installedScopes.push(installation.begin.scope);
+		},
+		certifiedInstallCompleted: (begin): void => installed.resolve(begin.scopeRevision),
+		receipt: (): void => {},
+		resnapshot: (): void => {},
+		resnapshotLatest: (): void => {},
+	});
+	const first = await establishFileSubscription(harness);
+	const terminal = first.events.next().then(
+		(): never => {
+			throw new Error('File subscription ended during held E4 recovery.');
+		},
+		(error: unknown): never => {
+			throw error;
+		},
+	);
+	observeSettlement(terminal, (): void => {});
+	const initial = await harness.transport.setViewScopeForSubscription?.({
+		scope: { kind: 'file', changeFilter: { kind: 'none' }, interests: [], pathScope: [] },
+		subscriptionId: first.subscription.subscriptionId,
+	});
+	if (initial?.kind !== 'accepted') throw new Error('Initial File E4 was not accepted.');
+	const currentRevision = initial.scopeRevision + 1;
+	const currentScope = {
+		kind: 'file',
+		changeFilter: { kind: 'none' },
+		interests: [{ lane: 'foreground', paths: ['src/current.ts'] }],
+		pathScope: ['src/current.ts'],
+	} as const;
+	const heldResult = createBridgeProductDeferred<Response>();
+	const heldResultRequested = createBridgeProductDeferred<string>();
+	const heldResync = createBridgeProductDeferred<Response>();
+	let oldOperationId: string | null = null;
+	harness.server.resyncHandler = (): Promise<Response> => heldResync.promise;
+	vi.stubGlobal(
+		'fetch',
+		async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const url = input instanceof Request ? input.url : input instanceof URL ? input.href : input;
+			if (url !== 'agentstudio://rpc/command') return harness.server.fetch(input, init);
+			const body = init?.body;
+			if (!ArrayBuffer.isView(body)) throw new Error('Missing binary control body.');
+			const command: unknown = JSON.parse(new TextDecoder().decode(body));
+			const control = bridgeProductControlRequestSchema.safeParse(command);
+			if (
+				control.success &&
+				control.data.kind === 'subscription.setScope' &&
+				control.data.subscriptionId === first.subscription.subscriptionId &&
+				control.data.scopeRevision === currentRevision &&
+				oldOperationId === null
+			) {
+				const response = await harness.server.fetch(input, init);
+				const admission = bridgeProductAdmissionResponseSchema.parse(await response.clone().json());
+				if (admission.kind !== 'operation.admitted')
+					throw new Error('Current File E4 was not admitted.');
+				oldOperationId = admission.operationId;
+				return response;
+			}
+			const result = bridgeProductOperationResultRequestSchema.safeParse(command);
+			if (result.success && result.data.operationId === oldOperationId) {
+				heldResultRequested.resolve(result.data.operationId);
+				return heldResult.promise;
+			}
+			return harness.server.fetch(input, init);
+		},
+	);
+	const update = harness.transport.setViewScopeForSubscription?.({
+		scope: currentScope,
+		subscriptionId: first.subscription.subscriptionId,
+	});
+	if (update === undefined) throw new Error('Current File scope update is unavailable.');
+	observeSettlement(update, (): void => {});
+	const operationId = await Promise.race([heldResultRequested.promise, terminal]);
+	harness.server.failMetadataReader(new Error('physical stream disconnected'));
+	const resync = await Promise.race([
+		harness.server.waitForControlKind('workerSession.resync'),
+		terminal,
+	]);
+	if (resync.kind !== 'workerSession.resync') throw new Error('Expected a resync request.');
+	let physicalAccepted = false;
+	try {
+		expect(resync.activeSubscriptions.map((claim) => claim.subscriptionId)).toContain(
+			first.subscription.subscriptionId,
+		);
+		heldResult.resolve(
+			new Response(
+				JSON.stringify(
+					bridgeProductOperationResultResponseSchema.parse({
+						failureCode: 'resync_required',
+						kind: 'operation.result',
+						operationId,
+						outcome: 'refused',
+						result: null,
+					}),
+				),
+			),
+		);
+		heldResync.resolve(retainedResponse(resync));
+		const resumed = await Promise.race([harness.server.waitForMetadataStream(2), terminal]);
+		if (resumed.resumeFromStreamSequence === null)
+			throw new Error('Missing resumed stream cursor.');
+		const oldScope = harness.server.controlRequests.find(
+			(
+				request,
+			): request is Extract<BridgeProductControlRequest, { kind: 'subscription.setScope' }> =>
+				request.kind === 'subscription.setScope' &&
+				request.subscriptionId === first.subscription.subscriptionId &&
+				request.scopeRevision === currentRevision,
+		);
+		if (oldScope === undefined) throw new Error('Missing admitted File E4.');
+		expect(
+			harness.server.controlRequests.filter(
+				(request) =>
+					request.kind === 'subscription.setScope' &&
+					request.subscriptionId === first.subscription.subscriptionId &&
+					request.scopeRevision === currentRevision,
+			),
+		).toHaveLength(1);
+		harness.server.emitMetadata(
+			metadataAccepted(resumed, resumed.resumeFromStreamSequence + 1, 'resumed'),
+		);
+		physicalAccepted = true;
+		const retry = await Promise.race([
+			harness.server.waitForControlRequestWhere(
+				(request) =>
+					request.kind === 'subscription.setScope' &&
+					request.subscriptionId === first.subscription.subscriptionId &&
+					request.scopeRevision === currentRevision &&
+					request.requestId !== oldScope.requestId,
+			),
+			terminal,
+		]);
+		if (retry.kind !== 'subscription.setScope') throw new Error('Expected re-admitted File E4.');
+		expect(retry.requestSequence).toBeGreaterThan(oldScope.requestSequence);
+		expect(retry.scope).toEqual(oldScope.scope);
+		expect(retry.handle).toBe(oldScope.handle);
+		expect(retry.incarnation).toBe(oldScope.incarnation);
+		expect(await Promise.race([update, terminal])).toEqual({
+			kind: 'accepted',
+			scopeRevision: currentRevision,
+		});
+		const resnapshot = await Promise.race([
+			harness.server.waitForControlRequestWhere(
+				(request) =>
+					request.kind === 'subscription.resnapshot' &&
+					request.subscriptionId === first.subscription.subscriptionId &&
+					request.scopeRevision === currentRevision,
+			),
+			terminal,
+		]);
+		if (resnapshot.kind !== 'subscription.resnapshot') throw new Error('Expected File E5.');
+		const identity = {
+			batchId: 'current-file-after-refused-pre-recovery-scope',
+			domain: resnapshot.domain,
+			handle: resnapshot.handle,
+			incarnation: resnapshot.incarnation,
+			metadataStreamId: resumed.metadataStreamId,
+			paneSessionId: resumed.paneSessionId,
+			scopeRevision: resnapshot.scopeRevision,
+			subscriptionId: resnapshot.subscriptionId,
+			subscriptionKind: resnapshot.subscriptionKind,
+			wireVersion: resumed.wireVersion,
+			workerInstanceId: resumed.workerInstanceId,
+		};
+		harness.server.emitMetadata(
+			bridgeProductBatchFrameSchema.parse({
+				...identity,
+				baseRevision: 0,
+				kind: 'subscription.batchBegin',
+				mode: 'snapshot',
+				partCount: 0,
+				scope: currentScope,
+				snapshotCause: 'requested',
+				streamSequence: resumed.resumeFromStreamSequence + 2,
+				targetRevision: 1,
+			}),
+		);
+		harness.server.emitMetadata(
+			bridgeProductBatchFrameSchema.parse({
+				...identity,
+				coveredScope: currentScope,
+				kind: 'subscription.batchComplete',
+				streamSequence: resumed.resumeFromStreamSequence + 3,
+			}),
+		);
+		expect(await Promise.race([installed.promise, terminal])).toBe(currentRevision);
+		expect(installedScopes).toEqual([currentScope]);
+		expect(recoveryStatuses).not.toContain('failedRetryable');
+	} finally {
+		if (!physicalAccepted) {
+			heldResync.resolve(retainedResponse(resync));
+		}
+		heldResult.reject(new Error('Held File E4 result was not consumed.'));
+		await Promise.allSettled([update]);
+		harness.server.shutdown();
 	}
 });
 
