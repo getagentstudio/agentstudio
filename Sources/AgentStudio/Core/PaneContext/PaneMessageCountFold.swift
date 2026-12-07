@@ -4,7 +4,6 @@ struct PaneMessageCountInput: Sendable {
     enum CountedState: Sendable {
         case openAsk(AskWaiting)
         case unreadNotice(MessageImportance)
-        case resolved
         case settled
     }
     let id: AgentMessageId
@@ -26,7 +25,7 @@ extension PaneMessageCountInput {
         case .ask(_, _, let waiting, let askState):
             switch askState {
             case .open: state = .openAsk(waiting)
-            case .answered, .handedBack, .dismissed, .expired, .withdrawn, .stale: state = .resolved
+            case .answered, .handedBack, .dismissed, .expired, .withdrawn, .stale: state = .settled
             }
         case .notice(let noticeState):
             state = Self.noticeState(noticeState, importance: message.detail.importance)
@@ -36,9 +35,7 @@ extension PaneMessageCountInput {
     static func noticeState(_ state: NoticeState, importance: MessageImportance) -> CountedState {
         switch state {
         case .unread: .unreadNotice(importance)
-        case .withdrawn: .resolved
-        case .read where importance == .attention || importance == .failure: .resolved
-        case .read, .dismissed: .settled
+        case .read, .dismissed, .withdrawn: .settled
         }
     }
 }
@@ -54,7 +51,6 @@ enum PaneMessageCountFold {
         var needsYou = 0
         var done = 0
         var info = 0
-        var resolved = 0
         var newest: PaneMessageCountInput?
         var oldest: PaneMessageCountInput?
         for message in inputs where !message.displayHidden && sourceRanks[message.sourcePaneId] != nil {
@@ -74,7 +70,6 @@ enum PaneMessageCountFold {
                 case .done: done += 1
                 case .info: info += 1
                 }
-            case .resolved: resolved += 1
             case .settled: break
             }
 
@@ -82,7 +77,7 @@ enum PaneMessageCountFold {
         return PaneMessageCounts(
             kinds: .init(failure: failure, needsYou: needsYou, done: done, info: info),
             newestOpenBlockingAskId: newest?.id,
-            oldestOpenAsk: oldest.map { .init(paneId: $0.sourcePaneId, messageId: $0.id) }, resolved: resolved)
+            oldestOpenAsk: oldest.map { .init(paneId: $0.sourcePaneId, messageId: $0.id) })
     }
 
     private static func isOlder(

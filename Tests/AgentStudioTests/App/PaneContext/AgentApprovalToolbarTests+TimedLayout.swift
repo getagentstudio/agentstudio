@@ -3,12 +3,82 @@ import AgentStudioProgrammaticControl
 import AgentStudioSharedComponents
 import AgentStudioTestSupport
 import AppKit
+import Observation
 import SwiftUI
 import Testing
 
 @testable import AgentStudio
 
 extension AgentApprovalToolbarTests {
+    @MainActor @Observable
+    fileprivate final class SplitMenuInputs {
+        var choices: [PaneContextSplitCommitChoice<Int>] = [
+            .init(id: 300, label: "5 min", isSelected: true),
+            .init(id: 900, label: "15 min", isSelected: false),
+        ]
+        var callbackGeneration = 0
+        var isEnabled = true
+        var selections: [String] = []
+    }
+
+    private struct SplitMenuContent: View {
+        let inputs: SplitMenuInputs
+        let loader: OcticonLoader
+        let review: AskFormModel.TimedApprovalReview
+
+        var body: some View {
+            let generation = inputs.callbackGeneration
+            PaneContextSplitCommitButton(
+                review.allowForWindow, menuControl: review.durationMenu, scope: review.scope,
+                octiconLoader: loader, choices: inputs.choices, onPrimary: {},
+                onSelectChoice: { inputs.selections.append("\(generation):\($0)") }
+            )
+            .disabled(!inputs.isEnabled)
+        }
+    }
+
+    @Test("Native split menu reuses its image and snapshots each opening's choices and action")
+    func splitMenuUpdatesKeepOpenedActions() async throws {
+        let review = AgentApprovalControl.review(scope: UUIDv7.generate().uuidString, selectedWindow: .fiveMinutes)
+        let inputs = SplitMenuInputs()
+        let native = PaneContextNativePopoverWindow(
+            preparedRoot: AnyView(SplitMenuContent(inputs: inputs, loader: makeTestOcticonLoader(), review: review)),
+            viewportWidth: 400, viewportHeight: 100)
+        do {
+            native.layout()
+            let menu = try #require(
+                native.find(review.allowForWindow.identifier(in: review.scope) + ".menu")
+                    as? PaneContextSplitMenuButtonView<Int>)
+            let originalImage = try #require(menu.image)
+            let openedBeforeUpdate = menu.makeChoiceMenu()
+            #expect(openedBeforeUpdate.items.map(\.state) == [.on, .off])
+
+            inputs.callbackGeneration = 1
+            native.layout()
+            #expect(menu.image === originalImage)
+            inputs.choices = [
+                .init(id: 300, label: "5 min", isSelected: false),
+                .init(id: 900, label: "15 min", isSelected: true),
+            ]
+            native.layout()
+            let selectedMenu = menu.makeChoiceMenu()
+            #expect(selectedMenu.items.map(\.state) == [.off, .on])
+            #expect(menu.image === originalImage)
+            openedBeforeUpdate.performActionForItem(at: 1)
+            selectedMenu.performActionForItem(at: 1)
+            #expect(inputs.selections == ["0:900", "1:900"])
+            inputs.isEnabled = false
+            native.layout()
+            #expect(!menu.isEnabled)
+            #expect(menu.makeChoiceMenu().items.allSatisfy { !$0.isEnabled })
+            #expect(!menu.accessibilityPerformPress())
+        } catch {
+            try? await native.close()
+            throw error
+        }
+        try await native.close()
+    }
+
     @Test(
         "Timed approval actions retain their full native bounds and independent hit targets",
         arguments: IPCActionTimedGrantPolicy.WindowOption.allCases, [false, true]
@@ -41,7 +111,7 @@ extension AgentApprovalToolbarTests {
             let primary = try controlFrame(.allowForWindow, scope: scope, native: native)
             let menuButton = try #require(
                 native.find(review.allowForWindow.identifier(in: scope) + ".menu")
-                    as? PaneContextSplitMenuButtonView)
+                    as? PaneContextSplitMenuButtonView<Int>)
             let menu = menuButton.accessibilityFrame()
             #expect(!menuButton.isHiddenOrHasHiddenAncestor)
             #expect(
