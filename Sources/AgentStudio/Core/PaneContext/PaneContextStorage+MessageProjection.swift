@@ -81,8 +81,8 @@ extension PaneContextStorage {
                     throw PaneContextStorageFailure.decode("answer_kind")
                 }
                 _ = try answerReceipt(row)
-                countedState = .resolved
-            case "handedBack", "dismissed", "expired", "withdrawn", "stale": countedState = .resolved
+                countedState = .settled
+            case "handedBack", "dismissed", "expired", "withdrawn", "stale": countedState = .settled
             default: throw PaneContextStorageFailure.decode("state")
             }
         case .notice:

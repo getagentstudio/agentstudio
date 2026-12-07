@@ -123,6 +123,85 @@ struct PaneContextMessagesIncludeFilterTests {
         #expect(shape.messages.filters[1].control.label == "0")
     }
 
+    @Test("Omitted-only Resolved history remains visible without a contradictory empty prompt")
+    func omittedResolvedHistoryRendersWithoutEmptyPrompt() async throws {
+        try await withPaneContextSessionsBridge { fixture in
+            let emptyDetail = try await fixture.detail()
+            try await Self.checkResolvedNativeState(detail: emptyDetail, expectedOmittedLabel: nil)
+
+            let binding = try await fixture.bindConversation("first")
+            let writer = try fixture.sender(binding)
+            let body = String(repeating: "a", count: AppPolicies.PaneContext.maximumBodyBytes)
+            let placeholder = String(repeating: "f", count: 8000)
+            func largeAsk() -> PaneMessageSendRequest {
+                PaneMessageSendRequest(
+                    paneId: fixture.paneId, messageId: .generateUUIDv7(), sender: writer,
+                    sourceOccurredAt: nil, importance: .attention, body: body, why: nil, actions: [],
+                    shape: .ask(
+                        reason: .question, form: .freeText(placeholder: placeholder), waiting: .nonBlocking))
+            }
+            let settled = largeAsk()
+            try #require(await fixture.service.send(settled) == .created(settled.messageId))
+            try #require(
+                await fixture.service.withdraw(
+                    messageId: settled.messageId, paneId: fixture.paneId, writer: writer) == .withdrawn)
+            var liveIds: [AgentMessageId] = []
+            for _ in 0..<16 {
+                let open = largeAsk()
+                try #require(await fixture.service.send(open) == .created(open.messageId))
+                liveIds.append(open.messageId)
+            }
+            let result = await fixture.service.readDetail(
+                .init(paneId: fixture.paneId, page: .first), maximumDetailBytes: 0)
+            guard case .detail(let truncatedDetail) = result else {
+                Issue.record("Expected bounded detail, got \(result)")
+                return
+            }
+            #expect(truncatedDetail.resolvedCountsBySource[truncatedDetail.paneId] == 1)
+            #expect(truncatedDetail.messages.contains { liveIds.contains($0.id) })
+            #expect(!truncatedDetail.messages.contains { $0.id == settled.messageId })
+            let omission = try #require(truncatedDetail.truncation?.omitted.first { $0.source == fixture.paneId })
+            #expect(omission.openAsks > 0)
+            try await Self.checkResolvedNativeState(
+                detail: truncatedDetail, expectedOmittedLabel: "+1 more resolved not shown")
+        }
+    }
+
+    private static func checkResolvedNativeState(detail: PaneContextDetail, expectedOmittedLabel: String?) async throws
+    {
+        installTestCoreAtomsIfNeeded()
+        let shape = await PaneContextPopoverShaping.shape(
+            detail, sourceTitles: [:], counts: .zero, now: .distantPast)
+        let resolved = shape.messages.filters[16]
+        #expect((resolved.noLoadedContent == nil) == (expectedOmittedLabel != nil))
+        let inputs = PaneContextUIRoundFramesTests.CombinedInputs(model: shape.messages)
+        inputs.selection = 16
+        let native = PaneContextNativePopoverWindow(
+            preparedRoot: AnyView(
+                PaneContextUIRoundFramesTests.CombinedContent(inputs: inputs, pane: detail.paneId, width: 480)),
+            viewportWidth: 480, viewportHeight: 520)
+        do {
+            native.layout()
+            if let expectedOmittedLabel {
+                let caption = try #require(
+                    native.find("pane-context.omitted-resolved") as? AccessibilityLabelBridgeView)
+                #expect(caption.accessibilityLabel() == expectedOmittedLabel)
+                #expect(caption.accessibilityRole() == .staticText)
+                #expect(native.find("pane-context.group.resolved") != nil)
+                #expect(native.find("pane-context.filter-no-loaded") == nil)
+            } else {
+                #expect(resolved.noLoadedContent != nil)
+                #expect(native.find("pane-context.omitted-resolved") == nil)
+                #expect(native.find("pane-context.group.resolved") == nil)
+                #expect(native.find("pane-context.filter-no-loaded") != nil)
+            }
+        } catch {
+            try? await native.close()
+            throw error
+        }
+        try await native.close()
+    }
+
     enum ResolvedReplacementPath: Sendable, CaseIterable { case ageRefresh, bodyPreparation, detailProjection }
 
     @Test(

@@ -150,7 +150,11 @@ extension PaneContextPopoverShapingKernel {
                 id: selection,
                 control: control,
                 groups: visible, kind: single.map { sharedKind($0.element.1) }, isEnabled: true,
-                noLoadedContent: visible.contains { !$0.items.isEmpty || $0.omittedPromptCount > 0 }
+                noLoadedContent: visible.contains { group in
+                    if !group.items.isEmpty || group.omittedPromptCount > 0 { return true }
+                    if case .resolved(let count) = group.header { return count > group.items.count }
+                    return false
+                }
                     ? nil
                     : PaneContextPopoverControlProjection.control(
                         emptyAction, identifier: "pane-context.filter-no-loaded"))

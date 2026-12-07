@@ -33,13 +33,13 @@ struct PaneMessageKindCountsServiceTests {
             }
             let read = try #require(await service.readDisplay(paneId: fixture.paneId))
             #expect(read.own.kinds == .init(failure: 0, needsYou: 1, done: 0, info: 0))
-            #expect(read.own.resolved == 2)
+            #expect(try await fixture.detail(service).resolvedCountsBySource == [fixture.paneId: 2])
             #expect(read.own.oldestOpenAsk == .init(paneId: fixture.paneId, messageId: ask.messageId))
             try #require(await service.dismiss(messageId: ask.messageId, paneId: fixture.paneId) == .done)
-            let resolved = try #require(await service.readDisplay(paneId: fixture.paneId))
-            #expect(resolved.own.kinds == .zero)
-            #expect(resolved.own.resolved == 3)
-            #expect(resolved.own.oldestOpenAsk == nil)
+            let settled = try #require(await service.readDisplay(paneId: fixture.paneId))
+            #expect(settled.own.kinds == .zero)
+            #expect(try await fixture.detail(service).resolvedCountsBySource == [fixture.paneId: 3])
+            #expect(settled.own.oldestOpenAsk == nil)
         }
     }
 
@@ -60,8 +60,6 @@ struct PaneMessageKindCountsServiceTests {
                 }
             }
             let display = try #require(await service.readDisplay(paneId: fixture.paneId))
-            #expect(display.own.resolved == limit)
-            #expect(display.includingDrawers.resolved == limit * 2)
             #expect(display.includingDrawers.kinds.unread == 0)
             let result = await service.readDetail(
                 .init(paneId: fixture.paneId, page: .first), maximumDetailBytes: 0)
@@ -76,7 +74,7 @@ struct PaneMessageKindCountsServiceTests {
             let expired = try await fixture.detail(service)
             #expect(expired.resolvedCountsBySource.isEmpty)
             let aged = try #require(await service.readDisplay(paneId: fixture.paneId))
-            #expect(aged.includingDrawers.resolved == 0)
+            #expect(aged.includingDrawers.kinds.unread == 0)
         }
     }
 

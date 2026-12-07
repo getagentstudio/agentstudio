@@ -178,10 +178,16 @@ package struct MessagesPopover: View {
                                 }
                             }
                             if case .resolved(let count) = group.header, count > group.items.count {
-                                Text("+\(count - group.items.count) more resolved not shown")
+                                let omittedLabel = "+\(count - group.items.count) more resolved not shown"
+                                Text(omittedLabel)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
-                                    .accessibilityIdentifier("pane-context.omitted-resolved")
+                                    .accessibilityHidden(true)
+                                    .background {
+                                        AccessibilityLabelBridge(
+                                            identifier: "pane-context.omitted-resolved",
+                                            label: omittedLabel, role: .staticText)
+                                    }
                             }
                             if group.omittedPromptCount > 0 {
                                 Text("+\(group.omittedPromptCount) more not shown").font(.caption).foregroundStyle(

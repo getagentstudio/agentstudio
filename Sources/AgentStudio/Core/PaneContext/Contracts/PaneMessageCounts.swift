@@ -17,17 +17,15 @@ package struct PaneMessageKindCounts: Sendable, Equatable {
 
 package struct PaneMessageCounts: Sendable, Equatable {
     package let kinds: PaneMessageKindCounts
-    package let resolved: Int
     package let newestOpenBlockingAskId: AgentMessageId?
     package let oldestOpenAsk: PaneContextMessageKey?
 
     package init(
         kinds: PaneMessageKindCounts,
         newestOpenBlockingAskId: AgentMessageId?,
-        oldestOpenAsk: PaneContextMessageKey? = nil, resolved: Int = 0
+        oldestOpenAsk: PaneContextMessageKey? = nil
     ) {
         self.kinds = kinds
-        self.resolved = resolved
         self.newestOpenBlockingAskId = newestOpenBlockingAskId
         self.oldestOpenAsk = oldestOpenAsk
     }

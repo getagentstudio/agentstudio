@@ -115,53 +115,75 @@ private struct PaneContextSplitMenuButton<ID: Hashable & Sendable>: NSViewRepres
     let isEnabled: Bool
     let onSelectChoice: @MainActor (ID) -> Void
 
-    func makeNSView(context _: Context) -> PaneContextSplitMenuButtonView {
-        let button = PaneContextSplitMenuButtonView()
+    func makeNSView(context _: Context) -> PaneContextSplitMenuButtonView<ID> {
+        let button = PaneContextSplitMenuButtonView<ID>()
         button.configureAppearance()
         apply(button)
         return button
     }
 
-    func updateNSView(_ button: PaneContextSplitMenuButtonView, context _: Context) {
+    func updateNSView(_ button: PaneContextSplitMenuButtonView<ID>, context _: Context) {
         apply(button)
     }
 
-    private func apply(_ button: PaneContextSplitMenuButtonView) {
-        button.identifier = NSUserInterfaceItemIdentifier(identifier)
-        button.setAccessibilityIdentifier(identifier)
-        button.setAccessibilityLabel(control.accessibilityLabel)
-        button.setAccessibilityHelp(control.accessibilityHelp)
-        button.isEnabled = isEnabled
-        button.image = menuImage
-        button.choices = choices.map { choice in
-            .init(title: choice.label, isSelected: choice.isSelected, perform: { onSelectChoice(choice.id) })
-        }
-    }
-
-    private var menuImage: NSImage? {
-        let image: NSImage?
-        switch control.icon {
-        case .system(let symbol):
-            image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-                .withSymbolConfiguration(
-                    .init(pointSize: AppStyles.General.Typography.textXxs, weight: .semibold))
-        case .octicon(let symbol):
-            image = octiconLoader.image(named: symbol)?.copy() as? NSImage
-        }
-        image?.isTemplate = true
-        return image
+    private func apply(_ button: PaneContextSplitMenuButtonView<ID>) {
+        button.apply(
+            control: control, identifier: identifier, octiconLoader: octiconLoader,
+            choices: choices, isEnabled: isEnabled, onSelectChoice: onSelectChoice)
     }
 }
 
 @MainActor
-package final class PaneContextSplitMenuButtonView: NSButton {
+package final class PaneContextSplitMenuButtonView<ID: Hashable & Sendable>: NSButton {
     fileprivate struct Choice {
-        let title: String
-        let isSelected: Bool
         let perform: @MainActor () -> Void
     }
 
-    fileprivate var choices: [Choice] = []
+    private var choices: [PaneContextSplitCommitChoice<ID>] = []
+    private var onSelectChoice: (@MainActor (ID) -> Void)?
+    private var appliedIdentifier: String?
+    private var appliedAccessibilityLabel: String?
+    private var appliedAccessibilityHelp: String?
+    private var appliedIcon: PaneContextControlModel.Icon?
+    private var appliedIconLoader: OcticonLoader?
+
+    fileprivate func apply(
+        control: PaneContextControlModel, identifier: String, octiconLoader: OcticonLoader,
+        choices: [PaneContextSplitCommitChoice<ID>], isEnabled: Bool,
+        onSelectChoice: @escaping @MainActor (ID) -> Void
+    ) {
+        if appliedIdentifier != identifier {
+            self.identifier = NSUserInterfaceItemIdentifier(identifier)
+            setAccessibilityIdentifier(identifier)
+            appliedIdentifier = identifier
+        }
+        if appliedAccessibilityLabel != control.accessibilityLabel {
+            setAccessibilityLabel(control.accessibilityLabel)
+            appliedAccessibilityLabel = control.accessibilityLabel
+        }
+        if appliedAccessibilityHelp != control.accessibilityHelp {
+            setAccessibilityHelp(control.accessibilityHelp)
+            appliedAccessibilityHelp = control.accessibilityHelp
+        }
+        if self.isEnabled != isEnabled { self.isEnabled = isEnabled }
+        if appliedIcon != control.icon || appliedIconLoader !== octiconLoader {
+            let iconImage: NSImage?
+            switch control.icon {
+            case .system(let symbol):
+                iconImage = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+                    .withSymbolConfiguration(
+                        .init(pointSize: AppStyles.General.Typography.textXxs, weight: .semibold))
+            case .octicon(let symbol):
+                iconImage = octiconLoader.image(named: symbol)?.copy() as? NSImage
+            }
+            iconImage?.isTemplate = true
+            image = iconImage
+            appliedIcon = control.icon
+            appliedIconLoader = octiconLoader
+        }
+        self.choices = choices
+        self.onSelectChoice = onSelectChoice
+    }
 
     package override var intrinsicContentSize: NSSize {
         NSSize(width: AppStyles.General.Button.compact, height: AppStyles.General.Button.compact)
@@ -184,10 +206,11 @@ package final class PaneContextSplitMenuButtonView: NSButton {
     package func makeChoiceMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
+        guard let onSelectChoice else { return menu }
         for choice in choices {
-            let item = NSMenuItem(title: choice.title, action: #selector(selectChoice(_:)), keyEquivalent: "")
+            let item = NSMenuItem(title: choice.label, action: #selector(selectChoice(_:)), keyEquivalent: "")
             item.target = self
-            item.representedObject = choice
+            item.representedObject = Choice(perform: { onSelectChoice(choice.id) })
             item.state = choice.isSelected ? .on : .off
             item.isEnabled = isEnabled
             menu.addItem(item)
