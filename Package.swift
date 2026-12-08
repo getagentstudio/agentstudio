@@ -35,7 +35,7 @@ let package = Package(
         .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.10.0"),
         .package(
             url: "https://github.com/getagentstudio/agentstudio-git.git",
-            revision: "4cca397dfc869857064da4e9ec8289ea46adc479"
+            revision: "1f9df14972135fc81ed7960e81c6f56c9c1d669d"
         ),
     ],
     targets: [

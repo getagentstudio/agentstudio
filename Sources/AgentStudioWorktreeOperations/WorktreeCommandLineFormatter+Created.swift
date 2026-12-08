@@ -97,6 +97,7 @@ package enum WorktreeCreatedMaterializationDocument: Encodable, Sendable {
         case normalizedEntries
         case ignoredIncludedPatterns
         case ignoredExcludedCount
+        case ignoredPrunedSubtrees
         case nestedWorktreesSkipped
         case sourceState
         case submodulesNotAtStart
@@ -141,6 +142,9 @@ package enum WorktreeCreatedMaterializationDocument: Encodable, Sendable {
             try container.encode(report.normalizedEntries, forKey: .normalizedEntries)
             try container.encode(report.ignoredIncludedPatterns, forKey: .ignoredIncludedPatterns)
             try container.encode(report.ignoredExcludedCount, forKey: .ignoredExcludedCount)
+            if !report.ignoredPrunedSubtrees.isEmpty {
+                try container.encode(report.ignoredPrunedSubtrees, forKey: .ignoredPrunedSubtrees)
+            }
             try container.encode(report.nestedWorktreesSkipped, forKey: .nestedWorktreesSkipped)
             try container.encode(report.sourceState, forKey: .sourceState)
             try container.encode(report.submodulesNotAtStart, forKey: .submodulesNotAtStart)

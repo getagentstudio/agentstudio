@@ -253,9 +253,13 @@ Source index problems, the same for default `new` and `new --from`:
   `new <existing-or-origin-branch>` and `new -c --from-branch` still fork warm.
 
 The copy-on-write report in `--json` carries `ignoredIncludedPatterns`,
-`ignoredExcludedCount` (excluded paths), `nestedWorktreesSkipped`,
-`sourceState` (`asIs` or `reset`), `submodulesNotAtStart`, and, for a reset
-copy, `largeFiles`.
+`ignoredExcludedCount` (the exact number of excluded paths when enumerated,
+otherwise `null`), `ignoredPrunedSubtrees` (sorted root-relative paths when
+ignored subtrees were skipped without enumerating their entries),
+`nestedWorktreesSkipped`, `sourceState` (`asIs` or `reset`),
+`submodulesNotAtStart`, and, for a reset copy, `largeFiles`.
+`ignoredPrunedSubtrees` is absent when every excluded path was enumerated. The
+individual entries beneath a pruned subtree were not inspected or counted.
 
 The app UI Fork continues to copy all ignored files. These repository include
 rules apply to the CLI `new` copy-on-write path, including `new --from`.
