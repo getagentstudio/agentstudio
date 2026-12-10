@@ -49,11 +49,13 @@ After a requested install or uninstall, read status again and report the resulti
 
 ## Quiet updates while working
 
-In a tracked foreground Claude Code, Codex, or Antigravity session, current hooks replace the Agent Line with factual activity and clear it on a confirmed turn completion, cancellation, or failure. Let hooks own that line during the turn; a later hook can replace a manually written line. Use `"$AS_CLI" title "Task purpose"` once when the task begins, then update the title only when the task changes. Progress works without loading this skill.
+Where installed hooks supply activity in a tracked foreground Claude Code, Codex, or Antigravity session, let hooks own the Agent Line during the turn; a later hook can replace a manually written line. Hook updates and completion clears are best effort, so retained activity text alone does not establish that work is still running. Use `"$AS_CLI" title "Task purpose"` once when the task begins, then update the title only when the task changes. Automatic hook reporting does not depend on loading this skill.
 
 Use one `ask` or `approval` when you need a real answer, and retain its ID/outcome before dependent work. Native harness prompts remain in the harness; their supported hook reports can show Needs you. Do not duplicate a native prompt with another app ask or attention notice. The CLI's `approval` form is a pane message, separate from the top-toolbar Approvals control for app actions.
 
-Reserve `notify` for useful milestones or actionable failures. A tool call or ordinary provider turn ending does not need its own notice. Notices do not change work status or produce Needs you; an open ask does.
+When asked to send a question or approval through Agent Studio, execute `"$AS_CLI" ask` or `"$AS_CLI" approval` and inspect its actual result. Writing choices in chat or opening the provider's native question tool does not create that CLI request. Load `references/pane-communication.md` for the forms and return the real request outcome; report a refusal rather than claiming the request was sent.
+
+Reserve `notify` for useful milestones or actionable failures. A tool call or ordinary provider turn ending does not need its own notice. An attention notice can appear in the Needs you message group, but has no answer form and changes neither hook-derived work status nor permission. Use `ask` or `approval` for a pending decision.
 
 ## Load the detail for the requested work
 

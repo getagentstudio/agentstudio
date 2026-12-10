@@ -150,7 +150,7 @@ struct AgentStudioIPCPaneContextAdapter: AppIPCPaneContextPort {
     @concurrent
     func setLine(paneId: UUID, params: IPCPaneLineSetParams) async throws -> IPCPaneOrderedWriteResult {
         let writer = try await resolveWriter(params.writer, paneId: paneId, handle: params.handle)
-        if writer.isHistorical { return .stale(reason: .writerReplaced) }
+        if writer.isHistorical, params.line != nil { return .stale(reason: .writerReplaced) }
         let line = try params.line.map(PaneContextIPCMapping.line)
         return try PaneContextIPCMapping.orderedResult(
             await service.setLine(

@@ -221,6 +221,40 @@ struct CLIHookAgentLineTests {
         }
     }
 
+    @Test("a confirmed Stop can clear its own line when SessionEnd commits before the Stop reply")
+    func sessionEndCannotPreemptStopClear() async throws {
+        let held = HeldStep<Data>("Stop committed while its reply waits for SessionEnd")
+        let stopID = UUIDv7.generate()
+        try await withS5PaneCLIContext(
+            heldReply: (.number(2), held), heldReplyFilter: replyFor(stopID)
+        ) { context in
+            _ = try await runHook(try hookCall("PreToolUse", in: context), in: context)
+            try #require(try await readPane(context).agentLine != nil)
+            let driver = ControlledDeadlineDriver()
+            defer { driver.close() }
+            var call = try hookCall("Stop", in: context)
+            call.correlationId = stopID
+            let stopCall = call
+            let stopped = Task {
+                defer { held.retire() }
+                return try await runHook(stopCall, in: context, clock: driver)
+            }
+            do {
+                _ = try await held.firstArrival()
+                _ = try await runHook(try hookCall("SessionEnd", in: context), in: context)
+                held.release()
+                #expect(try await stopped.value.exitCode == 0)
+                #expect(try await readPane(context).agentLine == nil)
+                #expect(try await readPane(context).messages.isEmpty)
+            } catch {
+                driver.cancel()
+                held.retire()
+                _ = try? await stopped.value
+                throw error
+            }
+        }
+    }
+
     private func replyFor(_ id: UUID) -> @Sendable (JSONRPCResponseMessage) -> Bool {
         { response in
             guard case .object(let result)? = response.result,

@@ -13,7 +13,7 @@ This reference owns Agent Line/title, notices and asks. Start with the attached 
 
 This skill targets the matching message-only Agent Studio release: `line MESSAGE` and `line --clear`. The app shows the message after separate hook status, with a fixed message icon and relative age such as "1 min ago". There is no timed expiry or age dimming. Write the message itself; the app supplies its age.
 
-Current Claude Code, Codex, and Antigravity hooks own factual progress in this line during an active foreground turn. A later hook may replace a manually written message. Set the task's purpose through `title` when work begins; keep native permission/question decisions in their harness, and use one app ask for a separate decision you need from the person. Session identity/end and subagent lifecycle hooks do not write the line; normal turn completion, cancellation, and failure clear it when the authenticated reporting path succeeds.
+For installed Claude Code, Codex, and Antigravity integrations where activity reporting is supported, hooks own factual progress in this line during an active foreground turn. A later hook may replace a manually written message. Set the task's purpose through `title` when work begins. Session identity/end and subagent lifecycle hooks do not write the line; normal turn completion, cancellation, and failure request a clear. These updates are best effort: a missed or stale clear can leave text after completion, so use actual session status and command results to establish whether work ended.
 
 For manual messages, update when the work changes and clear obsolete text. Limit line text to 200 UTF-8 bytes, not characters; 120 ordinary Japanese characters can exceed the limit. Titles allow 256 UTF-8 bytes; `--reset` removes the Agent Title layer.
 
@@ -37,7 +37,7 @@ Claude Code, Codex, Cursor, and Antigravity lifecycle hooks own status. Keep the
 "$AS_CLI" withdraw "$MESSAGE_ID"
 ```
 
-Notice importance is `info|attention|done|failure`. `--open file:line` adds a file action. A notice changes neither hook status nor task permission.
+Notice importance is `info|attention|done|failure`. `--open file:line` adds a file action. An attention notice can contribute a Needs you message chip; it has no answer form and changes neither hook status nor task permission.
 
 An ask is nonblocking unless `--wait` is supplied. Choose reason `approval|question|blocked` (default `question`); comma-separated choices must be nonempty and unique. Without choices, the form is free text. Retain the returned ID and read the answer before dependent work. It stays open across turns until settled or withdrawn.
 
@@ -49,12 +49,16 @@ Message bodies allow 4 KiB UTF-8; choices at most 12 with labels at most 200 byt
 
 ## Waiting for a decision
 
+For a request specifically through Agent Studio, run the CLI rather than rendering a question in chat or invoking the provider's native question tool. Keep the actual helper result and exit code. A visible sidebar status or activity caption alone is not proof that a CLI ask or approval message exists.
+
 ```sh
 "$AS_CLI" approval "May I deploy to staging?" --timeout 30
 "$AS_CLI" ask "May I deploy to staging?" --reason approval --choice allow,deny --wait --timeout 30
 ```
 
 `approval REQUEST [--timeout SECONDS]` always waits. The person sees Approve and Deny plus a Reason (optional) field. An answered approval prints `{"decision":"approve"|"deny","reason"?:string}`; Deny also exits 0. Only an explicit `approve` supplies approval. Other outcomes and failures print and exit exactly as `ask --wait` does; they supply no decision.
+
+Native provider prompts are a separate request path. Installed scripts call `"$AGENTSTUDIO_CLI" hook claude EVENT`, `hook codex EVENT`, or `hook agy EVENT` with the provider payload on stdin. Those harness entry points report lifecycle/prompt facts through `session.event` and may update the Agent Line through `pane.line.set`; they do not call the friendly `approval` command. Run them only as provider hooks, not to manufacture status. Current native prompt rows direct the person to answer in the agent's terminal; a CLI approval instead uses `pane.message.ask` and returns the app's committed answer. Never claim an app answer granted a native provider permission without a verified response path, or create a second request for the same native decision.
 
 Default wait is 60 seconds; the friendly blocking ask's transport budget is timeout plus two seconds. This exception does not apply to arbitrary raw IPC waits. Connection EOF withdraws a blocking ask; stopping can make it stale; the first committed settlement wins.
 
