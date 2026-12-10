@@ -50,7 +50,10 @@ struct CLIPaneContextSkillTests {
     @Test("the skill teaches when pane-context updates and decisions belong in Agent Studio")
     func skillTeachesPaneContextDuties() throws {
         let source = try skillSource()
-        #expect(source.contains("Update it when the work changes and clear obsolete text"))
+        #expect(source.contains("For manual messages, update when the work changes and clear obsolete text"))
+        #expect(source.contains("hooks own factual progress in this line during an active foreground turn"))
+        #expect(source.contains("\"$AS_CLI\" title \"Task purpose\""))
+        #expect(source.contains("Do not duplicate a native prompt"))
         #expect(source.contains("Use an ask for a decision"))
         #expect(source.contains("withdraw obsolete owned messages"))
         #expect(source.contains("Retain the returned ID and read the answer before dependent work"))
