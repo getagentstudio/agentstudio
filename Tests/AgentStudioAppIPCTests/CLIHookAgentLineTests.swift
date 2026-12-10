@@ -35,6 +35,26 @@ struct CLIHookAgentLineTests {
         }
     }
 
+    @Test("Claude's permission-stage question keeps question wording", arguments: ["AskUserQuestion", "Bash"])
+    func permissionPromptCaptionMatchesItsKind(tool: String) async throws {
+        try await withS5PaneCLIContext { context in
+            let reported = try await runHook(
+                try hookCall("PermissionRequest", in: context, fields: ["tool_name": .string(tool)]), in: context)
+            #expect(reported.exitCode == 0)
+            #expect(reported.standardOutput.isEmpty)
+            #expect(reported.standardError.isEmpty)
+            let summary = try await context.domain.ingestion.sessionSummary(paneId: context.domain.paneId)
+            let detail = try await readPane(context)
+            if tool == "AskUserQuestion" {
+                #expect(summary?.status == .needsYou(.question))
+                #expect(detail.agentLine?.summary == "Waiting for your answer in the terminal")
+            } else {
+                #expect(summary?.status == .needsYou(.approval))
+                #expect(detail.agentLine?.summary == "Waiting for approval in the terminal")
+            }
+        }
+    }
+
     @Test("Agy's native question drives Needs you and its own completion clears it")
     func agyQuestionUsesExistingAttention() async throws {
         try await withS5PaneCLIContext(provider: "agy") { context in

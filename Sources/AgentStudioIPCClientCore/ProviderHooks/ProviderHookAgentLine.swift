@@ -48,7 +48,10 @@ package enum ProviderHookAgentLine {
         switch event.name {
         case .turnStart: .set("Working on your request")
         case .toolActivity: .set(toolMessage(event.toolName))
-        case .permission: .set("Waiting for approval in the terminal")
+        case .permission:
+            .set(
+                event.toolName == "AskUserQuestion"
+                    ? "Waiting for your answer in the terminal" : "Waiting for approval in the terminal")
         case .question, .elicitation: .set("Waiting for your answer in the terminal")
         case .toolCompleted, .toolFailed, .elicitationResult: .set("Working")
         case .turnDone, .turnAbort, .turnFailed: .clear
