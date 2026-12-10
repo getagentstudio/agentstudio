@@ -14,6 +14,7 @@ import Testing
 @Suite("Remote Codex pane attribution", .serialized)
 struct CodexRemotePaneAttributionTests {
     enum Route: Sendable, CaseIterable { case exact, cwd, ambiguous, unmatched }
+    enum BoundaryChange: Sendable, CaseIterable { case session, leader }
 
     @Test(arguments: Route.allCases)
     func hookNeverCreditsHost(route: Route) async throws {
@@ -267,6 +268,70 @@ struct CodexRemotePaneAttributionTests {
         }
     }
 
+    @Test("A pane-origin write does not inspect denied ancestors above its verified terminal shell")
+    func ordinaryWriteStopsAtTerminalShell() async throws {
+        try await withFixture { harness, source in
+            // Arrange: login above the terminal is unreadable, as on the native target.
+            source.set([], on: harness.boundPaneId)
+            let session = try #require(await source.terminalSessionID(for: harness.boundPaneId))
+            let shell = try #require(await source.terminalLeader(for: session))
+            let facts = OrdinaryOriginFacts(shell: shell)
+            source.setOriginReader(DarwinProcessChainReader(facts: facts, readLimit: 64))
+            let notice = IPCPaneMessageSendParams(
+                handle: "self", messageId: UUIDv7.generate(), writer: nil,
+                sourceOccurredAt: .now, importance: .info, body: "Verified pane", actions: [],
+                shape: .notice, correlationId: UUIDv7.generate())
+
+            // Act through the real registered write and its real origin check.
+            let response = try await harness.response(
+                method: "pane.message.send",
+                params: JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(notice)),
+                authentication: .boundPane)
+
+            // Assert that only the authenticated pane owns the committed message.
+            try #require(response.error == nil)
+            let composition = try #require(harness.appDelegate.appIPCSessionsPaneContextComposition)
+            let message = AgentMessageId(existingUUID: notice.messageId)
+            guard
+                case .found = await composition.paneContextService.readMessage(
+                    source: PaneId(existingUUID: harness.boundPaneId), message: message)
+            else {
+                Issue.record("The verified pane did not own its message")
+                return
+            }
+            #expect(
+                await composition.paneContextService.readMessage(
+                    source: PaneId(existingUUID: harness.sparePaneId), message: message) == .notFound)
+        }
+    }
+
+    @Test(
+        "an ordinary write cannot use a terminal boundary replaced during observation",
+        arguments: BoundaryChange.allCases)
+    func replacedBoundaryRejectsWrite(change: BoundaryChange) async throws {
+        try await withFixture { harness, source in
+            source.set([], on: harness.boundPaneId)
+            source.setOrigin(.ordinary)
+            source.replaceBoundaryDuringNextOrigin(on: harness.boundPaneId, change: change)
+            let notice = IPCPaneMessageSendParams(
+                handle: "self", messageId: UUIDv7.generate(), writer: nil,
+                sourceOccurredAt: .now, importance: .info, body: "Obsolete terminal", actions: [],
+                shape: .notice, correlationId: UUIDv7.generate())
+
+            let response = try await harness.response(
+                method: "pane.message.send",
+                params: JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(notice)),
+                authentication: .boundPane)
+
+            #expect(response.error != nil)
+            let composition = try #require(harness.appDelegate.appIPCSessionsPaneContextComposition)
+            #expect(
+                await composition.paneContextService.readMessage(
+                    source: PaneId(existingUUID: harness.boundPaneId),
+                    message: AgentMessageId(existingUUID: notice.messageId)) == .notFound)
+        }
+    }
+
     private func withFixture(_ operation: (SessionsVerticalHarness, RemoteCodexProcessFixture) async throws -> Void)
         async throws
     {
@@ -294,9 +359,19 @@ private final class RemoteCodexProcessFixture: ProcessChainReading, PaneTerminal
 
     private let entries = Mutex<[UUID: Entry]>([:])
     private let origin = Mutex<CodexIPCProcessOrigin>(.sharedAppServer(endpoint: defaultEndpoint))
+    private let originReader = Mutex<(any ProcessChainReading)?>(nil)
+    private let boundaryChange = Mutex<(pane: UUID, change: CodexRemotePaneAttributionTests.BoundaryChange)?>(nil)
 
     func setOrigin(_ value: CodexIPCProcessOrigin) {
         origin.withLock { $0 = value }
+    }
+
+    func setOriginReader(_ reader: any ProcessChainReading) {
+        originReader.withLock { $0 = reader }
+    }
+
+    func replaceBoundaryDuringNextOrigin(on pane: UUID, change: CodexRemotePaneAttributionTests.BoundaryChange) {
+        boundaryChange.withLock { $0 = (pane, change) }
     }
 
     func set(_ clients: [CodexRemoteClient], on pane: UUID) {
@@ -327,7 +402,32 @@ private final class RemoteCodexProcessFixture: ProcessChainReading, PaneTerminal
     }
 
     func observe(peer: ProcessChainPeer?, provider: String) -> ProcessChainObservation { .unknown(.unrecognizedChain) }
-    func codexOrigin(peer: ProcessChainPeer?) -> CodexIPCProcessOrigin { origin.withLock { $0 } }
+    func codexOrigin(peer: ProcessChainPeer?, terminalLeader: ZmxProcessIncarnation?) -> CodexIPCProcessOrigin {
+        let observed: CodexIPCProcessOrigin
+        if let reader = originReader.withLock({ $0 }) {
+            observed = reader.codexOrigin(peer: .init(pid: 50, pidVersion: 17), terminalLeader: terminalLeader)
+        } else {
+            observed = origin.withLock { $0 }
+        }
+        let replacement = boundaryChange.withLock { pending in
+            let value = pending
+            pending = nil
+            return value
+        }
+        if let replacement {
+            entries.withLock { entries in
+                guard let current = entries[replacement.pane] else { return }
+                entries[replacement.pane] = Entry(
+                    session: replacement.change == .session ? .generateUUIDv7() : current.session,
+                    leader: replacement.change == .leader
+                        ? .init(
+                            pid: current.leader.pid, startSeconds: current.leader.startSeconds + 1,
+                            startMicroseconds: current.leader.startMicroseconds) : current.leader,
+                    observation: current.observation, unreadableLeader: current.unreadableLeader)
+            }
+        }
+        return observed
+    }
 
     func codexRemoteClients(in leader: ZmxProcessIncarnation) -> [CodexRemoteClient] {
         switch codexRemoteClientsObservation(in: leader) {
@@ -350,6 +450,32 @@ private final class RemoteCodexProcessFixture: ProcessChainReading, PaneTerminal
         entries.withLock { map in
             guard let entry = map.values.first(where: { $0.session == sessionID }) else { return .absent }
             return entry.unreadableLeader ? .unreadable : .found(entry.leader)
+        }
+    }
+}
+
+private struct OrdinaryOriginFacts: ProcessChainFactsReading {
+    let shell: ZmxProcessIncarnation
+
+    func pidVersion(of pid: Int32) -> UInt32? { pid == 50 ? 17 : nil }
+
+    func bsdInfo(of pid: Int32) -> ProcessChainProcessFacts? {
+        switch pid {
+        case 50:
+            .init(
+                incarnation: .init(pid: 50, startSeconds: 50, startMicroseconds: 0),
+                parentPID: 40, executableName: "agentstudio-cli")
+        case 40:
+            .init(
+                incarnation: .init(pid: 40, startSeconds: 40, startMicroseconds: 0),
+                parentPID: shell.pid, executableName: "claude")
+        case shell.pid:
+            .init(incarnation: shell, parentPID: 20, executableName: "zsh")
+        case 20:
+            .init(
+                incarnation: .init(pid: 20, startSeconds: 5, startMicroseconds: 0),
+                parentPID: 10, executableName: "zmx")
+        default: nil
         }
     }
 }

@@ -36,7 +36,7 @@ struct CodexRemotePaneAttribution: Sendable {
     nonisolated func hookTarget(
         credentialPaneId: UUID, conversationId: String, cwd: String?, peer: AppIPCPeerProcess?
     ) async -> HookTarget {
-        switch origin(of: peer) {
+        switch await origin(of: peer, credentialPaneId: credentialPaneId) {
         case .ordinary: return .credentialPane
         case .unavailable: return .ignored
         case .sharedAppServer(let serverEndpoint):
@@ -59,7 +59,7 @@ struct CodexRemotePaneAttribution: Sendable {
             throw AppIPCPaneContextError(reason: .invalidField, field: "pane")
         }
         let conversationId = writer?.provider == "codex" ? writer?.conversationId : nil
-        switch origin(of: peer) {
+        switch await origin(of: peer, credentialPaneId: credentialPaneId) {
         case .ordinary:
             guard explicit == nil else {
                 throw AppIPCPaneContextError(reason: .notOwnPane)
@@ -117,8 +117,25 @@ struct CodexRemotePaneAttribution: Sendable {
         return matches.count == 1 ? matches.first : nil
     }
 
-    func origin(of peer: AppIPCPeerProcess?) -> CodexIPCProcessOrigin {
-        processes.codexOrigin(peer: peer.map { .init(pid: $0.pid, pidVersion: $0.pidVersion) })
+    @concurrent
+    nonisolated func origin(of peer: AppIPCPeerProcess?, credentialPaneId: UUID) async -> CodexIPCProcessOrigin {
+        let boundary: (session: ZmxSessionID, leader: ZmxProcessIncarnation)?
+        if case .found(let session) = await terminalLeaders.observeTerminalSessionID(for: credentialPaneId),
+            case .found(let leader) = await terminalLeaders.observeTerminalLeader(for: session)
+        {
+            boundary = (session, leader)
+        } else {
+            boundary = nil
+        }
+        let observed = processes.codexOrigin(
+            peer: peer.map { .init(pid: $0.pid, pidVersion: $0.pidVersion) }, terminalLeader: boundary?.leader)
+        guard case .ordinary = observed, let boundary else { return observed }
+        guard directory.contains(paneID: credentialPaneId, inWorkspace: workspaceId),
+            await terminalLeaders.observeTerminalSessionID(for: credentialPaneId) == .found(boundary.session),
+            await terminalLeaders.observeTerminalLeader(for: boundary.session) == .found(boundary.leader),
+            directory.contains(paneID: credentialPaneId, inWorkspace: workspaceId)
+        else { return .unavailable }
+        return observed
     }
 
     private static func matchingClients(
