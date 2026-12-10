@@ -16,6 +16,7 @@ package struct ProviderHookDelivery: Sendable {
 
     package let reportStatus:
         @Sendable (IPCSessionStatusParams, AgentStudioIPCClientConfiguration, CallDeadline) throws -> Void
+    package let prepareAgentLine: (@Sendable (ProviderHookAgentLine.Props) throws -> PreparedPaneCLIWrite?)?
 
     package init(
         deliver:
@@ -25,11 +26,13 @@ package struct ProviderHookDelivery: Sendable {
             @escaping @Sendable (IPCSessionRefusalParams, AgentStudioIPCClientConfiguration, CallDeadline) throws ->
             Void,
         reportStatus:
-            @escaping @Sendable (IPCSessionStatusParams, AgentStudioIPCClientConfiguration, CallDeadline) throws -> Void
+            @escaping @Sendable (IPCSessionStatusParams, AgentStudioIPCClientConfiguration, CallDeadline) throws -> Void,
+        prepareAgentLine: (@Sendable (ProviderHookAgentLine.Props) throws -> PreparedPaneCLIWrite?)? = nil
     ) {
         self.deliver = deliver
         self.recordRefusal = recordRefusal
         self.reportStatus = reportStatus
+        self.prepareAgentLine = prepareAgentLine
     }
 
     package static func liveIPC(
@@ -78,7 +81,8 @@ package struct ProviderHookDelivery: Sendable {
                 let client = AgentStudioIPCClient(
                     configuration: configuration.withAuthToken(nil), descriptors: descriptors, deadline: deadline)
                 if case .remoteFailure(let failure) = try client.call(invocation) { throw failure }
-            })
+            },
+            prepareAgentLine: { try ProviderHookAgentLine.prepare($0, identifiers: exampleIdentifierProvider) })
     }
 
     /// Only Codex SessionEnd is provider-forced synchronous. Interrupt stays
@@ -180,13 +184,15 @@ package enum ProviderHookInvocation {
         else {
             return 0
         }
+        let parameters = IPCSessionEventParams(
+            handle: "self", provider: projected.provider, event: projected.event,
+            correlationId: props.correlationIdProvider())
         ProviderHookStatusReporting(
             environment: props.environment, configuration: configuration, delivery: props.delivery,
             deadline: deadline, diagnosticSink: props.standardErrorSink, lifecycleWriter: props.lifecycleWriter
         ).event(
-            IPCSessionEventParams(
-                handle: "self", provider: projected.provider, event: projected.event,
-                correlationId: props.correlationIdProvider()), reportedAt: reportedAt)
+            parameters, reportedAt: reportedAt,
+            lineAllowed: payload.agentId?.isEmpty != false)
         return 0
     }
 

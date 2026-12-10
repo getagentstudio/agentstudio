@@ -18,7 +18,8 @@ package enum ProviderIntegrationVersion {
         switch provider {
         case .cursor: 3
         case .agy: 2
-        case .claude, .codex: 1
+        case .codex: 2
+        case .claude: 1
         }
     }
 }

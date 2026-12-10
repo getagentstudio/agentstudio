@@ -18,6 +18,7 @@ struct CodexHookProjectionTests {
             (.interrupt, .turnAbort),
             (.permissionRequest, .permission),
             (.preToolUse, .toolActivity),
+            (.postToolUse, .toolCompleted),
             (.subagentStart, .subagentActivity),
             (.subagentStop, .subagentActivity),
             (.sessionEnd, .sessionEnd),
@@ -56,6 +57,9 @@ struct CodexHookProjectionTests {
         let subagentStop = try projected(.subagentStop)
 
         #expect(tool.event.toolId == "call_9f2c41ab")
+        #expect(tool.event.toolName == "shell")
+        let completion = try projected(.postToolUse)
+        #expect(completion.event.toolId == tool.event.toolId)
         #expect(tool.event.subagentId == nil)
         #expect(subagentStart.event.subagentId == "agent_4d71")
         #expect(subagentStop.event.subagentId == "agent_4d71")
@@ -116,7 +120,7 @@ struct CodexHookProjectionTests {
 
     @Test(
         "the events Agent Studio does not model project to nothing",
-        arguments: [CodexHookEventName.postToolUse, .preCompact, .postCompact])
+        arguments: [CodexHookEventName.preCompact, .postCompact])
     func unmodelledEventsDoNotProject(eventName: CodexHookEventName) {
         let payload = CodexHookPayload(sessionId: CodexFixtures.sessionId, turnId: CodexFixtures.turnId)
 

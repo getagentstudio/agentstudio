@@ -20,12 +20,11 @@ package enum CodexHookEventName: String, CaseIterable, Sendable {
     case preCompact = "PreCompact"
     case postCompact = "PostCompact"
 
-    /// The eight events the installer declares. `PostToolUse`, `PreCompact` and
-    /// `PostCompact` carry no Sessions meaning, so the package never asks Codex
-    /// to run a hook for them.
+    /// Tool completion closes progress without generating a notice.
+    /// Compaction does not change Sessions state.
     package static let installedEvents: [Self] = [
         .sessionStart, .userPromptSubmit, .stop, .interrupt,
-        .permissionRequest, .preToolUse, .subagentStart, .subagentStop,
+        .permissionRequest, .preToolUse, .postToolUse, .subagentStart, .subagentStop,
         .sessionEnd,
     ]
 }
@@ -117,8 +116,10 @@ package enum CodexHookProjection {
         freshOccurrenceIdentifier: () -> UUID = { UUIDv7.generate() }
     ) -> CodexHookProjectedEvent? {
         guard let name = sessionEventName(for: eventName) else { return nil }
+        if eventName == .postToolUse, payload.toolUseId?.isEmpty != false { return nil }
         var providerFields = IPCSessionProviderEventFields()
         providerFields.cwd = payload.cwd
+        providerFields.toolName = payload.toolName
         return CodexHookProjectedEvent(
             provider: IPCSessionProviderIdentity(
                 identifier: providerIdentifier,
@@ -146,14 +147,15 @@ package enum CodexHookProjection {
         case .interrupt: .turnAbort
         case .permissionRequest: .permission
         case .preToolUse: .toolActivity
+        case .postToolUse: .toolCompleted
         case .subagentStart, .subagentStop: .subagentActivity
-        case .postToolUse, .preCompact, .postCompact: nil
+        case .preCompact, .postCompact: nil
         }
     }
 
     private static func toolId(eventName: CodexHookEventName, payload: CodexHookPayload) -> String? {
         switch eventName {
-        case .preToolUse: payload.toolUseId
+        case .preToolUse, .postToolUse: payload.toolUseId
         default: nil
         }
     }

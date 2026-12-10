@@ -47,6 +47,14 @@ For chezmoi or another dotfiles workflow, offer `"$AS_CLI" package snippet PROVI
 
 After a requested install or uninstall, read status again and report the resulting verdict, every remaining problem and any native Codex review still needed. Configuration status does not establish that a running provider has loaded or sent hooks. For syntax, use `"$AS_CLI" package --help`.
 
+## Quiet updates while working
+
+In a tracked foreground Claude Code, Codex, or Antigravity session, current hooks replace the Agent Line with factual activity and clear it on a confirmed turn completion, cancellation, or failure. Let hooks own that line during the turn; a later hook can replace a manually written line. Use `"$AS_CLI" title "Task purpose"` once when the task begins, then update the title only when the task changes. Progress works without loading this skill.
+
+Use one `ask` or `approval` when you need a real answer, and retain its ID/outcome before dependent work. Native harness prompts remain in the harness; their supported hook reports can show Needs you. Do not duplicate a native prompt with another app ask or attention notice. The CLI's `approval` form is a pane message, separate from the top-toolbar Approvals control for app actions.
+
+Reserve `notify` for useful milestones or actionable failures. A tool call or ordinary provider turn ending does not need its own notice. Notices do not change work status or produce Needs you; an open ask does.
+
 ## Load the detail for the requested work
 
 The eight pane verbs are `notify`, `ask`, `approval`, `withdraw`, `answers`, `line`, `title` and `pane`. `approval` always waits for an Approve or Deny decision with an optional reason; it uses the same timeout and terminal outcomes as `ask --wait`.

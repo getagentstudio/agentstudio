@@ -76,7 +76,11 @@ package enum AgyHookProjection {
                 identifier = nil
             }
             guard let identifier else { return nil }
-            name = eventName == .preToolUse ? .toolActivity : (failed ? .toolFailed : .toolCompleted)
+            if eventName == .preToolUse {
+                name = payload.toolCall?.name == "ask_question" ? .question : .toolActivity
+            } else {
+                name = failed ? .toolFailed : .toolCompleted
+            }
             toolId = identifier
         case .stop:
             switch (payload.terminationReason ?? payload.termination)?.uppercased() {
@@ -97,6 +101,8 @@ package enum AgyHookProjection {
         }
         var fields = IPCSessionProviderEventFields()
         if toolId != nil { fields.toolName = payload.toolCall?.name }
+        // Attention needs the real tool identity; the native terminal keeps the question and answers.
+        if name == .question { fields.questions = [] }
         // Sessions needs a category. Avoid copying provider error content into telemetry.
         if name == .turnFailed || name == .toolFailed { fields.failureSummary = "providerError" }
         return (

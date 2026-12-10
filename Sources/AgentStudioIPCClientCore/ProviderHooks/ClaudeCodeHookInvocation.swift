@@ -104,7 +104,7 @@ package enum ClaudeCodeHookInvocation {
         ProviderHookStatusReporting(
             environment: inputs.environment, configuration: configuration, delivery: delivery,
             deadline: deadline, diagnosticSink: inputs.diagnosticSink
-        ).event(params, reportedAt: reportedAt)
+        ).event(params, reportedAt: reportedAt, lineAllowed: payload.agentId?.isEmpty != false)
     }
 
     private static func reportPayloadRefusal(

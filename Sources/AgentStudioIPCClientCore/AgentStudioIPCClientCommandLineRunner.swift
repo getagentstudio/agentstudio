@@ -399,7 +399,9 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
         let isHook: Bool = props.arguments.first == "hook"
         let readHookInput: @Sendable () throws -> Data = {
             if let hookDeadline {
-                return try hookDeadline.readInputToEnd(fileDescriptor: props.standardInputFileDescriptor)
+                return try hookDeadline.readInputToEnd(
+                    fileDescriptor: props.standardInputFileDescriptor,
+                    maximumBytes: IPCFramePolicy.maximumRequestFrameBytes)
             }
             return readInput()
         }
@@ -459,12 +461,11 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
         } else {
             packageDiagnostics = props.standardErrorSink
         }
-        let boundedAgyInput = isHook && props.arguments.dropFirst().first == AgyHookProjection.providerIdentifier
         let packageInput: @Sendable () throws -> Data = {
             if let hookDeadline {
                 return try hookDeadline.readInputToEnd(
                     fileDescriptor: props.standardInputFileDescriptor,
-                    maximumBytes: boundedAgyInput ? IPCFramePolicy.maximumRequestFrameBytes : .max)
+                    maximumBytes: IPCFramePolicy.maximumRequestFrameBytes)
             }
             return readInput()
         }

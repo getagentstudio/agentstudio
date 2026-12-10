@@ -123,17 +123,20 @@ final class PaneContextIPCDomainCompanion: Sendable {
     }
 
     /// Records SessionStart only; callers explicitly end a live main before binding its successor.
-    func bind(conversationId: String = "current", to targetPaneId: UUID? = nil) async throws -> IPCPaneWriterClaim {
+    func bind(
+        conversationId: String = "current", to targetPaneId: UUID? = nil, provider: String = "claude-code"
+    ) async throws -> IPCPaneWriterClaim {
         let outcome = try await ingestion.submitHook(
             .init(
                 paneId: targetPaneId ?? paneId,
-                providerIdentifier: "claude-code", providerVersion: "2.1.289", sessionId: conversationId,
+                providerIdentifier: provider, providerVersion: provider == "claude-code" ? "2.1.289" : "fixture",
+                sessionId: conversationId,
                 eventName: .sessionStart, turnId: nil, signal: .sessionStart,
                 recordId: UUIDv7.generate(), admittedAt: time.now, chain: TestMainAgentChain.observation))
         let didCommit: Bool
         if case .committed = outcome { didCommit = true } else { didCommit = false }
         try #require(didCommit, "Expected session start to commit, got \(outcome)")
-        return IPCPaneWriterClaim(provider: "claude-code", conversationId: conversationId)
+        return IPCPaneWriterClaim(provider: provider, conversationId: conversationId)
     }
 
     /// Sends the real SessionEnd hook for this pane's live main session.

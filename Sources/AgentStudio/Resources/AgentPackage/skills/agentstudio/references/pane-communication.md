@@ -13,7 +13,9 @@ This reference owns Agent Line/title, notices and asks. Start with the attached 
 
 This skill targets the matching message-only Agent Studio release: `line MESSAGE` and `line --clear`. The app shows the message after separate hook status, with a fixed message icon and relative age such as "1 min ago". There is no timed expiry or age dimming. Write the message itself; the app supplies its age.
 
-Update it when the work changes and clear obsolete text. Limit line text to 200 UTF-8 bytes, not characters; 120 ordinary Japanese characters can exceed the limit. Titles allow 256 UTF-8 bytes; `--reset` removes the Agent Title layer.
+Current Claude Code, Codex, and Antigravity hooks own factual progress in this line during an active foreground turn. A later hook may replace a manually written message. Set the task's purpose through `title` when work begins; keep native permission/question decisions in their harness, and use one app ask for a separate decision you need from the person. Session identity/end and subagent lifecycle hooks do not write the line; normal turn completion, cancellation, and failure clear it when the authenticated reporting path succeeds.
+
+For manual messages, update when the work changes and clear obsolete text. Limit line text to 200 UTF-8 bytes, not characters; 120 ordinary Japanese characters can exceed the limit. Titles allow 256 UTF-8 bytes; `--reset` removes the Agent Title layer.
 
 In that matching release, removed work/status/step/detail/expiry options produce this exact error:
 
