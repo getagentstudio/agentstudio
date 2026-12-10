@@ -61,8 +61,8 @@ struct ProviderStatusHookInstallerTests {
     @Test("Codex retains its installed vocabulary; no unreported failure or question capability is invented")
     func codexKeepsQualifiedVocabulary() throws {
         let expected: Set<String> = [
-            "SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "SubagentStart",
-            "SubagentStop", "Stop", "Interrupt",
+            "SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest",
+            "SubagentStart", "SubagentStop", "Stop", "Interrupt",
         ]
         #expect(Set(CodexHookEventName.installedEvents.map(\.rawValue)) == expected)
         for event in CodexHookEventName.installedEvents {
