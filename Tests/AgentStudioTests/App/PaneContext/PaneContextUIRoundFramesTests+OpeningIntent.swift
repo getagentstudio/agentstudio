@@ -92,11 +92,11 @@ extension PaneContextUIRoundFramesTests {
             case .failedIndicator: selection = 2
             case .doneIndicator: selection = 4
             case .infoIndicator: selection = 8
-            case .cardShowMessages: selection = 15
+            case .cardShowMessages: selection = 31
             }
             // Card and child popover have separate opening-local interaction owners.
             #expect(host.interactions.selectedFilter == (frame.indicatorKind == nil ? 0 : selection))
-            for (index, membership) in [1, 2, 4, 8].enumerated() {
+            for (index, membership) in [1, 2, 4, 8, 16].enumerated() {
                 let chip = try #require(
                     host.native.find(PaneContextPopoverControlProjection.controls().filters[index + 1].identifier)
                         as? any NSAccessibilityProtocol)

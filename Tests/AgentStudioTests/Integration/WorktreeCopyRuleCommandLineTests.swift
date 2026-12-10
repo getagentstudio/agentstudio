@@ -23,6 +23,7 @@ struct WorktreeCopyRuleCommandLineTests {
         let report = try #require(document["materialization"] as? [String: Any])
         #expect(report["ignoredIncludedPatterns"] as? [String] == ["included/"])
         #expect(report["ignoredExcludedCount"] as? Int == 2)
+        #expect(report["ignoredPrunedSubtrees"] == nil)
         #expect((report["nestedWorktreesSkipped"] as? [String])?.isEmpty == true)
     }
 
@@ -32,8 +33,12 @@ struct WorktreeCopyRuleCommandLineTests {
         defer { FilesystemTestGitRepo.destroy(repository) }
         let destination = try siblingDestination(repository: repository, branch: "feature/empty-rules")
         defer { try? FileManager.default.removeItem(at: destination) }
-        let (exit, _) = try await runNew(repository: repository, branch: "feature/empty-rules", json: true)
+        let (exit, text) = try await runNew(repository: repository, branch: "feature/empty-rules", json: true)
         #expect(exit == 0)
+        let document = try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        let report = try #require(document["materialization"] as? [String: Any])
+        #expect(report["ignoredExcludedCount"] is NSNull)
+        #expect(report["ignoredPrunedSubtrees"] as? [String] == ["excluded", "included"])
         #expect(!FileManager.default.fileExists(atPath: destination.appending(path: "included").path))
         #expect(!FileManager.default.fileExists(atPath: destination.appending(path: "excluded").path))
         #expect(try Data(contentsOf: destination.appending(path: "tracked.txt")) == Data("tracked".utf8))

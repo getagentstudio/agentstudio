@@ -46,10 +46,13 @@ struct PaneContextPopoverLifecycleTests {
             let scope = "\(fixture.ownerId.uuid).\(id.uuid)"
             let visible = scenario.state != .dismissed
             let actionable = scenario.state == .unread || scenario.state == .read
+            let resolved = scenario.group == .resolved
             #expect((mounted.native.find("pane-context.message-text." + scope) != nil) == visible)
-            #expect((mounted.native.find("pane-context.dismiss." + scope) != nil) == actionable)
+            #expect((mounted.native.find("pane-context.dismiss." + scope) != nil) == (actionable && !resolved))
+            #expect((mounted.native.find("pane-context.clear-resolved." + scope) != nil) == resolved)
             #expect((mounted.native.find("pane-context.open-file." + scope + ".0") != nil) == actionable)
             #expect((mounted.native.find("pane-context.dismiss-all-notices") != nil) == actionable)
+            #expect((mounted.native.find("pane-context.clear-all-resolved") != nil) == resolved)
             #expect(mounted.native.find("pane-context.mark-read." + scope) == nil)
             #expect(mounted.native.find("pane-context.message-details." + scope) == nil)
             #expect(mounted.native.find("pane-context.go-to-pane") != nil)
@@ -111,9 +114,11 @@ struct PaneContextPopoverLifecycleTests {
                 key, expectedLabel: "The retained notice must become dimmer Now", age: "Now", isRead: true)
             let readText = try #require(host.native.find(identifier) as? NSView)
             let readRegion = root.convert(readText.bounds, from: readText).insetBy(dx: -2, dy: -2)
-            #expect(readRegion == region)
+            #expect(readRegion.origin == region.origin, "Read title must keep the unread title's leading edge")
+            #expect(readRegion.height == region.height, "Read title must keep the same line height")
+            #expect(readRegion.width >= region.width, "Read title must still contain the original paint crop")
             // D55: one synchronous cacheDisplay reads the already-applied row; no wait follows.
-            let read = try PaneContextToolbarRenderingTests().pixels(in: root, rect: readRegion)
+            let read = try PaneContextToolbarRenderingTests().pixels(in: root, rect: region)
             #expect(read != unread, "A read state must change the actual body pixels")
             let readContrast = await PaneContextPixelContrast.measure(read)
             let unreadContrast = await PaneContextPixelContrast.measure(unread)
@@ -266,7 +271,86 @@ struct PaneContextPopoverLifecycleTests {
             #expect(mounted.native.editableFields.isEmpty)
             #expect(mounted.native.find("pane-context.submit." + scope) == nil)
             #expect(mounted.native.find("pane-context.dismiss." + scope) == nil)
+            #expect(mounted.native.find("pane-context.clear-resolved." + scope) != nil)
+            #expect(mounted.native.find("pane-context.clear-all-resolved") != nil)
             #expect(mounted.native.find("pane-context.dismiss-all-notices") == nil)
+            try await mounted.close()
+            window = nil
+            try await fixture.close()
+        } catch {
+            try? await window?.close()
+            try? await fixture.close()
+            throw error
+        }
+    }
+
+    @Test("Native history row and bulk controls hide only resolved messages through real service commits")
+    func clearResolvedControlsPreserveLiveNotice() async throws {
+        let fixture = try await CompositionFactoryFixture.make()
+        let service = fixture.composition.paneContextService
+        var window: PaneContextPreparedNativeHost?
+        do {
+            let first = AgentMessageId.generateUUIDv7()
+            let second = AgentMessageId.generateUUIDv7()
+            let live = AgentMessageId.generateUUIDv7()
+            for id in [first, second, live] {
+                let body =
+                    id == second
+                    ? (1...33).map { "Retained history line \($0)" }.joined(separator: "\n")
+                    : "Clear history fixture"
+                try #require(
+                    await service.send(
+                        .init(
+                            paneId: fixture.ownerId, messageId: id, sender: .pane(fixture.ownerId),
+                            sourceOccurredAt: nil, importance: .attention, body: body, why: nil,
+                            actions: [], shape: .notice)) == .created(id))
+            }
+            for id in [first, second] {
+                try #require(
+                    await service.withdraw(
+                        messageId: id, paneId: fixture.ownerId, writer: .pane(fixture.ownerId)) == .withdrawn)
+            }
+            await fixture.composition.presentationLane.publishPending()
+            let mounted = makeWindow(fixture)
+            window = mounted
+            try await mounted.open()
+            try await mounted.rendered()
+            let firstScope = "\(fixture.ownerId.uuid).\(first.uuid)"
+            let secondScope = "\(fixture.ownerId.uuid).\(second.uuid)"
+            let liveScope = "\(fixture.ownerId.uuid).\(live.uuid)"
+            #expect(mounted.native.find("pane-context.clear-resolved." + firstScope) != nil)
+            #expect(mounted.native.find("pane-context.clear-resolved." + secondScope) != nil)
+            #expect(mounted.native.find("pane-context.clear-resolved." + liveScope) == nil)
+            #expect(mounted.native.find("pane-context.dismiss." + liveScope) != nil)
+            #expect(mounted.value?.shape?.messages.resolvedCount == 2)
+
+            try mounted.native.press("pane-context.clear-resolved." + firstScope)
+            try await mounted.actionCompleted()
+            mounted.native.layout()
+            try await mounted.rendered()
+            #expect(mounted.native.find("pane-context.message-text." + firstScope) == nil)
+            #expect(mounted.native.find("pane-context.clear-resolved." + secondScope) != nil)
+            #expect(mounted.value?.shape?.messages.resolvedCount == 1)
+            #expect(await service.readMessage(source: fixture.ownerId, message: first) == .notFound)
+
+            try await mounted.bodyLayoutsPrepared()
+            try mounted.native.press("pane-context.message-details.pane-context.message-text." + secondScope)
+            mounted.native.layout()
+            try #require(mounted.native.find("pane-context.details-panel") != nil)
+            try mounted.native.press("pane-context.clear-all-resolved")
+            try await mounted.actionCompleted(1)
+            mounted.native.layout()
+            try await mounted.rendered()
+            #expect(mounted.native.find("pane-context.message-text." + secondScope) == nil)
+            #expect(mounted.native.find("pane-context.details-panel") == nil)
+            #expect(mounted.native.find("pane-context.clear-all-resolved") == nil)
+            #expect(mounted.native.find("pane-context.dismiss." + liveScope) != nil)
+            #expect(mounted.native.find("pane-context.dismiss-all-notices") != nil)
+            #expect(mounted.value?.shape?.messages.resolvedCount == 0)
+            #expect(await service.readMessage(source: fixture.ownerId, message: second) == .notFound)
+            guard case .found(let storedLive) = await service.readMessage(source: fixture.ownerId, message: live)
+            else { throw LifecycleProofFailure.missingDetail }
+            #expect(storedLive.shape == .notice(.unread))
             try await mounted.close()
             window = nil
             try await fixture.close()

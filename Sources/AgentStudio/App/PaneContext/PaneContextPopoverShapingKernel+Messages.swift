@@ -15,7 +15,8 @@ extension PaneContextPopoverShapingKernel {
     }
 
     nonisolated static func messages(
-        detail: PaneContextDetail, counts: PaneMessageKindCounts, scopedSummaries: [PaneContextScopedSessionSummary],
+        detail: PaneContextDetail, counts: PaneMessageKindCounts, resolvedCount: Int,
+        scopedSummaries: [PaneContextScopedSessionSummary],
         titles: [PaneId: String], now: Date
     ) -> (model: MessagesPopoverModel, nextChange: Date?) {
         let sourceOrder = Dictionary(
@@ -68,10 +69,10 @@ extension PaneContextPopoverShapingKernel {
         let groups = groupKinds.compactMap { kind -> MessagesGroupModel? in
             let items = records.filter { $0.group == kind }.map(\.item)
             let omittedCount = kind == .needsYou ? omitted : 0
-            guard !items.isEmpty || omittedCount > 0 else { return nil }
+            guard !items.isEmpty || omittedCount > 0 || (kind == .resolved && resolvedCount > 0) else { return nil }
             return .init(
                 kind: groupKind(kind), items: items, omittedPromptCount: omittedCount,
-                header: header(kind, counts: counts))
+                header: header(kind, counts: counts, resolvedCount: resolvedCount))
         }
         let pages =
             detail.truncation?.omitted.map {
@@ -83,7 +84,8 @@ extension PaneContextPopoverShapingKernel {
             groups: groups, pages: pages,
             remainingLiveSources: detail.truncation?.remainingLiveSources ?? 0,
             nextSourcesAfter: detail.truncation?.nextSourcesAfter?.uuid, hasNotices: detail.hasDismissibleNotices,
-            unreadCount: counts.unread, filters: filters(groups, counts: counts))
+            unreadCount: counts.unread, resolvedCount: resolvedCount,
+            filters: filters(groups, counts: counts, resolvedCount: resolvedCount))
         return (model, nextChange)
     }
 
@@ -110,66 +112,52 @@ extension PaneContextPopoverShapingKernel {
         return (model.replacingGroups(groups), nextChange)
     }
 
-    nonisolated static func filters(_ groups: [MessagesGroupModel], counts: PaneMessageKindCounts)
-        -> [MessagesFilterModel]
-    {
+    nonisolated static func filters(
+        _ groups: [MessagesGroupModel], counts: PaneMessageKindCounts, resolvedCount: Int
+    ) -> [MessagesFilterModel] {
         let controls = PaneContextPopoverControlProjection.controls().filters
         let kinds: [(MessagesGroupModel.Kind, MessageKind, Int)] = [
             (.needsYou, .needsYou, counts.needsYou), (.failed, .failure, counts.failure),
             (.done, .done, counts.done), (.info, .info, counts.info),
         ]
-        // Four independent memberships yield sixteen complete prepared list selections.
-        return (0..<16).map { selection in
+        let historyMembership = 16
+        return (0...MessagesFilterModel.allMemberships).map { selection in
             let selected = kinds.enumerated().filter { selection & (1 << $0.offset) != 0 }
-            let visible =
-                selection == 15
-                ? groups
-                : groups.compactMap { group -> MessagesGroupModel? in
-                    if group.kind != .resolved {
-                        return selected.contains { $0.element.0 == group.kind } ? group : nil
-                    }
-                    let items = group.items.filter { selection & originalTypeMembership($0) != 0 }
-                    guard !items.isEmpty else { return nil }
-                    return .init(kind: group.kind, items: items, omittedPromptCount: 0, header: group.header)
-                }
-            let single = selected.count == 1 ? selected.first : nil
+            let includesResolved = selection & historyMembership != 0
+            let visible = groups.filter { group in
+                if group.kind == .resolved { return includesResolved }
+                return selected.contains { $0.element.0 == group.kind }
+            }
+            let single = selected.count == 1 && !includesResolved ? selected.first : nil
             let control: PaneContextControlModel
             if let single {
                 control = PaneContextPopoverControlProjection.compactControl(
                     .filterPaneMessageCount(kind: single.element.1, count: single.element.2),
                     identifier: controls[single.offset + 1].identifier)
+            } else if selection == historyMembership {
+                control = PaneContextPopoverControlProjection.compactControl(
+                    .filterResolvedPaneMessages(count: resolvedCount), identifier: controls[kinds.count + 1].identifier)
             } else {
                 control = controls[0]
             }
             let emptyAction: LocalActionSpec =
                 selection == 0
                 ? .paneMessageFilterNoneSelected
-                : .paneMessageFilterEmpty(kinds: selected.map { $0.element.1 })
+                : includesResolved && resolvedCount > 0
+                    ? .paneMessageFilterNoLoadedContent
+                    : .paneMessageFilterEmpty(kinds: selected.map { $0.element.1 }, includesResolved: includesResolved)
             return .init(
                 id: selection,
                 control: control,
                 groups: visible, kind: single.map { sharedKind($0.element.1) }, isEnabled: true,
-                noLoadedContent: visible.contains { !$0.items.isEmpty || $0.omittedPromptCount > 0 }
+                noLoadedContent: visible.contains { group in
+                    if !group.items.isEmpty || group.omittedPromptCount > 0 { return true }
+                    if case .resolved(let count) = group.header { return count > group.items.count }
+                    return false
+                }
                     ? nil
                     : PaneContextPopoverControlProjection.control(
                         emptyAction, identifier: "pane-context.filter-no-loaded"))
-        }
-    }
-
-    private nonisolated static func originalTypeMembership(_ item: MessagesListItemModel) -> Int {
-        switch item {
-        case .providerPrompt: 1
-        case .message(let row):
-            switch row.shape {
-            case .ask: 1
-            case .notice:
-                switch row.importance {
-                case .attention: 1
-                case .failure: 2
-                case .done: 4
-                case .info: 8
-                }
-            }
         }
     }
 
@@ -260,16 +248,16 @@ extension PaneContextPopoverShapingKernel {
         case .resolved: .resolved
         }
     }
-    private nonisolated static func header(_ kind: MessageGroupKind, counts: PaneMessageKindCounts)
-        -> MessagesGroupModel.Header
-    {
+    private nonisolated static func header(
+        _ kind: MessageGroupKind, counts: PaneMessageKindCounts, resolvedCount: Int
+    ) -> MessagesGroupModel.Header {
         let messageKind: MessageKind
         switch kind {
         case .failed: messageKind = .failure
         case .needsYou: messageKind = .needsYou
         case .done: messageKind = .done
         case .info: messageKind = .info
-        case .resolved: return .plain
+        case .resolved: return .resolved(count: resolvedCount)
         }
         guard let chip = PaneContextPresentationRules.kindChips(counts).first(where: { $0.kind == messageKind }) else {
             return .plain

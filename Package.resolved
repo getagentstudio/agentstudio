@@ -6,7 +6,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/getagentstudio/agentstudio-git.git",
       "state" : {
-        "revision" : "4cca397dfc869857064da4e9ec8289ea46adc479"
+        "revision" : "1f9df14972135fc81ed7960e81c6f56c9c1d669d"
       }
     },
     {

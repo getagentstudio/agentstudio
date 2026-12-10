@@ -23,7 +23,7 @@ struct PaneMessageCountFoldTests {
         #expect(PaneMessageCountFold.summarize(messages: [message], sourceOrder: [source]) == expected)
     }
 
-    @Test("Counts are additive across outstanding messages and exclude settled rows")
+    @Test("Settled messages do not contribute to outstanding counts")
     func mixedOutstandingMessages() throws {
         let owner = PaneId.generateUUIDv7()
         let blocking = try countedMessage(

@@ -18,7 +18,8 @@ import Testing
 @Suite("Pane context UI round native review frames", .serialized)
 struct PaneContextUIRoundFramesTests {
     enum Scene: String, CaseIterable {
-        case filename, postAngle, shortPicker, longRadio, checks, approval, environment, compiler, mixed
+        case yesNo, wrappingTitle, blocked, filename, postAngle, shortPicker, longRadio, checks, approval,
+            environment, attentionNotice, doneNotice, infoNotice, readNotice, compiler, mixed
     }
     var output: URL {
         if let directory = ProcessInfo.processInfo.environment["AGENTSTUDIO_UI_ROUND_OUTPUT_DIR"] {
@@ -73,7 +74,7 @@ struct PaneContextUIRoundFramesTests {
             for root in scene.host.native.roots { root.window?.appearance = NSAppearance(named: .darkAqua) }
             for phase in ["before-filter", "filtered-info", "returned-all"] {
                 if phase == "filtered-info" { try await scene.filter(8) }
-                if phase == "returned-all" { try await scene.filter(15) }
+                if phase == "returned-all" { try await scene.filter(31) }
                 let panel = try #require(scene.host.native.find("pane-context.popover-panel") as? NSView)
                 try save(panel, name: "f2-" + phase)
                 try await reviewWindow(scene.host, panel: panel, name: "f2-" + phase)
@@ -170,6 +171,9 @@ struct PaneContextUIRoundFramesTests {
             let id = AgentMessageId.generateUUIDv7()
             let request = try request(scene, pane: fixture.ownerId, id: id, sender: sender)
             try #require(await service.send(request) == .created(id))
+            if scene == .readNotice {
+                #expect(await service.markRead(messageId: id, paneId: fixture.ownerId) == .done)
+            }
             if scene == .mixed {
                 for (importance, body) in [
                     (MessageImportance.failure, "Swift build failed in the preview target."),
@@ -227,6 +231,10 @@ struct PaneContextUIRoundFramesTests {
                 if interactive { try await reviewWindow(host, panel: panel, name: "f1-" + name + "-count-landed") }
             }
             try save(panel, name: name)
+            if scene == .yesNo || scene == .checks {
+                try captureChoiceSelection(
+                    scene: scene, host: host, panel: panel, pane: fixture.ownerId, id: id, name: name)
+            }
             if interactive && !holdFirstWidth { try await reviewWindow(host, panel: panel, name: name) }
             try saveMeasurements(
                 host, panel: panel, name: name, row: .init(sourcePaneId: fixture.ownerId.uuid, messageId: id.uuid))
@@ -253,6 +261,42 @@ struct PaneContextUIRoundFramesTests {
             try? await fixture.close()
             throw error
         }
+    }
+
+    private func captureChoiceSelection(
+        scene: Scene, host: PaneContextPreparedNativeHost, panel: NSView,
+        pane: PaneId, id: AgentMessageId, name: String
+    ) throws {
+        let scope = MessageRowModel.Key(sourcePaneId: pane.uuid, messageId: id.uuid).controlScope
+        let optionIdentifier = "pane-context.choice.option-0." + scope
+        let option = try #require(host.native.find(optionIdentifier) as? any NSAccessibilityProtocol)
+        let title = try #require(host.native.find("pane-context.message-text." + scope) as? any NSAccessibilityProtocol)
+        let submit = try #require(host.native.find("pane-context.submit." + scope) as? any NSAccessibilityProtocol)
+        let panelFrame = try #require(panel.window).convertToScreen(panel.convert(panel.bounds, to: nil))
+        let rightInset = AppStyles.Components.PopoverPanel.contentPadding + AppStyles.General.Spacing.loose
+        #expect(abs(option.accessibilityFrame().minX - title.accessibilityFrame().minX) <= 2)
+        #expect(abs(panelFrame.maxX - option.accessibilityFrame().maxX - rightInset) <= 2)
+        #expect(abs(panelFrame.maxX - submit.accessibilityFrame().maxX - rightInset) <= 2)
+        #expect(option.accessibilityRole() == (scene == .yesNo ? .radioButton : .checkBox))
+        #expect(option.isAccessibilitySelected() == false)
+        guard scene == .yesNo else { return }
+        let submitIdentifier = "pane-context.submit." + scope
+        #expect(!submit.isAccessibilityEnabled())
+        let description = try #require(
+            host.native.find("pane-context.message-explanation." + scope) as? any NSAccessibilityProtocol)
+        let age = try #require(host.native.find("pane-context.message-age." + scope) as? any NSAccessibilityProtocol)
+        #expect(description.accessibilityLabel() == "The filename already uses the collection date.")
+        #expect(description.accessibilityFrame().width > 0)
+        #expect(abs(description.accessibilityFrame().minX - title.accessibilityFrame().minX) <= 2)
+        #expect(abs(description.accessibilityFrame().midY - age.accessibilityFrame().midY) <= 3)
+        try host.native.press(optionIdentifier)
+        host.native.layout()
+        try applyLocalView(panel)
+        let selected = try #require(host.native.find(optionIdentifier) as? any NSAccessibilityProtocol)
+        #expect(selected.isAccessibilitySelected())
+        let enabledSubmit = try #require(host.native.find(submitIdentifier) as? any NSAccessibilityProtocol)
+        #expect(enabledSubmit.isAccessibilityEnabled())
+        try save(panel, name: name + "-selected")
     }
 
     func reviewWindow(_ host: PaneContextPreparedNativeHost, panel: NSView, name: String) async throws {
@@ -317,6 +361,16 @@ struct PaneContextUIRoundFramesTests {
         let question: String
         let form: PaneMessageSendShape
         switch scene {
+        case .yesNo:
+            question = "Include the post creation date?"
+            form = try choice(["Yes", "No"])
+        case .wrappingTitle:
+            question =
+                "Which evidence should we collect before changing the release implementation\nafter the failing compiler diagnostics?"
+            form = try choice(["Inspect the compiler log", "Compare with the last passing build"])
+        case .blocked:
+            question = "Where is the signing certificate?"
+            form = .ask(reason: .blocked, form: .freeText(placeholder: "Reply"), waiting: .nonBlocking)
         case .filename, .mixed:
             question = "What should the filename date represent?"
             form = try choice(["Collection date (Recommended)", "Post creation date"])
@@ -358,13 +412,42 @@ struct PaneContextUIRoundFramesTests {
                                         maxLength: nil, format: nil))),
                             .init(name: "dry_run", title: "Dry run", description: nil, type: .boolean),
                         ], required: ["environment"])), waiting: .nonBlocking)
+        case .attentionNotice:
+            question = "Review the release checklist"
+            form = .notice
+        case .doneNotice:
+            question = "Release notes are ready."
+            form = .notice
+        case .infoNotice:
+            question = "Preview available for review."
+            form = .notice
+        case .readNotice:
+            question = "The signing step is complete."
+            form = .notice
         case .compiler:
             question = Self.compilerOutput
             form = .notice
         }
+        let importance: MessageImportance
+        switch scene {
+        case .compiler: importance = .failure
+        case .doneNotice: importance = .done
+        case .infoNotice, .readNotice: importance = .info
+        default: importance = .attention
+        }
         return .init(
             paneId: pane, messageId: id, sender: sender, sourceOccurredAt: nil,
-            importance: scene == .compiler ? .failure : .attention, body: question, why: nil, actions: [], shape: form)
+            importance: importance, body: question,
+            why: scene == .yesNo
+                ? "The filename already uses the collection date."
+                : scene == .wrappingTitle
+                    ? "Collect the first failure, the full build log, and the affected target before changing code."
+                    : scene == .blocked
+                        ? "I need the certificate path before I can resume the build."
+                        : scene == .attentionNotice
+                            ? "The signing step is ready for a human check."
+                            : nil,
+            actions: [], shape: form)
     }
 
     private func choice(_ labels: [String], multiple: Bool = false) throws -> PaneMessageSendShape {
@@ -458,6 +541,16 @@ struct PaneContextUIRoundFramesTests {
             png = try #require(bitmap.representation(using: .png, properties: [:]))
         }
         try png.write(to: output.appending(path: name + ".png"))
+        let receipt: [String: Any] = [
+            "captureMethod": "mounted native AppKit cacheDisplay (not compositor capture)",
+            "sourceRevision": ProcessInfo.processInfo.environment["AGENTSTUDIO_CAPTURE_REVISION"] ?? "unverified",
+            "state": name,
+            "width": view.bounds.width,
+            "height": view.bounds.height,
+            "backingScale": view.window?.backingScaleFactor ?? 0,
+        ]
+        try JSONSerialization.data(withJSONObject: receipt, options: [.prettyPrinted, .sortedKeys])
+            .write(to: output.appending(path: name + "-capture.json"))
         Attachment.record(Array(png), named: name + ".png")
     }
 

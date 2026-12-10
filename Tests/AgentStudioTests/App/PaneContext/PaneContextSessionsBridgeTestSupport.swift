@@ -75,6 +75,22 @@ final class PaneContextSessionsBridgeFixture: Sendable {
         bridge.connect(service: service, ingestion: ingestion)
     }
 
+    func makeRepository() -> SessionsRepository {
+        SessionsRepository(sqliteAccess: BridgeSessionsSQLiteAccess(access: sqliteAccess))
+    }
+
+    func makeService() -> PaneContextService {
+        let time = self.time
+        let bridge = self.bridge
+        return PaneContextService(
+            sqliteAccess: sqliteAccess, clock: clock, wallNow: { time.now }, membership: membership,
+            currentBindingGeneration: { paneId, database in
+                try PaneContextSessionsBridge.currentBindingGeneration(paneId: paneId, in: database)
+            },
+            sessionSummary: { paneId in try await bridge.sessionSummary(paneId: paneId) },
+            openAskSink: { update in await bridge.receiveOpenAskSummary(update) })
+    }
+
     func makeIngestion() -> SessionsIngestion { Self.makeSessionsIngestion(access: sqliteAccess, bridge: bridge) }
 
     private static func makeSessionsIngestion(

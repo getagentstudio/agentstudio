@@ -35,6 +35,12 @@ enum PaneContextPopoverHostActions {
                         if let message {
                             interactionState.clear(message, version: version, opening: handle.opening.epoch)
                         }
+                    case .clearResolved(.cleared):
+                        if let message {
+                            interactionState.clear(message, version: version, opening: handle.opening.epoch)
+                        } else {
+                            interactionState.clear(index?.resolvedHistoryVersions ?? [:], opening: handle.opening.epoch)
+                        }
                     case .dismissAll(.dismissed):
                         interactionState.clear(index?.noticeVersions ?? [:], opening: handle.opening.epoch)
                     default: break
@@ -58,6 +64,11 @@ enum PaneContextPopoverHostActions {
                 person(.dismiss(.init(paneId: .init(existingUUID: source), messageId: .init(existingUUID: message))))
             },
             dismissAllNotices: { person(.dismissAllNotices) },
+            clearResolved: { message, source in
+                person(
+                    .clearResolved(.init(paneId: .init(existingUUID: source), messageId: .init(existingUUID: message))))
+            },
+            clearAllResolved: { person(.clearResolved(nil)) },
             runAction: { message, source, action in
                 person(
                     .runAction(

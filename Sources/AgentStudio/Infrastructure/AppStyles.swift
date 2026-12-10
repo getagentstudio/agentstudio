@@ -554,6 +554,8 @@ package enum AppStyles {
             package static let bodyLineSpacing: CGFloat = 2
             package static let monospacedLineSpacing: CGFloat = 3
             package static let messageGlyphBoxSize: CGFloat = 16
+            package static let cardTitleLineHeight: CGFloat = 22
+            package static let cardTitleTopInset: CGFloat = 3
             package static let formControlCornerRadius: CGFloat = 6
             package static let formActionHorizontalPadding: CGFloat = 10
             package static let formActionVerticalPadding: CGFloat = 3

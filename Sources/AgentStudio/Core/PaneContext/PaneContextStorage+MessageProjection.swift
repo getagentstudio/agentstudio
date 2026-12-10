@@ -86,7 +86,7 @@ extension PaneContextStorage {
             default: throw PaneContextStorageFailure.decode("state")
             }
         case .notice:
-            countedState = try noticeState(row) == .unread ? .unreadNotice(importance) : .settled
+            countedState = try PaneMessageCountInput.noticeState(noticeState(row), importance: importance)
         }
         let position = try unsigned(row, .position)
         let displayHidden = try flag(row, .displayHidden)

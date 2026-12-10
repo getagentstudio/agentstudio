@@ -51,6 +51,8 @@ package protocol PaneContextPersonActing: Sendable {
     func answer(_ request: AnswerAskRequest) async -> AnswerAskResult
     func dismiss(messageId: AgentMessageId, paneId: PaneId) async -> DismissResult
     func dismissAllNotices(paneId: PaneId, includingDrawers: Bool) async -> DismissAllNoticesResult
+    func clearResolvedMessages(paneId: PaneId, includingDrawers: Bool, target: PaneContextMessageKey?) async
+        -> ClearResolvedMessagesResult
     func markRead(messageId: AgentMessageId, paneId: PaneId) async -> MarkReadResult
     func runAction(_ request: MessageActionRequest) async -> MessageActionResult
 }
@@ -87,6 +89,10 @@ package enum DismissResult: Sendable, Equatable {
 }
 package enum DismissAllNoticesResult: Sendable, Equatable {
     case dismissed(count: Int)
+    case unavailable(StorageFailureSummary)
+}
+package enum ClearResolvedMessagesResult: Sendable, Equatable {
+    case cleared(count: Int)
     case unavailable(StorageFailureSummary)
 }
 package enum AskOrNoticeTerminal: Sendable, Equatable {

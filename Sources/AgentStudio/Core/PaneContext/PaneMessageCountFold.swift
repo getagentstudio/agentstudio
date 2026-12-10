@@ -28,10 +28,14 @@ extension PaneMessageCountInput {
             case .answered, .handedBack, .dismissed, .expired, .withdrawn, .stale: state = .settled
             }
         case .notice(let noticeState):
-            switch noticeState {
-            case .unread: state = .unreadNotice(message.detail.importance)
-            case .read, .dismissed, .withdrawn: state = .settled
-            }
+            state = Self.noticeState(noticeState, importance: message.detail.importance)
+        }
+    }
+
+    static func noticeState(_ state: NoticeState, importance: MessageImportance) -> CountedState {
+        switch state {
+        case .unread: .unreadNotice(importance)
+        case .read, .dismissed, .withdrawn: .settled
         }
     }
 }
