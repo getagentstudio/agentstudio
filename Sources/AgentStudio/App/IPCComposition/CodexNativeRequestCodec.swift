@@ -162,7 +162,11 @@ enum CodexNativeRequestCodec {
     private static func approval(_ request: Request<ApprovalParams>) throws -> CodexNativePrompt {
         let params = request.params
         guard let command = params.command, !command.isEmpty else { throw Failure.requiresTerminal }
-        guard params.kind == nil || params.kind == "command" else { throw Failure.requiresTerminal }
+        // `humanCommand` is a managed checkpoint that accepts only a fresh one-time decision, which is exactly
+        // the accept/decline reply below. Other kinds (for example `writeStdin`) stay on the native surface.
+        guard params.kind == nil || params.kind == "command" || params.kind == "humanCommand" else {
+            throw Failure.requiresTerminal
+        }
         if let decisions = params.availableDecisions {
             guard decisions.contains(.string("accept")), decisions.contains(.string("decline")) else {
                 throw Failure.requiresTerminal

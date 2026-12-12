@@ -74,6 +74,34 @@ struct CodexNativeRequestCodecTests {
         #expect(decoded.result.decision == (decision == .approve ? "accept" : "decline"))
     }
 
+    @Test(
+        "A managed humanCommand checkpoint is the same explicit one-time accept or decline",
+        arguments: [IPCPaneApprovalDecision.approve, .deny])
+    func humanCommandIsOneTimeDecision(decision: IPCPaneApprovalDecision) throws {
+        let input = Data(
+            #"{"id":"approval-h","method":"item/commandExecution/requestApproval","params":{"kind":"humanCommand","threadId":"t","turnId":"u","itemId":"i","startedAtMs":1,"approvalId":"a-1","command":"deploy fixture","cwd":"/fixture","availableDecisions":["accept","decline","cancel"]}}"#
+                .utf8)
+        let prompt = try CodexNativeRequestCodec.decode(input)
+        #expect(prompt.form == .approval)
+        #expect(prompt.body.contains("deploy fixture"))
+        let decoded = try JSONDecoder().decode(
+            Reply.self, from: prompt.reply(to: .decision(decision: decision, reason: nil)))
+        #expect(decoded.id == .string("approval-h"))
+        #expect(decoded.result.decision == (decision == .approve ? "accept" : "decline"))
+    }
+
+    @Test("Unsupported approval kinds and decision sets stay on the native surface")
+    func unsupportedApprovalsRequireTerminal() {
+        let stdin = Data(
+            #"{"id":2,"method":"item/commandExecution/requestApproval","params":{"kind":"writeStdin","threadId":"t","turnId":"u","itemId":"i","command":"y"}}"#
+                .utf8)
+        #expect(throws: (any Error).self) { try CodexNativeRequestCodec.decode(stdin) }
+        let noDecline = Data(
+            #"{"id":3,"method":"item/commandExecution/requestApproval","params":{"kind":"humanCommand","threadId":"t","turnId":"u","itemId":"i","command":"deploy","availableDecisions":["accept","cancel"]}}"#
+                .utf8)
+        #expect(throws: (any Error).self) { try CodexNativeRequestCodec.decode(noDecline) }
+    }
+
     private struct Reply: Decodable {
         struct Result: Decodable {
             struct Answer: Decodable { let answers: [String] }
