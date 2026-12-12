@@ -85,7 +85,7 @@ struct CodexNativeAsyncQuestionsTests {
             AsyncItemJSON.agentMessage(id: "", questions: [.object(["title": .string("Q?")])]),
             .object(["type": .string("agentMessage"), "id": .string("call-1"), "delivery": .string("async")]),
             .object(["type": .string("commandExecution"), "id": .string("cmd-1"), "command": .string("ls")]),
-            AsyncItemJSON.userMessage([AsyncItemJSON.text("hello")]),
+            .object(["type": .string("userMessage"), "id": .string("user-1")]),
         ])
     func invalidItemsAreIgnored(item: JSONValue) throws {
         #expect(try Self.decodeCompleted(item) == nil)
@@ -170,7 +170,7 @@ struct CodexNativeAsyncQuestionsTests {
         #expect(Codec.replyIds(text: text) == ["call-1"])
     }
 
-    @Test("Text that is not exactly one complete envelope is not acceptance")
+    @Test("Text that is not exactly one complete envelope is ordinary input, never acceptance")
     func nonEnvelopeTextIsNotAcceptance() throws {
         let id = #"["request_user_input_async","call-1",0]"#
         let reply = try #require(Codec.reply(questionId: id, title: "Q?", answer: "A"))
@@ -178,22 +178,42 @@ struct CodexNativeAsyncQuestionsTests {
         #expect(Codec.replyIds(text: reply + " trailing") == nil)
         let empty = "\(Codec.replyOpen)\n[]\n\(Codec.replyClose)"
         #expect(Codec.replyIds(text: empty) == nil)
+        let ordinary = CodexNativeAsyncEvent.ordinaryInput(threadId: "thread-a")
         let twoTexts = AsyncItemJSON.userMessage([AsyncItemJSON.text(reply), AsyncItemJSON.text(reply)])
-        #expect(try Self.decodeCompleted(twoTexts) == nil)
+        #expect(try Self.decodeCompleted(twoTexts) == ordinary)
+        let trailing = AsyncItemJSON.userMessage([AsyncItemJSON.text(reply + " trailing")])
+        #expect(try Self.decodeCompleted(trailing) == ordinary)
     }
 
-    @Test("Only terminal turn facts retire async questions")
-    func terminalTurnsEndQuestions() {
+    @Test("Ordinary native user input supersedes without naming or answering any question")
+    func ordinaryUserMessageSupersedes() throws {
+        let ordinary = CodexNativeAsyncEvent.ordinaryInput(threadId: "thread-a")
+        #expect(try Self.decodeCompleted(AsyncItemJSON.userMessage([AsyncItemJSON.text("hello")])) == ordinary)
+        // Prose that names a question ID or quotes an answer is still not a structured reply.
+        let prose = AsyncItemJSON.text(#"My answer to ["request_user_input_async","call-1",0] is Blue"#)
+        #expect(try Self.decodeCompleted(AsyncItemJSON.userMessage([prose])) == ordinary)
+        // A valid envelope stays selective: it names only its own question.
+        let id = #"["request_user_input_async","call-1",1]"#
+        let reply = try #require(Codec.reply(questionId: id, title: "Second?", answer: "Green"))
+        #expect(
+            try Self.decodeCompleted(AsyncItemJSON.userMessage([AsyncItemJSON.text(reply)]))
+                == .answers(threadId: "thread-a", ids: [id]))
+    }
+
+    @Test("Only interrupted or failed turns retire async questions; successful completion does not")
+    func onlyAbandonedTurnsEndQuestions() {
         func turn(_ status: String) -> Data {
             Data(
                 #"{"method":"turn/completed","params":{"threadId":"thread-a","turn":{"id":"turn-a","items":[],"status":"\#(status)"}}}"#
                     .utf8)
         }
-        let ended = CodexNativeAsyncEvent.turnEnded(threadId: "thread-a", turnId: "turn-a")
-        for status in ["completed", "interrupted", "failed"] {
-            #expect(Codec.decode(method: "turn/completed", data: turn(status)) == ended)
+        let abandoned = CodexNativeAsyncEvent.turnInterruptedOrFailed(threadId: "thread-a", turnId: "turn-a")
+        for status in ["interrupted", "failed"] {
+            #expect(Codec.decode(method: "turn/completed", data: turn(status)) == abandoned)
         }
-        #expect(Codec.decode(method: "turn/completed", data: turn("inProgress")) == nil)
+        for status in ["completed", "inProgress", "somethingNew"] {
+            #expect(Codec.decode(method: "turn/completed", data: turn(status)) == nil)
+        }
     }
 
     @Test("Native acceptance seen before its question item suppresses only that question on the same thread")

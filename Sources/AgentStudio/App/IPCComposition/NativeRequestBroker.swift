@@ -85,6 +85,12 @@ actor NativeRequestBroker {
         if session.provider == "codex" {
             if let path = Self.codexSocketPath(observed: observed.endpoint, reported: params.codexSocketPath) {
                 let identity = "\(session.pid):\(session.startSeconds):\(session.startMicroseconds):\(path)"
+                if event.name == .sessionEnd {
+                    // Session end only reaches the exact process/endpoint connection that already exists.
+                    // It never starts, attaches, or resumes one.
+                    await codex[identity]?.endConversation(session.conversation)
+                    return .init(disposition: .accepted, correlationId: params.correlationId)
+                }
                 let connection: CodexNativeRequestConnection
                 if let existing = codex[identity], await existing.isUsable() {
                     connection = existing

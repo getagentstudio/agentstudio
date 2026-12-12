@@ -24,7 +24,8 @@ actor CodexNativeRequestConnection {
         let requestId: CodexNativeRPCIdentifier?
     }
     /// One native async item. Its own Core lease keeps native per-question IDs apart from server-RPC IDs and
-    /// lets a turn end or failed delivery interrupt exactly this item.
+    /// lets an interrupted or failed turn, superseding input, session end, or failed delivery interrupt
+    /// exactly this item.
     private struct AsyncItemKey: Hashable {
         let threadId: String
         let itemId: String
@@ -266,11 +267,30 @@ actor CodexNativeRequestConnection {
         switch event {
         case .questions(let item): await openAsync(item)
         case .answers(let thread, let ids): await acceptAsync(thread: thread, ids: ids)
-        case .turnEnded(let thread, let turn):
-            // The native surface clears unanswered async questions when their turn ends.
+        case .ordinaryInput(let thread):
+            // Native follow-up input clears the thread's queued questions without answering any of them.
+            await retireAsyncItems(thread: thread)
+        case .turnInterruptedOrFailed(let thread, let turn):
+            // Successful completion keeps questions open; only an interrupted or failed turn abandons them.
             let retiring = asyncItems.filter { $0.key.threadId == thread && $0.value.turnId == turn }.map(\.key)
             for key in retiring { await retireAsyncItem(key) }
         }
+    }
+
+    /// The native session for `thread` ended. Interrupts its async item leases and stops admitting new
+    /// requests for it on this connection. Pending blocking RPC requests keep `serverRequest/resolved` as
+    /// their only settlement authority; other conversations are untouched. Never connects or resumes.
+    func endConversation(_ thread: String) async {
+        threads.remove(thread)
+        subscribed.remove(thread)
+        guard !ended else { return }
+        await retireAsyncItems(thread: thread)
+    }
+
+    /// Callers are received notifications and the broker's session end, never a waiter.
+    private func retireAsyncItems(thread: String) async {
+        let retiring = asyncItems.keys.filter { $0.threadId == thread }
+        for key in retiring { await retireAsyncItem(key) }
     }
 
     /// Opens one ordinary free-text request per representable question under a fresh item lease.
@@ -371,7 +391,8 @@ actor CodexNativeRequestConnection {
     }
 
     /// Interrupts only this item's still-pending questions and retires its lease. Callers are received
-    /// notifications, RPC responses, and `openAsync`, never a waiter, so joining waiters cannot self-join.
+    /// notifications, RPC responses, `openAsync`, and session end, never a waiter, so joining waiters
+    /// cannot self-join.
     private func retireAsyncItem(_ itemKey: AsyncItemKey) async {
         guard let item = asyncItems.removeValue(forKey: itemKey) else { return }
         let waiters = item.questions.values.map(\.waiter)

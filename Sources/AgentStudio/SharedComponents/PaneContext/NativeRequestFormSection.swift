@@ -43,6 +43,5 @@ package struct NativeRequestFormSection: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityIdentifier("native-request.\(request.id.uuidString)")
     }
 }

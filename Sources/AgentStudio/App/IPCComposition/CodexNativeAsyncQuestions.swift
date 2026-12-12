@@ -28,8 +28,12 @@ enum CodexNativeAsyncEvent: Equatable, Sendable {
     /// A completed user message whose only text is a structured answer envelope. These IDs are the
     /// native acceptance signal; a successful `turn/start` response is not.
     case answers(threadId: String, ids: [String])
-    /// A terminal `turn/completed` fact (completed, interrupted, or failed).
-    case turnEnded(threadId: String, turnId: String)
+    /// A completed user message that is not a structured answer envelope. Its content is never read:
+    /// it supersedes the thread's queued questions without answering any of them.
+    case ordinaryInput(threadId: String)
+    /// A `turn/completed` fact whose status is `interrupted` or `failed`. Successful completion only
+    /// ends work; it neither answers nor cancels a pending async question.
+    case turnInterruptedOrFailed(threadId: String, turnId: String)
 }
 
 /// Wire contract for native async questions and their structured replies. Grounded in upstream
@@ -91,10 +95,11 @@ enum CodexNativeAsyncQuestionCodec {
     static func decode(method: String, data: Data) -> CodexNativeAsyncEvent? {
         switch method {
         case "turn/completed":
+            // completed, inProgress, and unknown statuses never retire questions.
             guard let turn = decodeParams(TurnParams.self, data), !turn.threadId.isEmpty, !turn.turn.id.isEmpty,
-                turn.turn.status != "inProgress"
+                turn.turn.status == "interrupted" || turn.turn.status == "failed"
             else { return nil }
-            return .turnEnded(threadId: turn.threadId, turnId: turn.turn.id)
+            return .turnInterruptedOrFailed(threadId: turn.threadId, turnId: turn.turn.id)
         case "item/completed":
             guard let header = decodeParams(ItemParams<ItemHeader>.self, data), !header.threadId.isEmpty else {
                 return nil
@@ -103,9 +108,12 @@ enum CodexNativeAsyncQuestionCodec {
             case "agentMessage":
                 return decodeParams(ItemParams<AgentMessage>.self, data).flatMap(questions)
             case "userMessage":
-                guard let message = decodeParams(ItemParams<UserMessage>.self, data),
-                    let ids = replyIds(message.item.content)
-                else { return nil }
+                guard let message = decodeParams(ItemParams<UserMessage>.self, data) else { return nil }
+                // Only an exact envelope answers. Anything else the native server accepted is ordinary
+                // input; it is never parsed for meaning and never becomes an answer.
+                guard let ids = replyIds(message.item.content) else {
+                    return .ordinaryInput(threadId: message.threadId)
+                }
                 return .answers(threadId: message.threadId, ids: ids)
             default: return nil
             }

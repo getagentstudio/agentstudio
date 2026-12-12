@@ -118,6 +118,50 @@ struct NativeRequestBrokerTests {
             throw error
         }
     }
+
+    @Test("a Codex session end never starts, attaches, or resumes a native connection")
+    func codexSessionEndOpensNoConnection() async throws {
+        let database = try CallbackDatabase()
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let service = PaneContextService(
+            sqliteAccess: database, clock: TestPushClock(), wallNow: { now },
+            membership: NoNativePanes(), currentBindingGeneration: { _, _ in nil })
+        let process = try #require(DarwinProcessChainFactsReader().bsdInfo(of: getpid()))
+        let broker = NativeRequestBroker(
+            service: service, processes: CallbackProcesses(process: process.incarnation), wallNow: { now })
+        do {
+            // The reported endpoint is admissible, so the report reaches the Codex connection branch.
+            let path = "/agentstudio-absent-codex-home/app-server-control/app-server-control.sock"
+            #expect(NativeRequestBroker.codexSocketPath(observed: nil, reported: path) == path)
+            let result = try await broker.report(
+                codexEvent(.sessionEnd, socketPath: path), principal: codexPrincipal(), peer: nil)
+            #expect(result.disposition == .accepted)
+            #expect(await broker.codex.isEmpty, "Session end must not create a connection to end")
+            await broker.stop()
+            await service.stop()
+            try await database.close()
+        } catch {
+            await broker.stop()
+            await service.stop()
+            try? await database.close()
+            throw error
+        }
+    }
+}
+
+private func codexPrincipal() -> IPCPrincipal {
+    .init(
+        principalId: UUIDv7.generate(), runtimeId: UUIDv7.generate(), accessMode: .agentStudioOnly,
+        kind: .sameUIDLocal, approvalAuthority: .noApprovalAuthority,
+        sessionClaim: .init(provider: "codex", sessionId: "codex-thread"), sessionGrant: nil)
+}
+private func codexEvent(_ name: IPCSessionEventName, socketPath: String) -> IPCNativeSessionEventParams {
+    .init(
+        provider: .init(identifier: "codex", version: "fixture", mode: "cli"),
+        event: .init(
+            name: name, conversationId: "codex-thread", turnId: nil, requestId: nil, toolId: nil,
+            subagentId: nil, occurrenceId: UUIDv7.generate(), providerFields: IPCSessionProviderEventFields()),
+        toolSignature: nil, codexSocketPath: socketPath, correlationId: UUIDv7.generate())
 }
 
 private enum CallbackFailure: Error { case missingRequest }
