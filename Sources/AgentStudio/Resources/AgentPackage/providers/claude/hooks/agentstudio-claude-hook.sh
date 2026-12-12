@@ -6,7 +6,11 @@ export AGENTSTUDIO_NATIVE_HOOKS
 cli="${AGENTSTUDIO_CLI:-/Applications/AgentStudio.app/Contents/Helpers/agentstudio}"
 [ -x "$cli" ] || exit 0
 case "${1:-}" in
-    PermissionRequest) "$cli" hook claude "$1" ;;
+    PermissionRequest)
+        if permission_reply=$("$cli" hook claude "$1"); then
+            [ -z "$permission_reply" ] || printf '%s\n' "$permission_reply"
+        fi
+        ;;
     *) "$cli" hook claude "${1:-}" >/dev/null ;;
 esac
 exit 0

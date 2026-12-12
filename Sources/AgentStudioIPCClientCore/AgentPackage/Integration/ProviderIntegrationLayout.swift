@@ -88,7 +88,7 @@ package enum ProviderHookScript {
         switch provider {
         case .claude:
             // Only PermissionRequest may reach Claude's stdout, and only with
-            // the CLI's verified decision; every other event stays silent.
+            // the CLI's verified decision; a failed helper's partial output must not become a decision.
             return """
                 #!/bin/sh
                 \(header)
@@ -96,7 +96,11 @@ package enum ProviderHookScript {
                 \(marker)
                 [ -x "$cli" ] || exit 0
                 case "${1:-}" in
-                    PermissionRequest) "$cli" hook claude "$1" ;;
+                    PermissionRequest)
+                        if permission_reply=$("$cli" hook claude "$1"); then
+                            [ -z "$permission_reply" ] || printf '%s\\n' "$permission_reply"
+                        fi
+                        ;;
                     *) "$cli" hook claude "${1:-}" >/dev/null ;;
                 esac
                 exit 0
