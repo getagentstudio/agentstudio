@@ -26,9 +26,21 @@ enum CodexNativeRPCIdentifier: Hashable, Codable, Sendable {
 
 /// Native protocol values remain independent of a pane and of the app's IPC request IDs.
 struct CodexNativePrompt: Sendable {
+    enum ApprovalDenialBehavior: String, Sendable {
+        case continueTurn = "decline"
+        case cancelTurn = "cancel"
+
+        var denialExplanation: String? {
+            switch self {
+            case .continueTurn: nil
+            case .cancelTurn: "Denying this request cancels the current turn."
+            }
+        }
+    }
+
     enum Response: Sendable {
         case questions(ids: [String])
-        case approval
+        case approval(denialBehavior: ApprovalDenialBehavior)
     }
 
     let requestId: CodexNativeRPCIdentifier
@@ -43,8 +55,8 @@ struct CodexNativePrompt: Sendable {
     func reply(to answer: IPCPaneAskAnswerValue) throws -> Data {
         let result: CodexNativeRequestCodec.ReplyResult
         switch (response, answer) {
-        case (.approval, .decision(let decision, _)):
-            result = .approval(decision == .approve ? "accept" : "decline")
+        case (.approval(let denialBehavior), .decision(let decision, _)):
+            result = .approval(decision == .approve ? "accept" : denialBehavior.rawValue)
         case (.questions(let ids), .choices(let selected)) where ids.count == 1:
             result = .questions([ids[0]: .init(answers: selected)])
         case (.questions(let ids), .text(let value)) where ids.count == 1:
@@ -162,25 +174,35 @@ enum CodexNativeRequestCodec {
     private static func approval(_ request: Request<ApprovalParams>) throws -> CodexNativePrompt {
         let params = request.params
         guard let command = params.command, !command.isEmpty else { throw Failure.requiresTerminal }
-        // `humanCommand` is a managed checkpoint that accepts only a fresh one-time decision, which is exactly
-        // the accept/decline reply below. Other kinds (for example `writeStdin`) stay on the native surface.
+        // A managed `humanCommand` checkpoint requires a fresh one-time decision. Other kinds
+        // (for example `writeStdin`) stay on the native surface.
         guard params.kind == nil || params.kind == "command" || params.kind == "humanCommand" else {
             throw Failure.requiresTerminal
         }
+        let denialBehavior: CodexNativePrompt.ApprovalDenialBehavior
         if let decisions = params.availableDecisions {
-            guard decisions.contains(.string("accept")), decisions.contains(.string("decline")) else {
+            guard decisions.contains(.string("accept")) else {
                 throw Failure.requiresTerminal
             }
+            if decisions.contains(.string("decline")) {
+                denialBehavior = .continueTurn
+            } else if decisions.contains(.string("cancel")) {
+                denialBehavior = .cancelTurn
+            } else {
+                throw Failure.requiresTerminal
+            }
+        } else {
+            denialBehavior = .continueTurn
         }
         let body = [
-            params.reason, params.cwd.map { "Directory: \($0)" }, command,
+            params.reason, denialBehavior.denialExplanation, params.cwd.map { "Directory: \($0)" }, command,
             try context("Additional permissions", params.additionalPermissions),
             try context("Network approval", params.networkApprovalContext),
         ].compactMap { $0 }
             .joined(separator: "\n\n")
         return .init(
             requestId: request.id, threadId: params.threadId, turnId: params.turnId, itemId: params.itemId,
-            body: body, reason: .approval, form: .approval, response: .approval)
+            body: body, reason: .approval, form: .approval, response: .approval(denialBehavior: denialBehavior))
     }
 
     private static func context(_ title: String, _ value: JSONValue?) throws -> String? {

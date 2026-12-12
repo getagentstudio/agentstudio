@@ -90,16 +90,37 @@ struct CodexNativeRequestCodecTests {
         #expect(decoded.result.decision == (decision == .approve ? "accept" : "decline"))
     }
 
+    @Test(
+        "An accept-or-cancel command approval remains answerable without creating a policy grant",
+        arguments: [IPCPaneApprovalDecision.approve, .deny])
+    func cancellationDenialUsesAdvertisedDecision(decision: IPCPaneApprovalDecision) throws {
+        let input = Data(
+            #"{"id":0,"method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"thread-cancel","turnId":"turn-cancel","itemId":"command-cancel","command":"printf native-command-deny-fixture","cwd":"/fixture","availableDecisions":["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["printf","native-command-deny-fixture"]}},"cancel"]}}"#
+                .utf8)
+
+        let prompt = try CodexNativeRequestCodec.decode(input)
+        let decoded = try JSONDecoder().decode(
+            Reply.self, from: prompt.reply(to: .decision(decision: decision, reason: nil)))
+
+        #expect(prompt.form == .approval)
+        #expect(decoded.id == .integer(0))
+        #expect(decoded.result.decision == (decision == .approve ? "accept" : "cancel"))
+    }
+
     @Test("Unsupported approval kinds and decision sets stay on the native surface")
     func unsupportedApprovalsRequireTerminal() {
         let stdin = Data(
             #"{"id":2,"method":"item/commandExecution/requestApproval","params":{"kind":"writeStdin","threadId":"t","turnId":"u","itemId":"i","command":"y"}}"#
                 .utf8)
         #expect(throws: (any Error).self) { try CodexNativeRequestCodec.decode(stdin) }
-        let noDecline = Data(
-            #"{"id":3,"method":"item/commandExecution/requestApproval","params":{"kind":"humanCommand","threadId":"t","turnId":"u","itemId":"i","command":"deploy","availableDecisions":["accept","cancel"]}}"#
+        let requiresSessionGrant = Data(
+            #"{"id":3,"method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"t","turnId":"u","itemId":"i","command":"deploy","availableDecisions":["acceptForSession","cancel"]}}"#
                 .utf8)
-        #expect(throws: (any Error).self) { try CodexNativeRequestCodec.decode(noDecline) }
+        #expect(throws: (any Error).self) { try CodexNativeRequestCodec.decode(requiresSessionGrant) }
+        let noDenial = Data(
+            #"{"id":4,"method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"t","turnId":"u","itemId":"i","command":"deploy","availableDecisions":["accept"]}}"#
+                .utf8)
+        #expect(throws: (any Error).self) { try CodexNativeRequestCodec.decode(noDenial) }
     }
 
     private struct Reply: Decodable {

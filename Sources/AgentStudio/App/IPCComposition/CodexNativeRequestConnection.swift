@@ -203,9 +203,17 @@ actor CodexNativeRequestConnection {
     }
 
     private func open(_ data: Data) async throws {
-        guard !ended, let prompt = try? CodexNativeRequestCodec.decode(data),
-            threads.contains(prompt.threadId), pending[prompt.requestId] == nil
-        else { return }
+        guard !ended else { return }
+        let prompt: CodexNativePrompt
+        do {
+            prompt = try CodexNativeRequestCodec.decode(data)
+        } catch {
+            let failureLabel =
+                (error as? CodexNativeRequestCodec.Failure).map { String(describing: $0) } ?? "invalidEnvelope"
+            logger.notice("Native Codex prompt left to native UI: \(failureLabel, privacy: .public)")
+            return
+        }
+        guard threads.contains(prompt.threadId), pending[prompt.requestId] == nil else { return }
         let identifier: NativeRequestIdentifier
         switch prompt.requestId {
         case .integer(let id): identifier = .integer(id)
