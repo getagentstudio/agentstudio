@@ -7,7 +7,7 @@ import Testing
 
 @Suite("Provider status hook installer")
 struct ProviderStatusHookInstallerTests {
-    @Test("installation wires every captured Claude status event to report-only hook commands")
+    @Test("installation wires Claude events: async routine facts, synchronous native PermissionRequest callback")
     func installedEventsDecodeTheirRecordedPayloads() throws {
         let root = FileManager.default.temporaryDirectory.appending(
             path: "agentstudio-status-install-\(UUIDv7.generate())")
@@ -33,6 +33,16 @@ struct ProviderStatusHookInstallerTests {
             "SessionStart", "SessionEnd", "UserPromptSubmit", "Stop", "PermissionRequest", "PreToolUse", "PostToolUse",
             "PostToolUseFailure", "StopFailure", "Elicitation", "ElicitationResult",
         ]
+        // Routine facts are asynchronous reports bounded at 10 s. PermissionRequest
+        // is the one synchronous handler: 2 s report + 60 s human answer + 2 s ask
+        // transport + 3 s wrapper = 67 s before Claude kills it with no decision.
+        let reportHandling: (isAsync: Bool, timeout: Double) = (true, 10)
+        let expectedHandling: [String: (isAsync: Bool, timeout: Double)] = [
+            "SessionStart": reportHandling, "SessionEnd": reportHandling, "UserPromptSubmit": reportHandling,
+            "Stop": reportHandling, "PermissionRequest": (false, 67), "PreToolUse": reportHandling,
+            "PostToolUse": reportHandling, "PostToolUseFailure": reportHandling, "StopFailure": reportHandling,
+            "Elicitation": reportHandling, "ElicitationResult": reportHandling,
+        ]
         for fixture in fixtures {
             let payload = try RecordedClaudeStatusTrace.payload(fixture)
             let projected = try RecordedClaudeStatusTrace.project(fixture)
@@ -48,10 +58,16 @@ struct ProviderStatusHookInstallerTests {
             let expectedCommand = "\"\(ProviderExpectedEntries.shellQuotedPath(layout.scriptURL.path))\" \(event)"
             #expect(command == expectedCommand)
             #expect(!command.contains("ask --wait"))
-            #expect(entry["async"] == .bool(true))
+            guard let handling = expectedHandling[event] else {
+                Issue.record("Captured status event \(event) has no expected handler bounds")
+                continue
+            }
+            #expect(entry["async"] == .bool(handling.isAsync))
+            #expect(entry["timeout"] == .number(handling.timeout))
         }
         #expect(hooks["Notification"] == nil)
-        // PR B deliberately keeps permissions as session.event reports.
+        // Routine facts stay session.event reports; PermissionRequest waits on the
+        // native callback ask, never the legacy pane.message.ask --wait path.
         let script = try String(contentsOf: layout.scriptURL, encoding: .utf8)
         #expect(script.contains("hook claude"))
         #expect(!script.contains("pane.message.ask"))
