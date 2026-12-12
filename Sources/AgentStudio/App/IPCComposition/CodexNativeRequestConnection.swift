@@ -3,6 +3,7 @@ import AgentStudioIPCTransport
 import AgentStudioInfrastructure
 import AgentStudioProgrammaticControl
 import Foundation
+import os.log
 
 /// One verified native server connection owns its subscription and response capabilities.
 /// Core owns the durable request lifecycle; no pane is required to subscribe or answer.
@@ -28,6 +29,7 @@ actor CodexNativeRequestConnection {
     private let origin: NativeProviderProcessOrigin
     private let socketPath: String
     private let association: Association
+    private let logger = Logger(subsystem: "com.agentstudio", category: "NativeRequests")
     private var sender: UnixWebSocketSender?
     private var ready = false
     private var threads: Set<String> = []
@@ -59,16 +61,30 @@ actor CodexNativeRequestConnection {
             guard !ended, runner == nil else { return }
             let origin = origin
             let path = socketPath
+            let logger = logger
             runner = Task { [weak self] in
                 do {
                     try await UnixWebSocketClient.run(
                         .init(
                             socketPath: path,
-                            admitPeer: { $0 == origin.process.pid && origin.isCurrent() },
+                            admitPeer: { actualPID in
+                                let admitted = actualPID == origin.process.pid && origin.isCurrent()
+                                if !admitted {
+                                    logger.error(
+                                        "Native Codex peer refused: expected PID \(origin.process.pid), observed PID \(actualPID)"
+                                    )
+                                }
+                                return admitted
+                            },
                             onConnected: { [weak self] sender in try await self?.connected(sender) },
                             onMessage: { [weak self] data in try await self?.received(data) }))
                 } catch {
-                    // Native TUI remains the fallback on every transport failure.
+                    if !Task.isCancelled {
+                        let label =
+                            (error as? UnixWebSocketClient.Failure).map { String(describing: $0) }
+                            ?? String(reflecting: type(of: error))
+                        logger.error("Native Codex transport failed: \(label, privacy: .public)")
+                    }
                 }
                 await self?.disconnected()
             }
@@ -94,6 +110,7 @@ actor CodexNativeRequestConnection {
             return
         }
         self.sender = sender
+        logger.notice("Native Codex peer connected: PID \(self.origin.process.pid)")
         try await send([
             "id": .string("agentstudio.initialize"), "method": .string("initialize"),
             "params": .object([
@@ -121,12 +138,19 @@ actor CodexNativeRequestConnection {
         }
         if envelope.id == .string("agentstudio.initialize") {
             guard envelope.error == nil else {
+                logger.error(
+                    "Native Codex initialize refused: code \(Self.errorCode(envelope.error), privacy: .public)")
                 await sender?.close()
                 return
             }
             try await send(["method": .string("initialized")])
             ready = true
+            logger.notice("Native Codex initialize accepted")
             for thread in threads { try await subscribeIfReady(thread) }
+        } else if case .string(let identifier)? = envelope.id,
+            identifier.hasPrefix("agentstudio.resume."), envelope.error != nil
+        {
+            logger.error("Native Codex resume refused: code \(Self.errorCode(envelope.error), privacy: .public)")
         }
         // Failed resumes never invent requests or permissions; the native surface remains authoritative.
     }
@@ -180,6 +204,7 @@ actor CodexNativeRequestConnection {
     }
 
     private func disconnected() async {
+        if !ended { logger.notice("Native Codex transport ended; initialized=\(self.ready)") }
         ended = true
         ready = false
         sender = nil
@@ -196,5 +221,10 @@ actor CodexNativeRequestConnection {
     private func send(_ fields: [String: JSONValue]) async throws {
         guard let sender else { throw UnixWebSocketClient.Failure.upgradeDeclined }
         try await sender.send(JSONEncoder().encode(JSONValue.object(fields)))
+    }
+
+    private nonisolated static func errorCode(_ error: JSONValue?) -> String {
+        guard case .object(let fields)? = error, case .number(let code)? = fields["code"] else { return "unknown" }
+        return String(code)
     }
 }
