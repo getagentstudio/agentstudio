@@ -10,8 +10,15 @@ extension PaneContextService {
         let binding = currentBindingGeneration
         return try await sqliteAccess.read { database in
             let snapshot = try PaneContextNativeRequestStorage.snapshot(database)
+            let scope = Set(sources)
+            let candidates = Set(
+                snapshot.pending.compactMap { record -> PaneId? in
+                    guard let pane = record.paneAssociation?.paneId, scope.contains(pane) else { return nil }
+                    return pane
+                })
             var admitted: [PaneId: UUID] = [:]
-            for pane in sources where try admission(pane, database) {
+            // Unrelated binding failures must not break legacy context reads with no native associations.
+            for pane in candidates where try admission(pane, database) {
                 if let generation = try binding(pane, database) { admitted[pane] = generation }
             }
             let pending = snapshot.pending.filter { record in

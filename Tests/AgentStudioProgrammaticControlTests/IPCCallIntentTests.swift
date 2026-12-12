@@ -9,8 +9,8 @@ struct IPCCallIntentTests {
         let catalog = try IPCBuiltInMethodCatalog(inputs: IPCBuiltInMethodCatalogTestFixture.makeInputs())
         let expected: [IPCCallIntent: Set<String>] = [
             .status: ["session.status", "pane.line.set", "pane.title.set", "pane.writer.claimEpoch"],
-            .identity: ["session.event", "session.refusal"],
-            .message: ["pane.message.send", "pane.message.ask", "pane.message.withdraw"],
+            .identity: ["session.event", "session.refusal", "native.session.event"],
+            .message: ["pane.message.send", "pane.message.ask", "pane.message.withdraw", "native.request.ask"],
             .read: [
                 "tab.list", "pane.list", "pane.current", "pane.snapshot", "terminal.status", "terminal.snapshot",
                 "terminal.wait",

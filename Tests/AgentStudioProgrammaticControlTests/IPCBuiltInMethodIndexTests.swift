@@ -10,7 +10,7 @@ struct IPCBuiltInMethodIndexTests {
         let catalog = try IPCBuiltInMethodCatalog(inputs: inputs)
         let names = index.entries.map(\.name)
         #expect(names == expectedStaticMethodNames)
-        #expect(names.count == 64)
+        #expect(names.count == 66)
         #expect(Set(names).count == names.count)
         #expect(Set(names) == Set(catalog.erasedDescriptors.map { $0.metadata.name }))
     }
@@ -63,6 +63,8 @@ struct IPCBuiltInMethodIndexTests {
             "drawer.toggle",
             "events.subscribe",
             "events.unsubscribe",
+            "native.request.ask",
+            "native.session.event",
             "pane.close",
             "pane.context.get",
             "pane.current",
