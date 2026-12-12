@@ -72,6 +72,7 @@ enum IPCDescriptorCLIHelp {
         case .ownPane, nil: "own pane"
         case .anyTarget: "any target"
         case .notYetAllowed: "not yet allowed"
+        case .providerSession: "own provider session"
         }
     }
 

@@ -72,6 +72,7 @@ package struct PaneContextScopedSessionSummary: Sendable, Equatable {
 }
 
 package struct PaneContextDetail: Sendable, Equatable {
+    package var nativeRequests: [NativeRequestRecord]
     package let paneId: PaneId
     package let revision: PaneContextRevision
     package let agentTitle: String?
@@ -97,9 +98,11 @@ package struct PaneContextDetail: Sendable, Equatable {
         links: PaneLinksDetail,
         pullRequests: PullRequestSummaryDetail,
         truncation: DetailTruncation?,
-        resolvedCountsBySource: [PaneId: Int]? = nil
+        resolvedCountsBySource: [PaneId: Int]? = nil,
+        nativeRequests: [NativeRequestRecord] = []
     ) {
         self.paneId = paneId
+        self.nativeRequests = nativeRequests
         self.revision = revision
         self.agentTitle = agentTitle
         self.agentLine = agentLine

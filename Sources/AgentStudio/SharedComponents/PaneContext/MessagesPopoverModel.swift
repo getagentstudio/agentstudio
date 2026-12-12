@@ -1,6 +1,7 @@
 import Foundation
 
 package struct MessagesPopoverModel: Sendable, Equatable {
+    package var nativeRequests: [NativeRequestRowModel] = []
     package let groups: [MessagesGroupModel]
     package let pages: [MessagePageCursorModel]
     package let remainingLiveSources: Int
@@ -41,10 +42,12 @@ package struct MessagesPopoverModel: Sendable, Equatable {
                 isEnabled: filter.isEnabled,
                 noLoadedContent: filter.noLoadedContent)
         }
-        return .init(
+        var result = Self(
             groups: groups, pages: pages, remainingLiveSources: remainingLiveSources,
             nextSourcesAfter: nextSourcesAfter, hasNotices: hasNotices, unreadCount: unreadCount,
             resolvedCount: resolvedCount, filters: filters)
+        result.nativeRequests = nativeRequests
+        return result
     }
 }
 

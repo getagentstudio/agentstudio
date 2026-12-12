@@ -16,7 +16,14 @@ package enum ProviderExpectedEntries {
             let isAsync: Bool?
             let typeField: ProviderCommandHook.TypeFieldPresence
             switch layout.provider {
-            case .claude: (timeout, isAsync, typeField) = (10, true, .command)
+            case .claude where event == ClaudeCodeHookEvent.permissionRequest.rawValue:
+                // The one synchronous Claude hook: it may print a verified native
+                // decision after the separate human wait.
+                (timeout, isAsync, typeField) = (
+                    ProviderNativeHookPolicy.claudePermissionHandlerTimeoutSeconds, false, .command
+                )
+            case .claude:
+                (timeout, isAsync, typeField) = (ClaudeCodePackageInstallation.hookTimeoutSeconds, true, .command)
             case .codex:
                 (timeout, isAsync, typeField) = (
                     event == "SessionEnd" || event == "Interrupt" ? 1 : 5, event == "SessionEnd" ? nil : true, .command

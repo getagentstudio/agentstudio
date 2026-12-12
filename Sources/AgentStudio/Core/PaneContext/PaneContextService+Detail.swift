@@ -14,6 +14,7 @@ struct PaneContextDetailSnapshot: Sendable {
 }
 
 struct PaneContextDetailVersion: Sendable, Equatable {
+    var nativeRequests: [NativeRequestRecord] = []
     let sources: [PaneId]
     let membershipRevision: UInt64?
     let sourceRevisions: [PaneContextRevision]
@@ -40,19 +41,30 @@ extension PaneContextService {
                 try capturePaneContextDetail(database, paneId: request.paneId, sources: sources, now: now)
             }
             guard let snapshot, !isPendingRetirement(request.paneId) else { return .paneGone }
-            let version = PaneContextDetailVersion(
+            let nativeSnapshot = try await nativeRequestsForSources(sources)
+            if let newest = nativePublishedRevision, nativeSnapshot.revision < newest {
+                return await readDetail(request, maximumDetailBytes: maximumDetailBytes)
+            }
+            let native = nativeSnapshot.pending
+            var version = PaneContextDetailVersion(
                 sources: sources, membershipRevision: view.revision,
                 sourceRevisions: snapshot.sourceRevisions, scopedSessions: sessions,
                 readTimeVersions: snapshot.readTimeVersions
             )
+            version.nativeRequests = native
             let revision = detailRevision(for: request.paneId, version: version)
             var assembly = PaneContextDetailPageAssembly(
                 request: request, sources: sources, snapshot: snapshot, scopedSessions: sessions,
-                maximumDetailBytes: maximumDetailBytes)
+                maximumDetailBytes: max(
+                    0,
+                    maximumDetailBytes
+                        - native.reduce(0) { $0 + $1.body.utf8.count + AppPolicies.PaneContext.maximumFormBytes }))
             assembly.reserveSourceMetadata()
             assembly.fillLiveMessages()
             assembly.fillSettledMessages()
-            return .detail(assembly.detail(revision: revision))
+            var detail = assembly.detail(revision: revision)
+            detail.nativeRequests = native
+            return .detail(detail)
         } catch { return .unavailable(storageFailure(error)) }
     }
 

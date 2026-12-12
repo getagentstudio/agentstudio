@@ -127,15 +127,28 @@ extension PaneContextService {
             // An earlier read may resume after a newer commit's projection.
             return desired
         }
-        let version = PaneContextDetailVersion(
+        let nativeSnapshot = try await nativeRequestsForSources(sources)
+        if let newest = nativePublishedRevision, nativeSnapshot.revision < newest {
+            return try await computeDisplay(paneId: paneId)
+        }
+        let native = nativeSnapshot.pending
+        var version = PaneContextDetailVersion(
             sources: sources, membershipRevision: view.revision, sourceRevisions: snapshot.sourceRevisions,
             scopedSessions: sessions, readTimeVersions: snapshot.readTimeVersions)
+        version.nativeRequests = native
+        let nativeInputs = native.compactMap { record -> PaneMessageCountInput? in
+            guard record.state == .open, let pane = record.paneAssociation else { return nil }
+            return .init(
+                id: record.id, sourcePaneId: pane.paneId, sentAt: record.createdAt,
+                position: 0, displayHidden: false, state: .openAsk(.blocking(deadline: .distantFuture)))
+        }
         let display = PaneContextDisplay(
             revision: detailRevision(for: paneId, version: version), agentTitle: snapshot.title,
             agentLine: snapshot.line,
-            own: PaneMessageCountFold.summarize(inputs: snapshot.messages.first ?? [], sourceOrder: [paneId]),
+            own: PaneMessageCountFold.summarize(
+                inputs: (snapshot.messages.first ?? []) + nativeInputs, sourceOrder: [paneId]),
             includingDrawers: PaneMessageCountFold.summarize(
-                inputs: snapshot.messages.flatMap { $0 }, sourceOrder: sources),
+                inputs: snapshot.messages.flatMap { $0 } + nativeInputs, sourceOrder: sources),
             pullRequests: .notApplicable)
         presentationLane?.mailbox.offer(display, for: paneId)
         return display

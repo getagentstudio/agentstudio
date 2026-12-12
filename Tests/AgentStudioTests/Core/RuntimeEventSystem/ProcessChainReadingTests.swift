@@ -6,6 +6,39 @@ import Testing
 
 @Suite("Main agent process-chain observation")
 struct ProcessChainReadingTests {
+    @Test(
+        "native admission stops at the first provider without requiring a readable terminal ancestor",
+        arguments: [ChainCase.directClaude, .directCodex, .directAgy])
+    func nativeProviderWithoutTerminal(chainCase: ChainCase) throws {
+        let fixture = ChainTableFixture(chainCase: chainCase)
+        var table = try hookScriptTable(fixture)
+        table.removeValue(forKey: 30)
+        table.removeValue(forKey: 20)
+        let reader = DarwinProcessChainReader(
+            facts: ScriptedChainFacts(table: table), readLimit: 20,
+            codexArguments: { _ in ["codex", "app-server", "--listen", "unix:///private/tmp/native.sock"] })
+        let actual = reader.nativeProviderOrigin(peer: .init(pid: 60, pidVersion: 17), provider: fixture.provider)
+        #expect(actual?.process == chainIncarnation(40))
+        #expect(actual?.endpoint == (chainCase == .directCodex ? "unix:///private/tmp/native.sock" : nil))
+        #expect(
+            reader.observe(peer: .init(pid: 60, pidVersion: 17), provider: fixture.provider)
+                == .unknown(.processUnavailable))
+    }
+
+    @Test("native admission rejects a changed provider incarnation and a wrong provider claim")
+    func nativeProviderContinuity() {
+        let fixture = ChainTableFixture(chainCase: .directClaude)
+        let facts = ScriptedChainFacts(
+            table: fixture.table,
+            overrides: [.init(pid: 40, ordinal: 2): .available(chainFact(40, parent: 30, name: "claude", started: 41))])
+        #expect(
+            DarwinProcessChainReader(facts: facts, readLimit: 20)
+                .nativeProviderOrigin(peer: fixture.peer, provider: "claude-code") == nil)
+        #expect(
+            DarwinProcessChainReader(facts: fixture.facts, readLimit: 20)
+                .nativeProviderOrigin(peer: fixture.peer, provider: "codex") == nil)
+    }
+
     @Test("only the observed provider wrappers and one multiplexer level are recognized", arguments: ChainCase.allCases)
     func observedChains(chainCase: ChainCase) {
         let fixture = ChainTableFixture(chainCase: chainCase)

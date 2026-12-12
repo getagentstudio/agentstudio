@@ -186,6 +186,7 @@ extension PaneContextService {
     package func stop() async {
         guard !isStopping else { return }
         isStopping = true
+        nativeLeaseAdmission.close()
         finishInvalidations()
         let retirementDrain = retirementMailbox.state.withLock { mailbox in
             mailbox.accepting = false
@@ -234,6 +235,7 @@ extension PaneContextService {
                     }))
             for (key, commit) in committed { await acceptSettlement(commit, key: key) }
         }
+        await stopNativeRequests()
         for continuations in waiters.values {
             for continuation in continuations.values {
                 continuation.yield(.stale)

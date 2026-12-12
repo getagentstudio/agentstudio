@@ -126,6 +126,9 @@ package enum ProviderHookInvocation {
         package let deadline: CallDeadline?
         package let wallNow: @Sendable () -> Date
         package let lifecycleWriter: ProviderLifecycleOutboxWriter?
+        /// `nil` uses the live compiled client when the installed wrapper marks
+        /// the invocation for native reporting.
+        package let nativeTransport: ProviderNativeRequestTransport?
 
         package init(
             eventName: String,
@@ -136,7 +139,8 @@ package enum ProviderHookInvocation {
             standardErrorSink: @escaping @Sendable (String) -> Void,
             deadline: CallDeadline? = nil,
             wallNow: @escaping @Sendable () -> Date = { Date() },
-            lifecycleWriter: ProviderLifecycleOutboxWriter? = nil
+            lifecycleWriter: ProviderLifecycleOutboxWriter? = nil,
+            nativeTransport: ProviderNativeRequestTransport? = nil
         ) {
             self.eventName = eventName
             self.environment = environment
@@ -147,6 +151,21 @@ package enum ProviderHookInvocation {
             self.deadline = deadline
             self.wallNow = wallNow
             self.lifecycleWriter = lifecycleWriter
+            self.nativeTransport = nativeTransport
+        }
+
+        /// Native reporting shares this hook's original deadline and never
+        /// prints: Codex replies through its app-owned native API and Agy has
+        /// no established reverse channel.
+        func nativeRequests(deadline: CallDeadline) -> ProviderHookNativeRequests? {
+            guard ProviderNativeHookPolicy.isEnabled(environment: environment),
+                !PaneSessionReportingPolicy.isBackgroundSession(environment: environment)
+            else { return nil }
+            return ProviderHookNativeRequests(
+                props: .init(
+                    environment: environment, transport: nativeTransport ?? .live(),
+                    identifierGenerator: correlationIdProvider, diagnosticSink: standardErrorSink,
+                    reportDeadline: deadline, wallNow: wallNow))
         }
     }
 
@@ -160,29 +179,53 @@ package enum ProviderHookInvocation {
         let eventLimit = ProviderHookDelivery.codexCallLimit(for: eventName)
         let ingressDeadline = props.deadline ?? CallDeadline(limit: eventLimit)
         let deadline = ingressDeadline.capped(to: eventLimit)
-        guard let configuration = ProviderHookStatusReporting.configuration(environment: props.environment) else {
-            return 0
-        }
+        let configuration = ProviderHookStatusReporting.configuration(environment: props.environment)
+        let native = props.nativeRequests(deadline: deadline)
+        guard configuration != nil || native != nil else { return 0 }
         // The event may carry no Sessions meaning; then read nothing, say nothing.
         guard CodexHookProjection.isProjected(eventName) else { return 0 }
+        let input: Data
+        do {
+            input = try props.standardInput()
+        } catch {
+            if let configuration {
+                recordPayloadRefusal(
+                    ProviderHookRefusalInvocation.reason(for: error), props: props, configuration: configuration,
+                    deadline: deadline)
+            }
+            return 0
+        }
+        if let configuration {
+            reportCodexToPane(
+                eventName: eventName, input: input, props: props, configuration: configuration, deadline: deadline,
+                reportedAt: reportedAt)
+        }
+        native?.runCodex(eventName: eventName, input: input)
+        return 0
+    }
+
+    private static func reportCodexToPane(
+        eventName: CodexHookEventName, input: Data, props: Props,
+        configuration: AgentStudioIPCClientConfiguration, deadline: CallDeadline, reportedAt: Date
+    ) {
         let payload: CodexHookPayload
         do {
-            payload = try JSONDecoder().decode(CodexHookPayload.self, from: try props.standardInput())
+            payload = try JSONDecoder().decode(CodexHookPayload.self, from: input)
         } catch {
             recordPayloadRefusal(
                 ProviderHookRefusalInvocation.reason(for: error), props: props, configuration: configuration,
                 deadline: deadline)
-            return 0
+            return
         }
         guard !payload.sessionId.isEmpty else {
             recordPayloadRefusal(.noSessionId, props: props, configuration: configuration, deadline: deadline)
-            return 0
+            return
         }
         guard
             let projected = CodexHookProjection.project(
                 eventName: eventName, payload: payload, freshOccurrenceIdentifier: props.correlationIdProvider)
         else {
-            return 0
+            return
         }
         let parameters = IPCSessionEventParams(
             handle: "self", provider: projected.provider, event: projected.event,
@@ -193,7 +236,6 @@ package enum ProviderHookInvocation {
         ).event(
             parameters, reportedAt: reportedAt,
             lineAllowed: payload.agentId?.isEmpty != false)
-        return 0
     }
 
     @discardableResult
@@ -235,30 +277,55 @@ package enum ProviderHookInvocation {
         return 0
     }
 
+    /// The shell wrapper has already written Agy's response; this process only
+    /// reports, within Agy's original short deadline, and never waits for an answer.
     @discardableResult
     package static func runAgyHook(_ props: Props) -> Int32 {
-        guard let event = AgyHookEventName(rawValue: props.eventName), event != .postInvocation,
-            let configuration = ProviderHookStatusReporting.configuration(environment: props.environment)
-        else { return 0 }
+        guard let event = AgyHookEventName(rawValue: props.eventName), event != .postInvocation else { return 0 }
         let deadline = (props.deadline ?? CallDeadline(limit: CLIPolicy.asyncLifecycleHookLimit))
             .capped(to: CLIPolicy.asyncLifecycleHookLimit)
+        let configuration = ProviderHookStatusReporting.configuration(environment: props.environment)
+        let native = props.nativeRequests(deadline: deadline)
+        guard configuration != nil || native != nil else { return 0 }
+        let input: Data
+        do {
+            input = try props.standardInput()
+        } catch {
+            if let configuration {
+                recordPayloadRefusal(
+                    ProviderHookRefusalInvocation.reason(for: error), props: props, configuration: configuration,
+                    deadline: deadline)
+            }
+            return 0
+        }
+        if let configuration {
+            reportAgyToPane(event: event, input: input, props: props, configuration: configuration, deadline: deadline)
+        }
+        native?.runAgy(eventName: event, input: input)
+        return 0
+    }
+
+    private static func reportAgyToPane(
+        event: AgyHookEventName, input: Data, props: Props, configuration: AgentStudioIPCClientConfiguration,
+        deadline: CallDeadline
+    ) {
         let payload: AgyHookPayload
         do {
-            payload = try JSONDecoder().decode(AgyHookPayload.self, from: try props.standardInput())
+            payload = try JSONDecoder().decode(AgyHookPayload.self, from: input)
         } catch {
             recordPayloadRefusal(
                 ProviderHookRefusalInvocation.reason(for: error), props: props, configuration: configuration,
                 deadline: deadline)
-            return 0
+            return
         }
         guard !payload.conversationId.isEmpty else {
             recordPayloadRefusal(.noSessionId, props: props, configuration: configuration, deadline: deadline)
-            return 0
+            return
         }
         guard
             let projected = AgyHookProjection.project(
                 eventName: event, payload: payload, occurrenceId: props.correlationIdProvider())
-        else { return 0 }
+        else { return }
         ProviderHookStatusReporting(
             environment: props.environment, configuration: configuration, delivery: props.delivery,
             deadline: deadline, diagnosticSink: props.standardErrorSink, lifecycleWriter: props.lifecycleWriter
@@ -266,7 +333,6 @@ package enum ProviderHookInvocation {
             .init(
                 handle: "self", provider: projected.provider, event: projected.event,
                 correlationId: props.correlationIdProvider()), reportedAt: props.wallNow())
-        return 0
     }
 
     private static func recordPayloadRefusal(

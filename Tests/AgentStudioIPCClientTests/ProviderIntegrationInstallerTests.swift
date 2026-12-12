@@ -33,16 +33,29 @@ struct ProviderIntegrationInstallerTests {
         let attributes = try FileManager.default.attributesOfItem(atPath: script.path)
         #expect(attributes[.type] as? FileAttributeType == .typeRegular)
         let body = try String(contentsOf: script, encoding: .utf8)
-        if provider == "codex" || provider == "claude" {
+        switch provider {
+        case "codex":
             #expect(body.contains("exec >/dev/null 2>&1"))
+        case "claude":
+            // Only PermissionRequest keeps stdout for a verified native decision.
+            #expect(body.contains("exec 2>/dev/null"))
+            #expect(body.contains(#"*) "$cli" hook claude "${1:-}" >/dev/null ;;"#))
+        default:
+            break
+        }
+        if provider != "cursor" {
+            #expect(body.contains("AGENTSTUDIO_NATIVE_HOOKS=1\nexport AGENTSTUDIO_NATIVE_HOOKS\n"))
+            #expect(
+                body.contains(#"cli="${AGENTSTUDIO_CLI:-/Applications/AgentStudio.app/Contents/Helpers/agentstudio}""#))
+        } else {
+            #expect(!body.contains("AGENTSTUDIO_NATIVE_HOOKS"))
         }
         #expect(body.contains("hook \(provider) "))
         #expect(!body.contains("--provider-version"))
         let expectedVersion =
             switch provider {
-            case "cursor": "3\n"
-            case "agy", "codex": "2\n"
-            default: "1\n"
+            case "cursor", "agy", "codex": "3\n"
+            default: "2\n"
             }
         #expect(
             try String(
@@ -152,8 +165,11 @@ struct ProviderIntegrationInstallerTests {
             try? stderr.close()
             try? stdin.close()
         }
+        // An empty AGENTSTUDIO_CLI would select the installed-app fallback, so
+        // "missing" names an absent fixture path and never reaches a real app.
         let environment = [
-            "AGENTSTUDIO_CLI": scenario == "missing" ? "" : cli.path, "HOME": fixture.root.path,
+            "AGENTSTUDIO_CLI": scenario == "missing" ? fixture.root.appending(path: "absent-cli").path : cli.path,
+            "HOME": fixture.root.path,
             "CODEX_HOME": fixture.codexHome.path, "CLAUDE_CONFIG_DIR": fixture.root.appending(path: "claude").path,
             "PATH": "/usr/bin:/bin",
         ]

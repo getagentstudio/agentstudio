@@ -2,6 +2,7 @@ import AgentStudioAppIPC
 import AgentStudioCore
 import AgentStudioInfrastructure
 import AgentStudioProgrammaticControl
+import AgentStudioSharedComponents
 import Foundation
 import Synchronization
 
@@ -11,6 +12,8 @@ final class AgentStudioIPCHumanApprovalPort: AppIPCPermissionApprovalPort, AppIP
     private weak var server: AgentStudioAppIPCServer?
     private weak var presentation: AgentApprovalPresentationAtom?
     private var publicationTask: Task<Void, Never>?
+    private var nativePublicationTask: Task<Void, Never>?
+    private var nativeService: PaneContextService?
 
     nonisolated func decision(for _: PermissionRecord, requester _: IPCPrincipal) -> ApprovalPolicyDecision {
         .ask
@@ -31,6 +34,10 @@ final class AgentStudioIPCHumanApprovalPort: AppIPCPermissionApprovalPort, AppIP
 
     func finishPublishing() async {
         server = nil
+        nativePublicationTask?.cancel()
+        await nativePublicationTask?.value
+        nativePublicationTask = nil
+        nativeService = nil
         updates.finish()
         await publicationTask?.value
         publicationTask = nil
@@ -41,6 +48,49 @@ final class AgentStudioIPCHumanApprovalPort: AppIPCPermissionApprovalPort, AppIP
     func submitDecision(requestId: UUID, decision: IPCApprovalDecision) async {
         guard let broker = server?.actionApprovalBroker else { return }
         await Self.resolve(broker, updates: updates, requestId: requestId, decision: decision)
+    }
+
+    func startNativeRequestPublishing(service: PaneContextService) {
+        precondition(nativePublicationTask == nil)
+        nativeService = service
+        nativePublicationTask = Task { [updates] in
+            await Self.publishNativeRequests(service: service, updates: updates)
+        }
+    }
+
+    func submitNativeRequest(id: UUID, draft: AskFormDraft) async {
+        guard let nativeService else { return }
+        if case .unavailable(let failure) = await NativeRequestUIProjection.submit(
+            service: nativeService, id: id, draft: draft)
+        {
+            await updates.replaceNativeRequests(.unavailable(failure))
+        }
+    }
+
+    func nativeRequestBelongsToPane(id: UUID, pane: UUID) async -> Bool {
+        guard let nativeService else { return false }
+        return await Self.nativeRequestBelongsToPane(service: nativeService, id: id, pane: pane)
+    }
+
+    @concurrent
+    private nonisolated static func nativeRequestBelongsToPane(service: PaneContextService, id: UUID, pane: UUID) async
+        -> Bool
+    {
+        guard case .available(let snapshot) = await service.nativeRequests(for: .init(existingUUID: pane)) else {
+            return false
+        }
+        return snapshot.pending.contains { $0.id.uuid == id }
+    }
+
+    @concurrent
+    private nonisolated static func publishNativeRequests(
+        service: PaneContextService, updates: ApprovalPresentationUpdates
+    ) async {
+        let stream = await service.nativeRequestSnapshots()
+        for await snapshot in stream {
+            guard !Task.isCancelled else { return }
+            await updates.replaceNativeRequests(snapshot)
+        }
     }
 
     func revokeGrant(grantId: UUID) async {
@@ -104,6 +154,8 @@ final class ApprovalPresentationUpdates: Sendable {
         var notices: [SidebarActionNotice] = []
         var decisions: [UUID: (SidebarPendingApprovalPresentation, IPCApprovalDecision)] = [:]
         var revoking: Set<UUID> = []
+        var nativeRequests: [NativeRequestRowModel] = []
+        var nativeRevision: UInt64?
 
         mutating func append(_ notice: SidebarActionNotice) {
             notices.insert(notice, at: 0)
@@ -111,12 +163,36 @@ final class ApprovalPresentationUpdates: Sendable {
         }
 
         var snapshot: SidebarApprovalAttentionSnapshot {
-            .init(pendingApprovals: pending, activeGrants: grants, recentNotices: notices)
+            .init(
+                pendingApprovals: pending, activeGrants: grants, recentNotices: notices, nativeRequests: nativeRequests)
         }
     }
 
     private let state = Mutex(State())
     private let pendingPublication = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+
+    @concurrent
+    nonisolated func replaceNativeRequests(_ outcome: NativeRequestSnapshotOutcome) async {
+        let revision: UInt64?
+        let prepared: [NativeRequestRowModel]?
+        switch outcome {
+        case .available(let snapshot):
+            revision = snapshot.revision
+            prepared = await NativeRequestUIProjection.rows(snapshot)
+        case .unavailable:
+            revision = nil
+            prepared = nil
+        }
+        let changed = state.withLock { state in
+            if let revision, let previous = state.nativeRevision, revision < previous { return false }
+            let rows = prepared ?? state.nativeRequests.map { $0.unavailable() }
+            if let revision { state.nativeRevision = revision }
+            guard rows != state.nativeRequests else { return false }
+            state.nativeRequests = rows
+            return true
+        }
+        if changed { pendingPublication.continuation.yield(()) }
+    }
 
     func replacePending(_ approvals: [SidebarPendingApprovalPresentation]) {
         state.withLock { $0.pending = approvals }

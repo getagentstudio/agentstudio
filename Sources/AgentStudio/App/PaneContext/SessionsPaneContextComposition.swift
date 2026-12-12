@@ -37,6 +37,7 @@ struct SessionsPaneContextComposition: Sendable {
     let liveSessionsAdapter: AgentStudioIPCSessionsAdapter
     let paneContextIPCAdapter: AgentStudioIPCPaneContextAdapter
     let presentationLane: PaneContextPublicationLane
+    let terminalLeaders: any PaneTerminalLeaderReading
     private let bridge: PaneContextSessionsBridge
 
     static func make(inputs: Inputs) -> Self {
@@ -86,7 +87,7 @@ struct SessionsPaneContextComposition: Sendable {
             paneContextIPCAdapter: AgentStudioIPCPaneContextAdapter(
                 service: service, ingestion: ingestion, performanceTraceRecorder: inputs.performanceTraceRecorder,
                 codexRemoteAttribution: remoteAttribution),
-            presentationLane: presentationLane, bridge: bridge
+            presentationLane: presentationLane, terminalLeaders: terminalLeaders, bridge: bridge
         )
         composition.connect()
         return composition

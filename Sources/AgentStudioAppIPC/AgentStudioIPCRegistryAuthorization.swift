@@ -415,6 +415,15 @@ public struct AuthorizationService: Sendable {
         if isDiagnostic(principal), methodRegistry.channel == .debug {
             return
         }
+        // The provider-session class is decided here for pane agents and
+        // same-UID local callers only. It never falls through to the pane
+        // baseline, a grant or an own-pane scope. Other principal kinds keep
+        // the normal rules below.
+        if metadata.agentEligibility == .providerSession,
+            try Self.admitsProviderSession(principal: principal, request: request)
+        {
+            return
+        }
         // A declared eligibility replaces the privilege baseline for pane
         // agents; there is no fallback to it. Established v2 methods declare
         // none and keep the path below unchanged.
@@ -436,6 +445,29 @@ public struct AuthorizationService: Sendable {
         for scope in request.additionalScopes {
             try authorize(principal: principal, scope: scope)
         }
+    }
+
+    /// Returns `false` for a principal kind this class does not decide. A pane
+    /// agent or same-UID local caller is admitted only with one nonblank session
+    /// claim for a known native provider, at the app target, with no pane,
+    /// command or additional scope; anything else is refused, not widened.
+    private static func admitsProviderSession(
+        principal: IPCPrincipal, request: AppIPCMethodAuthorizationRequest
+    ) throws -> Bool {
+        switch principal.kind {
+        case .spawnedPaneAgent, .sameUIDLocal:
+            break
+        case .automationClient, .futureMCPClient, .unsafeDebugClient, .paneClaim:
+            return false
+        }
+        guard let claim = principal.sessionClaim, IPCNativeSessionProvider.isKnown(claim.provider),
+            !claim.sessionId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            request.target == .app, request.additionalScopes.isEmpty, request.resolvedPaneIds.isEmpty,
+            request.commandId == nil
+        else {
+            throw AuthorizationError(reason: .unauthorized)
+        }
+        return true
     }
 
     private func isDiagnostic(_ principal: IPCPrincipal) -> Bool {

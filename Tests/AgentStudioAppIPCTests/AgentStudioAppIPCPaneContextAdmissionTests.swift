@@ -239,8 +239,10 @@ struct AgentStudioAppIPCPaneContextAdmissionTests {
                     try await loginWithoutBlockingMainActor(
                         connection: connection, token: token, requestId: 1, reader: &reader)
                     let catalog = try BuiltInMethodRegistrationsFixture().catalog
+                    // Native request methods share the owner but address the app,
+                    // not a pane handle; their own suite covers them.
                     let methods = catalog.erasedDescriptors.map(\.metadata)
-                        .filter { $0.executionOwner == .paneContextService }
+                        .filter { $0.executionOwner == .paneContextService && $0.agentEligibility == .ownPane }
                     #expect(methods.count == 8)
                     for (index, method) in methods.enumerated() {
                         #expect(method.documentedErrors.contains { $0.reason == "notOwnPane" })

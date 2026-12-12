@@ -55,6 +55,13 @@ package actor PaneContextService: PaneContextDetailReading, PaneContextPersonAct
     var detailVersions: [PaneId: (version: PaneContextDetailVersion, revision: PaneContextRevision)] = [:]
     var membershipDrain: Task<Void, Never>?
     var membershipReconcile: Task<Void, Never>?
+    var nativeDecisionWaiters: [AgentMessageId: [UUID: PaneContextNativeDecisionWaiter]] = [:]
+    var nativeSnapshotSubscribers: [UUID: PaneContextNativeSnapshotDelivery] = [:]
+    var nativePublishedRecords: [NativeRequestRecord] = []
+    var nativePublishedRevision: UInt64?
+    nonisolated let nativeLeaseAdmission = PaneContextNativeLeaseAdmission()
+    /// Includes in-flight lease starts, so stop settles a start that committed before its reply resumed.
+    var hasActivatedNativeLease = false
 
     package init(
         sqliteAccess: any PaneContextSQLiteAccess,
@@ -124,6 +131,8 @@ package actor PaneContextService: PaneContextDetailReading, PaneContextPersonAct
                     }
                     let reconciledReceiptSources = try Self.reconcilePendingAnswerReceipts(
                         database, currentBindingGeneration: binding)
+                    // A native transport cannot outlive the previous owner: retire its leases and requests.
+                    _ = try PaneContextNativeRequestTransactions.retireAll(database, now: now)
                     return PaneContextStartupCommit(
                         settlements: settlements, reconciledReceiptSources: reconciledReceiptSources)
                 }

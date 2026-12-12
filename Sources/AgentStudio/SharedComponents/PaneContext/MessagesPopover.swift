@@ -3,6 +3,7 @@ import Foundation
 import SwiftUI
 
 package struct MessagesPopoverActions {
+    package let submitNativeRequest: @MainActor (UUID, AskFormDraft) -> Void
     package let answer: @MainActor (UUID, UUID, AskFormDraft) -> Void
     package let dismiss: @MainActor (UUID, UUID) -> Void
     package let dismissAllNotices: @MainActor () -> Void
@@ -25,9 +26,11 @@ package struct MessagesPopoverActions {
         moreMessages: @escaping @MainActor (MessagePageCursorModel) -> Void,
         moreSources: @escaping @MainActor (UUID) -> Void,
         dismissPopover: @escaping @MainActor () -> Void,
-        captureBodyGeometry: @escaping @MainActor (PaneContextTextBodyKey, PaneContextMessageBodyGeometry) -> Void
+        captureBodyGeometry: @escaping @MainActor (PaneContextTextBodyKey, PaneContextMessageBodyGeometry) -> Void,
+        submitNativeRequest: @escaping @MainActor (UUID, AskFormDraft) -> Void = { _, _ in }
     ) {
         self.answer = answer
+        self.submitNativeRequest = submitNativeRequest
         self.dismiss = dismiss
         self.dismissAllNotices = dismissAllNotices
         self.clearResolved = clearResolved
@@ -42,6 +45,7 @@ package struct MessagesPopoverActions {
 }
 
 package struct MessagesPopover: View {
+    @State private var nativeDrafts: [UUID: AskFormDraft] = [:]
     private let width: CGFloat
     private let detailsWidth: CGFloat
     private let height: PopoverPanelHeight
@@ -128,13 +132,25 @@ package struct MessagesPopover: View {
             contentSpacing: AppStyles.Components.PaneContext.messageSectionSpacing,
             identifier: "pane-context.popover-panel", onHeightWrite: onHeightWrite,
             openingContentIsReady: model.filters[selectedFilter].bodyLayoutsAreReady,
-            centersContent: model.filters[selectedFilter].noLoadedContent != nil
+            centersContent: model.filters[selectedFilter].noLoadedContent != nil && !showsNativeRequests
         ) {
             messagesHeader
         } content: {
             ZStack(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: AppStyles.Components.PaneContext.messageSectionSpacing) {
                     if let feedback { PaneContextPopoverNote(feedback) }
+                    if showsNativeRequests {
+                        ForEach(model.nativeRequests) { request in
+                            NativeRequestFormSection(
+                                request: request,
+                                draft: .init(
+                                    get: { nativeDrafts[request.id] ?? AskFormDraft() },
+                                    set: { nativeDrafts[request.id] = $0 })
+                            ) { draft in
+                                actions.submitNativeRequest(request.id, draft)
+                            }
+                        }
+                    }
                     ForEach(model.filters[selectedFilter].groups, id: \.kind) { group in
                         VStack(alignment: .leading, spacing: AppStyles.General.Spacing.loose) {
                             PopoverPanelSectionHeader(group.kind.title, variant: .content(count: headerCount(group)))
@@ -216,7 +232,7 @@ package struct MessagesPopover: View {
                         }
                     }
                 }
-                if let status = model.filters[selectedFilter].noLoadedContent {
+                if let status = model.filters[selectedFilter].noLoadedContent, !showsNativeRequests {
                     CenteredEmptyState(status.label, identifier: status.identifier)
                 }
             }
@@ -247,6 +263,8 @@ package struct MessagesPopover: View {
         case .resolved(let count): count
         }
     }
+
+    private var showsNativeRequests: Bool { selectedFilter & 2 != 0 && !model.nativeRequests.isEmpty }
 
     private var messagesHeader: some View {
         HStack(spacing: AppStyles.General.Spacing.standard) {

@@ -11,6 +11,12 @@ enum PaneContextAdmission {
             return .tooLarge(.actions)
         }
         guard case .ask(_, let form, _) = request.shape else { return nil }
+        return formRefusal(form)
+    }
+
+    /// Form-only admission shared by pane asks and native requests; it needs no pane.
+    static func formRefusal(_ form: AskForm) -> PaneContextWriteRefusal? {
+        let limits = AppPolicies.PaneContext.self
         switch form {
         case .choice(let options, _):
             if options.count > limits.maximumChoices { return .tooLarge(.choices) }

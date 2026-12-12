@@ -42,6 +42,7 @@ package enum ProcessChainObservation: Equatable, Sendable {
 }
 
 package protocol ProcessChainReading: Sendable {
+    func nativeProviderOrigin(peer: ProcessChainPeer?, provider: String) -> NativeProviderProcessOrigin?
     func observe(peer: ProcessChainPeer?, provider: String) -> ProcessChainObservation
     func codexOrigin(peer: ProcessChainPeer?, terminalLeader: ZmxProcessIncarnation?) -> CodexIPCProcessOrigin
     func codexRemoteClients(in leader: ZmxProcessIncarnation) -> [CodexRemoteClient]
@@ -49,6 +50,9 @@ package protocol ProcessChainReading: Sendable {
 }
 
 extension ProcessChainReading {
+    package func nativeProviderOrigin(peer _: ProcessChainPeer?, provider _: String) -> NativeProviderProcessOrigin? {
+        nil
+    }
     package func codexOrigin(peer _: ProcessChainPeer?, terminalLeader _: ZmxProcessIncarnation?)
         -> CodexIPCProcessOrigin
     { .ordinary }
@@ -113,6 +117,12 @@ package struct DarwinProcessChainReader: ProcessChainReading {
         }
     }
 
+    package func nativeProviderOrigin(peer: ProcessChainPeer?, provider: String) -> NativeProviderProcessOrigin? {
+        guard let peer else { return nil }
+        var walk = ProcessChainWalk(facts: facts, remainingReads: readLimit)
+        return try? walk.nativeProviderOrigin(peer: peer, provider: provider, arguments: codexArguments)
+    }
+
     package func codexOrigin(peer: ProcessChainPeer?, terminalLeader: ZmxProcessIncarnation?) -> CodexIPCProcessOrigin {
         guard let peer else { return .unavailable }
         var walk = ProcessChainWalk(facts: facts, remainingReads: AppPolicies.Sessions.remoteProcessReadLimit)
@@ -137,6 +147,39 @@ private struct ProcessChainWalk {
 
     let facts: any ProcessChainFactsReading
     var remainingReads: Int
+
+    mutating func nativeProviderOrigin(
+        peer: ProcessChainPeer, provider: String, arguments: (ProcessChainProcessFacts) -> [String]?
+    ) throws(ChainUnknownReason) -> NativeProviderProcessOrigin {
+        let names: Set<String>
+        switch provider {
+        case "claude-code": names = ["claude"]
+        case "codex": names = ["codex"]
+        case "agy": names = ["agy", "antigravity"]
+        default: throw .unsupportedProvider
+        }
+        try requirePeerVersion(peer)
+        var native = try parent(of: peer.pid, expected: nil)
+        if Self.hookScriptShellExecutableNames.contains(native.executableName) {
+            native = try parent(of: native.incarnation.pid, expected: native)
+        }
+        guard let name = facts.executableName(of: native), names.contains(name) else { throw .unrecognizedChain }
+        let endpoint: String?
+        if provider == "codex", let argv = arguments(native) {
+            let invocation = CodexProcessInvocation(argv)
+            endpoint =
+                invocation.isAppServer
+                ? invocation.listenEndpoint.flatMap {
+                    CodexRemoteClient.normalizeEndpoint(
+                        $0, processDirectory: DarwinCodexRemoteClientReader.directory(of: native.incarnation.pid))
+                } : nil
+        } else {
+            endpoint = nil
+        }
+        guard try readProcess(native.incarnation.pid) == native else { throw .incarnationChanged }
+        try requirePeerVersion(peer)
+        return .init(process: native.incarnation, endpoint: endpoint)
+    }
 
     mutating func observe(peer: ProcessChainPeer, provider: String) throws(ChainUnknownReason)
         -> ProcessChainObservation

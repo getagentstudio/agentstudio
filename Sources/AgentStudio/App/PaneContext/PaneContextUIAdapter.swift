@@ -1,9 +1,11 @@
 import AgentStudioCore
 import AgentStudioInfrastructure
+import AgentStudioSharedComponents
 import Foundation
 
 /// The App-owned seam preserves typed service results without a UI hop.
 struct PaneContextUIAdapter: PaneContextDetailReading, PaneContextPersonActing {
+    private let nativeSubmit: @Sendable (UUID, AskFormDraft) async -> Void
     private let reader: any PaneContextDetailReading
     private let person: any PaneContextPersonActing
     private let invalidations: any PaneContextInvalidationReading
@@ -15,6 +17,8 @@ struct PaneContextUIAdapter: PaneContextDetailReading, PaneContextPersonActing {
         readLiveSession: @escaping @Sendable (PaneId) async -> SessionSummary? = { _ in nil }
     ) {
         reader = service
+        nativeSubmit = { id, draft in _ = await NativeRequestUIProjection.submit(service: service, id: id, draft: draft)
+        }
         person = service
         invalidations = service
         epoch = UUIDv7.generate()
@@ -26,6 +30,7 @@ struct PaneContextUIAdapter: PaneContextDetailReading, PaneContextPersonActing {
         readLiveSession: @escaping @Sendable (PaneId) async -> SessionSummary? = { _ in nil }
     ) {
         self.reader = reader
+        nativeSubmit = { _, _ in }
         self.person = person
         self.invalidations = invalidations
         self.readLiveSession = readLiveSession
@@ -44,6 +49,8 @@ struct PaneContextUIAdapter: PaneContextDetailReading, PaneContextPersonActing {
             epoch: epoch, reader: reader, invalidations: invalidations, person: person, readLiveSession: readLiveSession
         )
     }
+
+    func submitNativeRequest(id: UUID, draft: AskFormDraft) async { await nativeSubmit(id, draft) }
 
     func readDetail(_ request: PaneContextReadRequest) async -> PaneContextReadResult {
         await reader.readDetail(request)

@@ -56,6 +56,11 @@ struct AppIPCPaneAgentAuthorization: Sendable {
         switch effectiveEligibility(methodEligibility, request: request) {
         case .notYetAllowed:
             throw AuthorizationError.notYetAllowed(refusedName)
+        case .providerSession:
+            // Decided by AuthorizationService from the principal's session
+            // claim. Reaching it here means a command or other path borrowed
+            // the class; it confers no pane admission.
+            throw AuthorizationError.notYetAllowed(refusedName)
         case .anyTarget:
             return
         case .ownPane:

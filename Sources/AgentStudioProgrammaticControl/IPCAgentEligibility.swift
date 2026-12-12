@@ -15,12 +15,20 @@ package enum IPCAgentEligibility: String, Codable, CaseIterable, Equatable, Hash
     case anyTarget
     /// Recognized, but refused for pane agents in this layer.
     case notYetAllowed
+    /// Caller-scoped native provider reporting and answer delivery. It admits a
+    /// `spawnedPaneAgent` or `sameUIDLocal` principal only while that principal
+    /// carries exactly one session claim for a known native provider, and only
+    /// against the app target. It is not an app action: it confers no pane
+    /// target, terminal control, timed grant, approval authority or other
+    /// method, and the owning port still verifies the native provider process
+    /// before any effect. Commands can never use it.
+    case providerSession
 
     /// An agent must reach every eligible method on every channel, so an
     /// eligible entry cannot be debug-only.
     package var requiresAllChannelExposure: Bool {
         switch self {
-        case .ownPane, .anyTarget:
+        case .ownPane, .anyTarget, .providerSession:
             true
         case .notYetAllowed:
             false

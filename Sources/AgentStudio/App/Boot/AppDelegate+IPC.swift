@@ -213,6 +213,7 @@ extension AppDelegate {
             appIPCServer = composition.server
             appIPCHumanApprovalPort = approvalPort
             approvalPort.startPublishing(server: composition.server, presentation: atomStore.agentApprovalPresentation)
+            approvalPort.startNativeRequestPublishing(service: sessionsComposition.paneContextService)
             if !(await Self.prepareAppCLIOrderingStore(
                 at: composition.server.paths.cliStoreURL, channel: cliStoreChannel))
             {
@@ -486,6 +487,8 @@ extension AppDelegate {
             return
         }
         await server.joinConnectionHandlers()
+        await appIPCNativeRequestBroker?.stop()
+        appIPCNativeRequestBroker = nil
         await appIPCHumanApprovalPort?.finishPublishing()
         appIPCHumanApprovalPort = nil
         let result = await server.drainCredentialPersistence()
@@ -525,16 +528,12 @@ extension AppDelegate {
             workspaceActionExecutor: executor,
             resumeCandidateStore: PaneResumeCandidateStore(datastore: datastore),
             resolveColdResume: makeColdResumePlanResolution())
+        let nativeRequests = makeNativeRequestBroker(
+            sessionsComposition: sessionsComposition, directory: paneClaimDirectory)
         let ports = AgentStudioAppIPCPorts(
-            queryPort: AgentStudioIPCQueryAdapter(
-                runtimeId: runtimeId,
-                accessMode: accessMode,
-                appVersion: Self.appIPCAppVersion(),
-                workspaceStore: store,
-                paneActivityTime: atomStore.core.paneActivityTime,
-                windowLifecycleReader: windowLifecycleReader,
-                recoveryAdapter: recoveryPort
-            ),
+            queryPort: makeAppIPCQueryPort(
+                runtimeId: runtimeId, accessMode: accessMode, windowLifecycleReader: windowLifecycleReader,
+                recoveryPort: recoveryPort),
             layoutPort: layoutPort,
             runtimePort: AgentStudioIPCRuntimeAdapter(
                 workspaceStore: store,
@@ -572,7 +571,8 @@ extension AppDelegate {
                 case .otherWorkspace: .otherWorkspace
                 }
             }),
-            actionControlPort: AgentStudioIPCActionControlAdapter(layout: layoutPort, recovery: recoveryPort)
+            actionControlPort: AgentStudioIPCActionControlAdapter(layout: layoutPort, recovery: recoveryPort),
+            nativeRequestsPort: nativeRequests
         )
         let eventBroker = IPCEventBroker()
         guard
@@ -589,6 +589,7 @@ extension AppDelegate {
             methodRegistry: registry,
             eventBroker: eventBroker
         )
+        appIPCNativeRequestBroker = nativeRequests
         return (
             AgentStudioAppIPCServer(
                 service: service,
@@ -616,6 +617,31 @@ extension AppDelegate {
                 notices: PaneContextDrawerBrowserNotices(service: { [weak self] in
                     self?.workspaceSurfaceCoordinator?.paneContextService
                 })))
+    }
+
+    private func makeAppIPCQueryPort(
+        runtimeId: UUID, accessMode: IPCAccessMode, windowLifecycleReader: WorkspaceWindowLifecycleReader,
+        recoveryPort: AgentStudioIPCRecoveryAdapter
+    ) -> AgentStudioIPCQueryAdapter {
+        AgentStudioIPCQueryAdapter(
+            runtimeId: runtimeId, accessMode: accessMode, appVersion: Self.appIPCAppVersion(), workspaceStore: store,
+            paneActivityTime: atomStore.core.paneActivityTime, windowLifecycleReader: windowLifecycleReader,
+            recoveryAdapter: recoveryPort)
+    }
+
+    private func makeNativeRequestBroker(
+        sessionsComposition: SessionsPaneContextComposition, directory: PaneContextMembershipDirectory
+    ) -> NativeRequestBroker {
+        let association = NativeRequestPaneAssociationResolver(
+            directory: directory, workspaceId: store.identityAtom.workspaceId,
+            terminalLeaders: sessionsComposition.terminalLeaders, processes: appIPCProcessChainReader,
+            ingestion: sessionsComposition.ingestion)
+        return NativeRequestBroker(
+            service: sessionsComposition.paneContextService, processes: appIPCProcessChainReader,
+            association: { provider, conversation, principal, peer in
+                await association.resolve(
+                    provider: provider, conversation: conversation, principal: principal, peer: peer)
+            })
     }
 
     private static let preferredTimedGrantDurationDefaultsKey = "agentApprovals.preferredTimedGrantDurationSeconds"
@@ -646,6 +672,17 @@ extension AppDelegate {
             },
             savePreferredGrantWindow: { option in
                 UserDefaults.standard.set(option.durationSeconds, forKey: defaultsKey)
+            },
+            submitNativeRequest: { [weak self] id, draft in
+                guard let port = self?.appIPCHumanApprovalPort else { return }
+                Task { await port.submitNativeRequest(id: id, draft: draft) }
+            },
+            goToNativeRequestPane: { [weak self] id, pane in
+                guard let port = self?.appIPCHumanApprovalPort else { return }
+                Task { [weak self] in
+                    guard await port.nativeRequestBelongsToPane(id: id, pane: pane) else { return }
+                    self?.commandDispatcherForBoot().dispatch(.focusPane, target: pane, targetType: .pane)
+                }
             })
     }
 

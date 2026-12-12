@@ -80,12 +80,13 @@ extension PaneContextPopoverShapingKernel {
                     sourcePaneId: $0.source.uuid, rank: $0.next.rank, position: $0.next.position,
                     openAsks: $0.openAsks, unreadNotices: $0.unreadNotices)
             } ?? []
-        let model = MessagesPopoverModel(
+        var model = MessagesPopoverModel(
             groups: groups, pages: pages,
             remainingLiveSources: detail.truncation?.remainingLiveSources ?? 0,
             nextSourcesAfter: detail.truncation?.nextSourcesAfter?.uuid, hasNotices: detail.hasDismissibleNotices,
             unreadCount: counts.unread, resolvedCount: resolvedCount,
             filters: filters(groups, counts: counts, resolvedCount: resolvedCount))
+        model.nativeRequests = NativeRequestUIProjection.rows(detail.nativeRequests)
         return (model, nextChange)
     }
 

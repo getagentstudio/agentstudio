@@ -413,12 +413,20 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
         } else {
             providerDiagnostics = props.standardErrorSink
         }
+        // Only a verified native PermissionRequest decision reaches stdout; the
+        // human-answer deadline is separate from the short hook deadline.
+        let deadlineTiming = props.deadlineTiming
         if let code = ClaudeCodeProviderRouter.exitCode(
             arguments: props.arguments, environment: props.environment,
             standardInput: readHookInput,
             identifierGenerator: props.identifierGenerator,
             diagnosticSink: providerDiagnostics,
-            deadline: hookDeadline
+            deadline: hookDeadline,
+            standardOutputSink: props.standardOutputSink,
+            nativeTransport: .live(sessionTokenCacheDirectory: props.sessionTokenCacheDirectory, now: props.now),
+            askDeadline: { limit in
+                deadlineTiming.map { CallDeadline(limit: limit, timing: $0) } ?? CallDeadline(limit: limit)
+            }
         ) {
             return code
         }

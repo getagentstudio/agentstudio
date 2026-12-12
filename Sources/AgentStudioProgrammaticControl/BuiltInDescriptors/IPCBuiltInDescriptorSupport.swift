@@ -167,7 +167,7 @@ enum IPCBuiltInDescriptorSupport {
         agentEligibility: IPCAgentEligibility?
     ) -> [IPCMethodErrorCase] {
         switch agentEligibility {
-        case .none, .anyTarget:
+        case .none, .anyTarget, .providerSession:
             errors
         case .ownPane:
             errors + [notYetAllowed, refusedForAgent]
