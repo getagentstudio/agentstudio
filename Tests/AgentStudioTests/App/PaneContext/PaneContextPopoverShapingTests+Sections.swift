@@ -7,6 +7,23 @@ import Testing
 @testable import AgentStudio
 
 extension PaneContextPopoverShapingTests {
+    @Test("native requests follow the existing Needs you entry and filter unions, excluding Failed")
+    func nativeRequestsFollowNeedsYouFilter() {
+        let filters = PaneContextPopoverShapingKernel.filters(
+            [], counts: .init(failure: 0, needsYou: 0, done: 0, info: 0), resolvedCount: 0)
+        let needsYou = PaneContextMessagesTarget.section(.needsYou).initialFilterSelection
+        let failed = PaneContextMessagesTarget.section(.failed).initialFilterSelection
+        let info = PaneContextMessagesTarget.section(.info).initialFilterSelection
+        let done = PaneContextMessagesTarget.section(.done).initialFilterSelection
+
+        #expect(filters[needsYou].includesNativeRequests)
+        #expect(filters[needsYou | info].includesNativeRequests)
+        #expect(filters[PaneContextMessagesTarget.top.initialFilterSelection].includesNativeRequests)
+        #expect(!filters[failed].includesNativeRequests)
+        #expect(!filters[failed | done].includesNativeRequests)
+        #expect(!filters[0].includesNativeRequests)
+    }
+
     @Test(
         "Done and Info header chips use full unread counters, excluding their retained read rows", arguments: [0, 1, 7])
     func sectionChipsKeepFullUnreadCounts(unreadDone: Int) async throws {

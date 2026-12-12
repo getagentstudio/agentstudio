@@ -55,6 +55,7 @@ package struct MessagesPopoverModel: Sendable, Equatable {
 package struct MessagesFilterModel: Sendable, Equatable, Identifiable {
     package static let chipMemberships = [1, 2, 4, 8, 16]
     package static let allMemberships = 31
+    package var includesNativeRequests: Bool { id & 1 != 0 }
     package let id: Int
     package let control: PaneContextControlModel
     package let groups: [MessagesGroupModel]

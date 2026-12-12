@@ -264,7 +264,9 @@ package struct MessagesPopover: View {
         }
     }
 
-    private var showsNativeRequests: Bool { selectedFilter & 2 != 0 && !model.nativeRequests.isEmpty }
+    private var showsNativeRequests: Bool {
+        model.filters[selectedFilter].includesNativeRequests && !model.nativeRequests.isEmpty
+    }
 
     private var messagesHeader: some View {
         HStack(spacing: AppStyles.General.Spacing.standard) {
