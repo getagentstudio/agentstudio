@@ -399,7 +399,9 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
         let isHook: Bool = props.arguments.first == "hook"
         let readHookInput: @Sendable () throws -> Data = {
             if let hookDeadline {
-                return try hookDeadline.readInputToEnd(fileDescriptor: props.standardInputFileDescriptor)
+                return try hookDeadline.readInputToEnd(
+                    fileDescriptor: props.standardInputFileDescriptor,
+                    maximumBytes: IPCFramePolicy.maximumRequestFrameBytes)
             }
             return readInput()
         }
@@ -411,12 +413,20 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
         } else {
             providerDiagnostics = props.standardErrorSink
         }
+        // Only a verified native PermissionRequest decision reaches stdout; the
+        // human-answer deadline is separate from the short hook deadline.
+        let deadlineTiming = props.deadlineTiming
         if let code = ClaudeCodeProviderRouter.exitCode(
             arguments: props.arguments, environment: props.environment,
             standardInput: readHookInput,
             identifierGenerator: props.identifierGenerator,
             diagnosticSink: providerDiagnostics,
-            deadline: hookDeadline
+            deadline: hookDeadline,
+            standardOutputSink: props.standardOutputSink,
+            nativeTransport: .live(sessionTokenCacheDirectory: props.sessionTokenCacheDirectory, now: props.now),
+            askDeadline: { limit in
+                deadlineTiming.map { CallDeadline(limit: limit, timing: $0) } ?? CallDeadline(limit: limit)
+            }
         ) {
             return code
         }
@@ -459,12 +469,11 @@ package struct AgentStudioIPCClientCommandLineRunner: Sendable {
         } else {
             packageDiagnostics = props.standardErrorSink
         }
-        let boundedAgyInput = isHook && props.arguments.dropFirst().first == AgyHookProjection.providerIdentifier
         let packageInput: @Sendable () throws -> Data = {
             if let hookDeadline {
                 return try hookDeadline.readInputToEnd(
                     fileDescriptor: props.standardInputFileDescriptor,
-                    maximumBytes: boundedAgyInput ? IPCFramePolicy.maximumRequestFrameBytes : .max)
+                    maximumBytes: IPCFramePolicy.maximumRequestFrameBytes)
             }
             return readInput()
         }

@@ -45,6 +45,8 @@ struct IPCAgentHelpEligibilityTests {
         "drawer.toggle": .notYetAllowed,
         "events.subscribe": .legacy,
         "events.unsubscribe": .legacy,
+        "native.request.ask": .providerSession,
+        "native.session.event": .providerSession,
         "pane.close": .ownPane,
         "pane.context.get": .ownPane,
         "pane.current": .anyTarget,
@@ -91,6 +93,7 @@ private enum ExistingEligibility {
     case ownPane
     case anyTarget
     case notYetAllowed
+    case providerSession
 
     var declaredValue: IPCAgentEligibility? {
         switch self {
@@ -98,6 +101,7 @@ private enum ExistingEligibility {
         case .ownPane: .ownPane
         case .anyTarget: .anyTarget
         case .notYetAllowed: .notYetAllowed
+        case .providerSession: .providerSession
         }
     }
 }

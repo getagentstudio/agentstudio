@@ -198,6 +198,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, Observ
     var runtime: SessionRuntime!
     var appIPCServer: AgentStudioAppIPCServer?
     var appIPCHumanApprovalPort: AgentStudioIPCHumanApprovalPort?
+    var appIPCNativeRequestBroker: NativeRequestBroker?
     var appIPCInitializationTask: Task<Void, Never>?
     var didRecordAppIPCStartOutcome = false
     var appIPCRuntimeID: UUID!

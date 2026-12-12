@@ -73,6 +73,12 @@ package enum AppPolicies {
         package static let activityTimePublishInterval: Duration = .seconds(10)
     }
 
+    package enum NativeRequests {
+        package static let callbackMaximumWaitSeconds: TimeInterval = 60
+        package static let webSocketWorkerCount = 1
+        package static let connectionTimeoutSeconds: Int64 = 5
+    }
+
     package enum IPC {
         /// Includes the active partial write and every frame waiting behind it.
         package static let maximumQueuedOutputBytes: Int = 4 * 1_048_576

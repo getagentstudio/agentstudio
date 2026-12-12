@@ -47,6 +47,16 @@ For chezmoi or another dotfiles workflow, offer `"$AS_CLI" package snippet PROVI
 
 After a requested install or uninstall, read status again and report the resulting verdict, every remaining problem and any native Codex review still needed. Configuration status does not establish that a running provider has loaded or sent hooks. For syntax, use `"$AS_CLI" package --help`.
 
+## Quiet updates while working
+
+Where installed hooks supply activity in a tracked foreground Claude Code, Codex, or Antigravity session, let hooks own the Agent Line during the turn; a later hook can replace a manually written line. Hook updates and completion clears are best effort, so retained activity text alone does not establish that work is still running. Use `"$AS_CLI" title "Task purpose"` once when the task begins, then update the title only when the task changes. Automatic hook reporting does not depend on loading this skill.
+
+Use one `ask` or `approval` when you need a real answer, and retain its ID/outcome before dependent work. With matching installed hooks and native request support in the running app, supported native questions and approvals also appear in the global Requests control and, when independently associated, in the pane's Messages. The person can answer through the provider's native interface or Agent Studio; the provider decides which answer was accepted. A request without a known pane remains global. Unsupported prompts and unavailable connections stay in the native interface. Do not duplicate a native prompt with another app ask or attention notice. The CLI's `approval` form is a pane message; Requests also contains native requests and app-action approvals/grants.
+
+When asked to send a question or approval through Agent Studio, execute `"$AS_CLI" ask` or `"$AS_CLI" approval` and inspect its actual result. Writing choices in chat or opening the provider's native question tool does not create that CLI request. Load `references/pane-communication.md` for the forms and return the real request outcome; report a refusal rather than claiming the request was sent.
+
+Reserve `notify` for useful milestones or actionable failures. A tool call or ordinary provider turn ending does not need its own notice. An attention notice can appear in the Needs you message group, but has no answer form and changes neither hook-derived work status nor permission. Use `ask` or `approval` for a pending decision.
+
 ## Load the detail for the requested work
 
 The eight pane verbs are `notify`, `ask`, `approval`, `withdraw`, `answers`, `line`, `title` and `pane`. `approval` always waits for an Approve or Deny decision with an optional reason; it uses the same timeout and terminal outcomes as `ask --wait`.

@@ -12,7 +12,10 @@ package enum ClaudeCodeProviderRouter {
         standardInput: @escaping () throws -> Data,
         identifierGenerator: @escaping () -> UUID,
         diagnosticSink: @escaping (String) -> Void = { _ in CLIDiagnostics.record(.providerCommandFailed) },
-        deadline: CallDeadline? = nil
+        deadline: CallDeadline? = nil,
+        standardOutputSink: @escaping (String) -> Void = { _ in },
+        nativeTransport: ProviderNativeRequestTransport? = nil,
+        askDeadline: @escaping (Duration) -> CallDeadline = { CallDeadline(limit: $0) }
     ) -> Int32? {
         ClaudeCodeHookInvocation.handle(
             ClaudeCodeHookInvocationInputs(
@@ -21,7 +24,10 @@ package enum ClaudeCodeProviderRouter {
                 standardInput: standardInput,
                 identifierGenerator: identifierGenerator,
                 diagnosticSink: diagnosticSink,
-                deadline: deadline
+                deadline: deadline,
+                standardOutputSink: standardOutputSink,
+                nativeTransport: nativeTransport,
+                askDeadline: askDeadline
             )
         )
     }

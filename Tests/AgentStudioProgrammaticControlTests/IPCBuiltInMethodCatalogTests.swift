@@ -11,7 +11,7 @@ struct IPCBuiltInMethodCatalogTests {
         let names = catalog.erasedDescriptors.map(\.metadata.name)
 
         #expect(names == expectedStaticMethodNames)
-        #expect(Set(names).count == 64)
+        #expect(Set(names).count == 66)
         #expect(names == names.sorted())
     }
 
@@ -97,12 +97,14 @@ struct IPCBuiltInMethodCatalogTests {
         )
     }
 
-    @Test("The eight pane-context methods declare their exact read and write privileges and service owner")
+    @Test("Pane and native request methods declare their exact privileges, scope and shared service owner")
     func paneContextMethodsDeclareExactOwnership() throws {
         let catalog = try makeCatalog(waitMaximum: 9)
         let descriptors = catalog.erasedDescriptors.map(\.metadata)
             .filter { $0.executionOwner == .paneContextService }
         let expectedPrivileges: [String: [IPCPrivilegeClass]] = [
+            "native.request.ask": [.sessionReportWrite],
+            "native.session.event": [.sessionReportWrite],
             "pane.context.get": [.paneContextRead],
             "pane.line.set": [.paneContextWrite],
             "pane.message.ask": [.paneContextWrite],
@@ -115,10 +117,11 @@ struct IPCBuiltInMethodCatalogTests {
         let actualPrivileges = Dictionary(uniqueKeysWithValues: descriptors.map { ($0.name, $0.requiredPrivileges) })
         #expect(actualPrivileges == expectedPrivileges)
         for descriptor in descriptors {
-            #expect(descriptor.agentEligibility == .ownPane)
+            let native = ["native.request.ask", "native.session.event"].contains(descriptor.name)
+            #expect(descriptor.agentEligibility == (native ? .providerSession : .ownPane))
             #expect(descriptor.exposure == .allChannels)
-            #expect(descriptor.allowedTargetKinds == [.pane])
-            #expect(descriptor.dataScope == .paneContext)
+            #expect(descriptor.allowedTargetKinds == (native ? [] : [.pane]))
+            #expect(descriptor.dataScope == (native ? .sessionReport : .paneContext))
             #expect(descriptor.principalAvailability == .authenticated)
             let mutates = descriptor.name != "pane.context.get"
             #expect(descriptor.isMutating == mutates)
@@ -358,6 +361,8 @@ struct IPCBuiltInMethodCatalogTests {
             "drawer.browse",
             "events.subscribe",
             "events.unsubscribe",
+            "native.request.ask",
+            "native.session.event",
             "pane.close",
             "pane.context.get",
             "pane.current",
@@ -415,6 +420,7 @@ struct IPCBuiltInMethodCatalogTests {
         for name in ownPane { inventory[name] = .some(.ownPane) }
         for name in anyTarget { inventory[name] = .some(.anyTarget) }
         for name in established { inventory[name] = .some(nil) }
+        for name in ["native.request.ask", "native.session.event"] { inventory[name] = .some(.providerSession) }
         return inventory
     }
 
@@ -440,6 +446,8 @@ struct IPCBuiltInMethodCatalogTests {
             "drawer.toggle",
             "events.subscribe",
             "events.unsubscribe",
+            "native.request.ask",
+            "native.session.event",
             "pane.close",
             "pane.focus",
             "pane.line.set",
@@ -488,6 +496,8 @@ struct IPCBuiltInMethodCatalogTests {
             "drawer.toggle",
             "events.subscribe",
             "events.unsubscribe",
+            "native.request.ask",
+            "native.session.event",
             "pane.close",
             "pane.context.get",
             "pane.current",

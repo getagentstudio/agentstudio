@@ -136,14 +136,17 @@ struct AgentStudioAppIPCPaneContextAdmissionTests {
             })
     }
 
-    @Test("The eight methods declare the real owner, rights, correlation and execution mode")
+    @Test("The ten methods declare the real owner, rights, correlation and execution mode")
     func productionMetadataIsComplete() throws {
         let fixture = BuiltInMethodRegistrationsFixture()
         let methods = try fixture.catalog.erasedDescriptors.map(\.metadata)
             .filter { $0.executionOwner == .paneContextService }
-        #expect(Set(methods.map(\.name)) == Set(paneContextMethodNames))
+        #expect(methods.count == 10)
+        #expect(Set(methods.map(\.name)) == Set(paneContextMethodNames + paneContextNativeRequestMethodNames))
         let registrations = try fixture.registrations()
-        for method in methods {
+        let paneMethods = methods.filter { paneContextMethodNames.contains($0.name) }
+        #expect(Set(paneMethods.map(\.name)) == Set(paneContextMethodNames))
+        for method in paneMethods {
             #expect(method.executionOwner == .paneContextService)
             #expect(method.exposure == .allChannels)
             #expect(method.agentEligibility == .ownPane)
@@ -156,6 +159,23 @@ struct AgentStudioAppIPCPaneContextAdmissionTests {
             #expect(method.correlationPolicy == (mutates ? .required : .notAccepted))
             let registration = try #require(registrations.first { $0.descriptor.metadata.name == method.name })
             #expect(registration.execution == (method.name == "pane.message.ask" ? .waitsBesideReader : .inline))
+        }
+        // The native pair shares the owner but addresses the app through the
+        // caller's provider session claim, never a pane handle.
+        let nativeMethods = methods.filter { paneContextNativeRequestMethodNames.contains($0.name) }
+        #expect(Set(nativeMethods.map(\.name)) == Set(paneContextNativeRequestMethodNames))
+        for method in nativeMethods {
+            #expect(method.executionOwner == .paneContextService)
+            #expect(method.exposure == .allChannels)
+            #expect(method.agentEligibility == .providerSession)
+            #expect(method.allowedTargetKinds.isEmpty)
+            #expect(method.dataScope == .sessionReport)
+            #expect(method.principalAvailability == .authenticated)
+            #expect(method.isMutating)
+            #expect(method.requiredPrivileges == [.sessionReportWrite])
+            #expect(method.correlationPolicy == .required)
+            let registration = try #require(registrations.first { $0.descriptor.metadata.name == method.name })
+            #expect(registration.execution == (method.name == "native.request.ask" ? .waitsBesideReader : .inline))
         }
         #expect(
             try JSONDecoder().decode(
@@ -239,8 +259,10 @@ struct AgentStudioAppIPCPaneContextAdmissionTests {
                     try await loginWithoutBlockingMainActor(
                         connection: connection, token: token, requestId: 1, reader: &reader)
                     let catalog = try BuiltInMethodRegistrationsFixture().catalog
+                    // Native request methods share the owner but address the app,
+                    // not a pane handle; their own suite covers them.
                     let methods = catalog.erasedDescriptors.map(\.metadata)
-                        .filter { $0.executionOwner == .paneContextService }
+                        .filter { $0.executionOwner == .paneContextService && $0.agentEligibility == .ownPane }
                     #expect(methods.count == 8)
                     for (index, method) in methods.enumerated() {
                         #expect(method.documentedErrors.contains { $0.reason == "notOwnPane" })
@@ -318,6 +340,8 @@ let paneContextMethodNames = [
     "pane.message.send", "pane.message.ask", "pane.message.withdraw", "pane.message.changes", "pane.line.set",
     "pane.title.set", "pane.writer.claimEpoch", "pane.context.get",
 ]
+
+private let paneContextNativeRequestMethodNames = ["native.session.event", "native.request.ask"]
 
 private final class PaneContextScopeLookupWitness: AppIPCOwnPaneScopePort, Sendable {
     private let count = Mutex(0)

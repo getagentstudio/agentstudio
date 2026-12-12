@@ -1,3 +1,4 @@
+import AgentStudioSharedComponents
 import Foundation
 
 package enum SidebarApprovalScope: Equatable, Sendable {
@@ -123,14 +124,16 @@ package struct SidebarApprovalAttentionSnapshot: Equatable, Sendable {
     package let pendingApprovals: [SidebarPendingApprovalPresentation]
     package let activeGrants: [SidebarActiveGrantPresentation]
     package let recentNotices: [SidebarActionNotice]
+    package let nativeRequests: [NativeRequestRowModel]
 
     package init(
         pendingApprovals: [SidebarPendingApprovalPresentation], activeGrants: [SidebarActiveGrantPresentation],
-        recentNotices: [SidebarActionNotice]
+        recentNotices: [SidebarActionNotice], nativeRequests: [NativeRequestRowModel] = []
     ) {
         self.pendingApprovals = pendingApprovals
         self.activeGrants = activeGrants
         self.recentNotices = recentNotices
+        self.nativeRequests = nativeRequests
     }
 
     package static let empty = Self(pendingApprovals: [], activeGrants: [], recentNotices: [])

@@ -15,6 +15,37 @@ struct PaneCLICommandRunner: Sendable {
 
     private var writeHandle: String { explicitPaneId?.uuidString ?? "self" }
 
+    /// Hooks reserve once before lifecycle I/O and never use the interactive pane-writer fallback.
+    func prepareSessionLine(_ line: IPCPaneAgentLineInput?, writer: IPCPaneWriterClaim) throws -> PreparedPaneCLIWrite {
+        guard global.configuration.authToken != nil,
+            let store = openStore(allowOrderingDiscovery: true)
+        else { throw PaneCLICommandFailure.orderingStoreUnavailable }
+        do {
+            let key = try stateKey(.lineWriteNumber, writer: writer)
+            guard let reservation = try store.reserveWrites([key]).first else {
+                throw PaneCLICommandFailure.orderingStoreUnavailable
+            }
+            let inputs = IPCBuiltInMethodCatalogInputs(
+                examples: .init(illustrativeIdentifier: props.identifierGenerator()))
+            let descriptors = try IPCCompiledInvocationResolver().resolve(
+                arguments: ["line"], authenticationMethod: global.configuration.authenticationMethod, inputs: inputs)
+            let request = PaneOrderedWriteRequest(
+                intent: .line(line), attribution: .init(writer: writer, paneClaim: nil, tokenOutcome: nil),
+                stream: .line, key: key, reservation: reservation, correlationID: props.identifierGenerator())
+            return PreparedPaneCLIWrite(
+                perform: {
+                    guard deadline.remainingBudget > .zero else { return }
+                    let client = AgentStudioIPCClient(
+                        configuration: global.configuration, descriptors: descriptors, deadline: deadline)
+                    try orderedWrite(request, store: store, descriptors: descriptors, client: client)
+                },
+                finish: { try? store.close() })
+        } catch {
+            try? store.close()
+            throw error
+        }
+    }
+
     func run(_ intent: PaneCLIIntent) throws {
         do {
             try runCommand(intent)
@@ -429,6 +460,11 @@ struct PaneCLICommandRunner: Sendable {
         guard let text = String(data: bytes, encoding: .utf8) else { throw PaneCLIIntent.invalid() }
         props.standardOutputSink(text)
     }
+}
+
+package struct PreparedPaneCLIWrite {
+    let perform: () throws -> Void
+    let finish: () -> Void
 }
 
 private struct PaneCLIApprovalAnswer: Encodable {

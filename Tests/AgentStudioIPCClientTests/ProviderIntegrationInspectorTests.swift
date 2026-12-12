@@ -151,7 +151,7 @@ struct ProviderIntegrationInspectorTests {
         try Data("99\n".utf8).write(to: fixture.layout.versionURL)
         let status = fixture.inspect()
         #expect(status.verdict == .current)
-        #expect(status.notes == [.installedByNewerAgentStudio(installed: 99, expected: 1)])
+        #expect(status.notes == [.installedByNewerAgentStudio(installed: 99, expected: 2)])
         #expect(try ProviderIntegrationStatusRenderer.json([status]).contains("installedByNewerAgentStudio"))
         #expect(ProviderIntegrationStatusRenderer.human([status]).contains("installed by a newer Agent Studio"))
     }

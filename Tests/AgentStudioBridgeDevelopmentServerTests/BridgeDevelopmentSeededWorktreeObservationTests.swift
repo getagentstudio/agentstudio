@@ -9,6 +9,36 @@ import Testing
 
 @Suite("Bridge development seeded worktree observation", .serialized)
 struct BridgeDevelopmentSeededWorktreeObservationTests {
+    @Test("the observation oracle accepts a coalesced target but never an unrelated batch", arguments: [true, false])
+    func fileOracleRequiresTargetInBatch(includesTarget: Bool) async throws {
+        let probe = BridgeDevelopmentObservationProbe()
+        let source = BridgeDevelopmentObservationFixture.makeSource(root: URL(fileURLWithPath: "/tmp/oracle-fixture"))
+        let paths =
+            includesTarget
+            ? [".", ".git/config", "tracked.txt", "tracked.txt.sb-fixture"] : ["unrelated.txt"]
+        await probe.record(
+            .filesChanged(
+                FileChangeset(
+                    worktreeId: source.worktreeID, repoId: source.repoID,
+                    rootPath: source.worktreeRoot, paths: paths, timestamp: .now, batchSeq: 1)))
+        // Source completion is a failure exit if the oracle discards its only matching batch.
+        probe.facts.receive(.ended)
+        do {
+            if includesTarget {
+                let observed = try await probe.nextFiles(containing: ["tracked.txt"])
+                #expect(observed.paths == paths)
+            } else {
+                await #expect(throws: (any Error).self) {
+                    _ = try await probe.nextFiles(containing: ["tracked.txt"])
+                }
+            }
+            try await probe.finish()
+        } catch {
+            try? await probe.finish()
+            throw error
+        }
+    }
+
     @Test("registration failure prevents readiness and leaves no registered worktree")
     func registrationFailurePreventsReadiness() async throws {
         // Arrange
@@ -52,7 +82,7 @@ struct BridgeDevelopmentSeededWorktreeObservationTests {
                     paths: [fixture.source.worktreeRoot.appending(path: "Sources/App.swift").path]
                 )
             )
-            let changeset = try await fixture.probe.nextFiles(paths: ["Sources/App.swift"])
+            let changeset = try await fixture.probe.nextFiles(containing: ["Sources/App.swift"])
             let status = try await fixture.probe.nextStatus(branch: "feature/refreshed-observation-proof")
 
             // Assert
@@ -188,11 +218,14 @@ struct BridgeDevelopmentSeededWorktreeObservationTests {
 
             // Act
             try "initial\nupdated\n".write(to: trackedFile, atomically: false, encoding: .utf8)
-            let changeset = try await probe.nextFiles(paths: ["tracked.txt"])
+            let changeset = try await probe.nextFiles(containing: ["tracked.txt"])
             let status = try await probe.nextStatus()
 
             // Assert
-            #expect(changeset.paths == ["tracked.txt"])
+            #expect(changeset.repoId == source.repoID)
+            #expect(changeset.worktreeId == source.worktreeID)
+            #expect(changeset.rootPath == source.worktreeRoot)
+            #expect(changeset.paths.contains("tracked.txt"))
             #expect(status.summary.changed == 1)
             await observation.shutdown()
             #expect(await bus.subscriberCount == 0)
@@ -258,8 +291,11 @@ struct BridgeDevelopmentSeededWorktreeObservationTests {
 
             // Act deletion as the only post-start filesystem mutation.
             try FileManager.default.removeItem(at: trackedFile)
-            let deletionChangeset = try await probe.nextFiles(paths: ["tracked.txt"])
-            #expect(deletionChangeset.paths == ["tracked.txt"])
+            let deletionChangeset = try await probe.nextFiles(containing: ["tracked.txt"])
+            #expect(deletionChangeset.repoId == source.repoID)
+            #expect(deletionChangeset.worktreeId == source.worktreeID)
+            #expect(deletionChangeset.rootPath == source.worktreeRoot)
+            #expect(deletionChangeset.paths.contains("tracked.txt"))
             let deletedPublication = try await lifecycle.requireCommittedDeletion(
                 path: "tracked.txt", after: deletionOpening, baseline: baselinePublication)
 

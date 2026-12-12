@@ -42,14 +42,20 @@ package enum ProcessChainObservation: Equatable, Sendable {
 }
 
 package protocol ProcessChainReading: Sendable {
+    func nativeProviderOrigin(peer: ProcessChainPeer?, provider: String) -> NativeProviderProcessOrigin?
     func observe(peer: ProcessChainPeer?, provider: String) -> ProcessChainObservation
-    func codexOrigin(peer: ProcessChainPeer?) -> CodexIPCProcessOrigin
+    func codexOrigin(peer: ProcessChainPeer?, terminalLeader: ZmxProcessIncarnation?) -> CodexIPCProcessOrigin
     func codexRemoteClients(in leader: ZmxProcessIncarnation) -> [CodexRemoteClient]
     func codexRemoteClientsObservation(in leader: ZmxProcessIncarnation) -> CodexRemoteClientsObservation
 }
 
 extension ProcessChainReading {
-    package func codexOrigin(peer _: ProcessChainPeer?) -> CodexIPCProcessOrigin { .ordinary }
+    package func nativeProviderOrigin(peer _: ProcessChainPeer?, provider _: String) -> NativeProviderProcessOrigin? {
+        nil
+    }
+    package func codexOrigin(peer _: ProcessChainPeer?, terminalLeader _: ZmxProcessIncarnation?)
+        -> CodexIPCProcessOrigin
+    { .ordinary }
     package func codexRemoteClients(in _: ZmxProcessIncarnation) -> [CodexRemoteClient] { [] }
     package func codexRemoteClientsObservation(in leader: ZmxProcessIncarnation) -> CodexRemoteClientsObservation {
         .clients(codexRemoteClients(in: leader))
@@ -83,15 +89,22 @@ extension ProcessChainFactsReading {
 package struct DarwinProcessChainReader: ProcessChainReading {
     private let facts: any ProcessChainFactsReading
     private let readLimit: Int
+    private let codexArguments: @Sendable (ProcessChainProcessFacts) -> [String]?
 
     package init() {
-        facts = DarwinProcessChainFactsReader()
+        let systemFacts = DarwinProcessChainFactsReader()
+        facts = systemFacts
         readLimit = AppPolicies.Sessions.mainEligibilityReadLimit
+        codexArguments = { DarwinCodexRemoteClientReader(facts: systemFacts).arguments(of: $0) }
     }
 
-    package init(facts: any ProcessChainFactsReading, readLimit: Int) {
+    package init(
+        facts: any ProcessChainFactsReading, readLimit: Int,
+        codexArguments: (@Sendable (ProcessChainProcessFacts) -> [String]?)? = nil
+    ) {
         self.facts = facts
         self.readLimit = readLimit
+        self.codexArguments = codexArguments ?? { DarwinCodexRemoteClientReader(facts: facts).arguments(of: $0) }
     }
 
     package func observe(peer: ProcessChainPeer?, provider: String) -> ProcessChainObservation {
@@ -104,11 +117,17 @@ package struct DarwinProcessChainReader: ProcessChainReading {
         }
     }
 
-    package func codexOrigin(peer: ProcessChainPeer?) -> CodexIPCProcessOrigin {
+    package func nativeProviderOrigin(peer: ProcessChainPeer?, provider: String) -> NativeProviderProcessOrigin? {
+        guard let peer else { return nil }
+        var walk = ProcessChainWalk(facts: facts, remainingReads: readLimit)
+        return try? walk.nativeProviderOrigin(peer: peer, provider: provider, arguments: codexArguments)
+    }
+
+    package func codexOrigin(peer: ProcessChainPeer?, terminalLeader: ZmxProcessIncarnation?) -> CodexIPCProcessOrigin {
         guard let peer else { return .unavailable }
         var walk = ProcessChainWalk(facts: facts, remainingReads: AppPolicies.Sessions.remoteProcessReadLimit)
-        let clients = DarwinCodexRemoteClientReader(facts: facts)
-        return (try? walk.codexOrigin(peer: peer, arguments: clients.arguments(of:))) ?? .unavailable
+        return (try? walk.codexOrigin(peer: peer, terminalLeader: terminalLeader, arguments: codexArguments))
+            ?? .unavailable
     }
 
     package func codexRemoteClients(in leader: ZmxProcessIncarnation) -> [CodexRemoteClient] {
@@ -128,6 +147,39 @@ private struct ProcessChainWalk {
 
     let facts: any ProcessChainFactsReading
     var remainingReads: Int
+
+    mutating func nativeProviderOrigin(
+        peer: ProcessChainPeer, provider: String, arguments: (ProcessChainProcessFacts) -> [String]?
+    ) throws(ChainUnknownReason) -> NativeProviderProcessOrigin {
+        let names: Set<String>
+        switch provider {
+        case "claude-code": names = ["claude"]
+        case "codex": names = ["codex"]
+        case "agy": names = ["agy", "antigravity"]
+        default: throw .unsupportedProvider
+        }
+        try requirePeerVersion(peer)
+        var native = try parent(of: peer.pid, expected: nil)
+        if Self.hookScriptShellExecutableNames.contains(native.executableName) {
+            native = try parent(of: native.incarnation.pid, expected: native)
+        }
+        guard let name = facts.executableName(of: native), names.contains(name) else { throw .unrecognizedChain }
+        let endpoint: String?
+        if provider == "codex", let argv = arguments(native) {
+            let invocation = CodexProcessInvocation(argv)
+            endpoint =
+                invocation.isAppServer
+                ? invocation.listenEndpoint.flatMap {
+                    CodexRemoteClient.normalizeEndpoint(
+                        $0, processDirectory: DarwinCodexRemoteClientReader.directory(of: native.incarnation.pid))
+                } : nil
+        } else {
+            endpoint = nil
+        }
+        guard try readProcess(native.incarnation.pid) == native else { throw .incarnationChanged }
+        try requirePeerVersion(peer)
+        return .init(process: native.incarnation, endpoint: endpoint)
+    }
 
     mutating func observe(peer: ProcessChainPeer, provider: String) throws(ChainUnknownReason)
         -> ProcessChainObservation
@@ -166,20 +218,32 @@ private struct ProcessChainWalk {
     }
 
     mutating func codexOrigin(
-        peer: ProcessChainPeer, arguments: (ProcessChainProcessFacts) -> [String]?
+        peer: ProcessChainPeer, terminalLeader: ZmxProcessIncarnation?,
+        arguments: (ProcessChainProcessFacts) -> [String]?
     ) throws(ChainUnknownReason) -> CodexIPCProcessOrigin {
         try requirePeerVersion(peer)
         var ancestor = try readProcess(peer.pid)
-        while ancestor.parentPID > 1 {
+        while true {
+            if let terminalLeader, ancestor.incarnation == terminalLeader {
+                // The owning terminal is a positive boundary; unreadable ancestors above it are irrelevant.
+                guard try readProcess(ancestor.incarnation.pid) == ancestor else { throw .incarnationChanged }
+                try requirePeerVersion(peer)
+                return .ordinary
+            }
+            guard ancestor.parentPID > 1 else {
+                try requirePeerVersion(peer)
+                return terminalLeader == nil ? .ordinary : .unavailable
+            }
             ancestor = try parent(of: ancestor.incarnation.pid, expected: ancestor)
             guard DarwinCodexRemoteClientReader.isCodexName(ancestor.executableName) else { continue }
             guard let argv = arguments(ancestor) else { return .unavailable }
             let invocation = CodexProcessInvocation(argv)
             if invocation.isAppServer {
                 try requirePeerVersion(peer)
-                let serverDirectory = DarwinCodexRemoteClientReader.directory(of: ancestor.incarnation.pid)
                 let endpoint = invocation.listenEndpoint.flatMap {
-                    CodexRemoteClient.normalizeEndpoint($0, processDirectory: serverDirectory)
+                    CodexRemoteClient.normalizeEndpoint($0)
+                        ?? CodexRemoteClient.normalizeEndpoint(
+                            $0, processDirectory: DarwinCodexRemoteClientReader.directory(of: ancestor.incarnation.pid))
                 }
                 return .sharedAppServer(endpoint: endpoint)
             }
@@ -187,8 +251,6 @@ private struct ProcessChainWalk {
             try requirePeerVersion(peer)
             return .ordinary
         }
-        try requirePeerVersion(peer)
-        return .ordinary
     }
 
     mutating func parent(of pid: Int32, expected: ProcessChainProcessFacts?) throws(ChainUnknownReason)

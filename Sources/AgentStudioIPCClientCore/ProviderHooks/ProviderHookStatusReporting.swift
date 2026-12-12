@@ -26,13 +26,33 @@ struct ProviderHookStatusReporting {
         return .init(paneId: pane, workspaceId: workspace)
     }
 
-    func event(_ params: IPCSessionEventParams, reportedAt: Date) {
-        submit(
+    func event(_ params: IPCSessionEventParams, reportedAt: Date, lineAllowed: Bool = true) {
+        let prepared: PreparedPaneCLIWrite?
+        do {
+            prepared =
+                lineAllowed
+                ? try delivery.prepareAgentLine?(
+                    .init(
+                        params: params, environment: environment, configuration: configuration,
+                        deadline: deadline, reportedAt: reportedAt)) : nil
+        } catch {
+            diagnosticSink(Self.reason(for: error, deadline: deadline).rawValue)
+            prepared = nil
+        }
+        defer { prepared?.finish() }
+        let authenticated = submit(
             report: .hook(
                 event: params.event, provider: params.provider, providerSessionId: params.event.conversationId),
             correlationID: params.correlationId,
             lifecycle: ProviderLifecycleOutboxWriter.permits(params) ? (params, reportedAt) : nil,
             authenticated: { try delivery.deliver(params, configuration, deadline) })
+        guard authenticated, deadline.remainingBudget > .zero else { return }
+        do { try prepared?.perform() } catch let failure as PaneCLICommandFailure {
+            if case .stale = failure { return }
+            diagnosticSink(IPCAgentConnectionRefusalReason.orderingStoreUnavailable.rawValue)
+        } catch {
+            diagnosticSink(Self.reason(for: error, deadline: deadline).rawValue)
+        }
     }
 
     func refusal(_ params: IPCSessionRefusalParams) {
@@ -43,25 +63,26 @@ struct ProviderHookStatusReporting {
             authenticated: { try delivery.recordRefusal(params, configuration, deadline) })
     }
 
+    @discardableResult
     private func submit(
         report: IPCSessionStatusReport, correlationID: UUID, lifecycle: (IPCSessionEventParams, Date)? = nil,
         authenticated: () throws -> Void
-    ) {
+    ) -> Bool {
         guard deadline.remainingBudget > .zero else {
             diagnosticSink(IPCAgentConnectionRefusalReason.deadlineExceeded.rawValue)
-            return
+            return false
         }
         let tokenOutcome: IPCSessionTokenOutcome
         if configuration.authToken != nil {
             do {
                 try authenticated()
-                return
+                return true
             } catch let failure as IPCDescriptorClientFailure where failure.disposition == .authenticationRejected {
                 tokenOutcome = .rejected
             } catch {
                 queueIfNeverReached(error, lifecycle: lifecycle)
                 diagnosticSink(Self.reason(for: error, deadline: deadline).rawValue)
-                return
+                return false
             }
         } else {
             tokenOutcome = .absent
@@ -69,11 +90,11 @@ struct ProviderHookStatusReporting {
         diagnosticSink(IPCAgentConnectionRefusalReason.credentialNotRecognized.rawValue)
         guard deadline.remainingBudget > .zero else {
             diagnosticSink(IPCAgentConnectionRefusalReason.deadlineExceeded.rawValue)
-            return
+            return false
         }
         guard let claim = Self.paneClaim(environment: environment) else {
             diagnosticSink(IPCAgentConnectionRefusalReason.paneNotFound.rawValue)
-            return
+            return false
         }
         do {
             try delivery.reportStatus(
@@ -83,6 +104,7 @@ struct ProviderHookStatusReporting {
             queueIfNeverReached(error, lifecycle: lifecycle)
             diagnosticSink(Self.reason(for: error, deadline: deadline).rawValue)
         }
+        return false
     }
 
     private func queueIfNeverReached(_ error: any Error, lifecycle: (IPCSessionEventParams, Date)?) {

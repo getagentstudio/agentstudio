@@ -205,6 +205,8 @@ func withS5PaneCLIContext<Output: Sendable>(
     dropFirstClaimReply: Bool = false, orderedWriteProof: S5OrderedWriteProof? = nil,
     heldReply: (id: JSONRPCIdentifier, step: HeldStep<Data>)? = nil, heldRead: HeldStep<Void>? = nil,
     changesPageSize: Int? = nil, bindSession: Bool = true,
+    heldReplyFilter: @escaping @Sendable (JSONRPCResponseMessage) -> Bool = { _ in true },
+    provider: String = "claude-code",
     _ body: (S5PaneCLIContext) async throws -> Output
 ) async throws -> Output {
     let executableURL = try cliExecutableURL()
@@ -212,7 +214,7 @@ func withS5PaneCLIContext<Output: Sendable>(
     let output = try await withPaneContextIPCDomain { domain in
         let writer: IPCPaneWriterClaim
         if bindSession {
-            writer = try await domain.bind()
+            writer = try await domain.bind(provider: provider)
         } else {
             writer = IPCPaneWriterClaim(provider: "claude-code", conversationId: "unbound")
         }
@@ -246,7 +248,8 @@ func withS5PaneCLIContext<Output: Sendable>(
                                 if let hold = port.takeRejectedLoginHold(bytes) { try hold.arriveBlocking(bytes) }
                                 if let heldReply,
                                     let text = String(data: bytes, encoding: .utf8),
-                                    let reply = try? JSONRPCCodec.decodeResponse(text), reply.id == heldReply.id
+                                    let reply = try? JSONRPCCodec.decodeResponse(text), reply.id == heldReply.id,
+                                    heldReplyFilter(reply)
                                 {
                                     try heldReply.step.arriveBlocking(bytes)
                                 }
@@ -268,17 +271,25 @@ func withS5PaneCLIContext<Output: Sendable>(
                 try fixture.server.start()
                 let token = try fixture.issueTestCredential(
                     for: .pane(paneId: domain.paneId, credentialRecordId: UUIDv7.generate(), status: .registered))
+                var environment = [
+                    "AGENTSTUDIO_IPC_SOCKET": fixture.paths.socketURL.path,
+                    "AGENTSTUDIO_PANE_TOKEN": token.rawValue,
+                    "AGENTSTUDIO_WORKSPACE_ID": claimWorkspaceID.uuidString,
+                    "AGENTSTUDIO_PANE_ID": domain.paneId.uuidString,
+                    "AGENTSTUDIO_CLI": executableURL.path,
+                ]
+                let identityVariable =
+                    switch provider {
+                    case "codex": "CODEX_THREAD_ID"
+                    case "agy": "ANTIGRAVITY_CONVERSATION_ID"
+                    default: "CLAUDE_CODE_SESSION_ID"
+                    }
+                environment[identityVariable] = writer.conversationId
                 return try await body(
                     S5PaneCLIContext(
                         domain: domain, fixture: fixture, port: port, clients: clients, executableURL: executableURL,
-                        environment: [
-                            "AGENTSTUDIO_IPC_SOCKET": fixture.paths.socketURL.path,
-                            "AGENTSTUDIO_PANE_TOKEN": token.rawValue,
-                            "AGENTSTUDIO_WORKSPACE_ID": claimWorkspaceID.uuidString,
-                            "AGENTSTUDIO_PANE_ID": domain.paneId.uuidString,
-                            "AGENTSTUDIO_CLI": executableURL.path,
-                            "CLAUDE_CODE_SESSION_ID": writer.conversationId,
-                        ], storeURL: domain.rootURL.appending(path: "cli.sqlite"), writer: writer))
+                        environment: environment,
+                        storeURL: domain.rootURL.appending(path: "cli.sqlite"), writer: writer))
             })
     }
     if let proof = orderedWriteProof { proof.facts.sink(proof.scope, .fixtureClosed) }

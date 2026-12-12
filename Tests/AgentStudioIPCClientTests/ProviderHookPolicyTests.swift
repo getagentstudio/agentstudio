@@ -9,7 +9,7 @@ struct ProviderHookPolicyTests {
     func codexLimitsFitInstalledEntries() throws {
         let layout = ProviderIntegrationLayout(provider: .codex, home: URL(fileURLWithPath: "/scratch/codex"))
         let entries = ProviderExpectedEntries.entries(layout: layout)
-        #expect(entries.count == 9)
+        #expect(entries.count == 10)
         for entry in entries {
             let event = try #require(CodexHookEventName(rawValue: entry.event))
             guard case .command(let handler)? = entry.group.handlers.first else {

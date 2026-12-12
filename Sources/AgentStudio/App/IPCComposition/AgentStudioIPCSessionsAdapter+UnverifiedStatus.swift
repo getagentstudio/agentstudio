@@ -14,7 +14,7 @@ extension AgentStudioIPCSessionsAdapter {
     ) async throws -> IPCSessionEventResult {
         if case .hook(_, let provider, _) = params.report,
             provider.identifier == "codex", let codexRemoteAttribution,
-            codexRemoteAttribution.origin(of: peerProcess) != .ordinary
+            await codexRemoteAttribution.origin(of: peerProcess, credentialPaneId: paneId) != .ordinary
         {
             try revalidateClaim()
             return .init(paneId: paneId, disposition: .ignored, correlationId: params.correlationId)

@@ -1,5 +1,6 @@
 import AgentStudioCore
 import AgentStudioInfrastructure
+import AgentStudioSharedComponents
 import Foundation
 
 struct PaneContextPopoverConsumerHandle: Sendable {
@@ -132,6 +133,11 @@ final class PaneContextPopoverHostBindings {
             await joinServiceReplacement(for: handle)
         }
         return await owner.performPerson(intent, for: handle.key, opening: handle.opening.epoch)
+    }
+
+    func submitNativeRequest(id: UUID, draft: AgentStudioSharedComponents.AskFormDraft) async {
+        guard !stopped, let adapter = serviceProvider() else { return }
+        await adapter.submitNativeRequest(id: id, draft: draft)
     }
 
     func loadPage(

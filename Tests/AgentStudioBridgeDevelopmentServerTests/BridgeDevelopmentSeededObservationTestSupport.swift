@@ -175,11 +175,17 @@ actor BridgeDevelopmentObservationProbe {
         facts.append(scope: .admission, fact: .terminal(terminal))
     }
 
-    nonisolated func nextFiles(paths: [String]) async throws -> FileChangeset {
+    nonisolated func nextFiles(containing paths: [String]) async throws -> FileChangeset {
+        var previousPaths: [String]?
         while true {
             let fact = try await facts.expectNext(
-                in: .files, where: { _ in true }, "filesystem invalidation for \(paths)")
-            if case .filesChanged(let changeset) = fact, changeset.paths == paths { return changeset }
+                in: .files, where: { _ in true },
+                "filesystem invalidation for \(paths); previous batch: \(previousPaths.map(String.init(describing:)) ?? "none")"
+            )
+            if case .filesChanged(let changeset) = fact {
+                if Set(paths).isSubset(of: changeset.paths) { return changeset }
+                previousPaths = changeset.paths
+            }
         }
     }
 

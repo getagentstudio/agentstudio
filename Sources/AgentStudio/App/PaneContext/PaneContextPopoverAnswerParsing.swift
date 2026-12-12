@@ -23,6 +23,10 @@ enum PaneContextPopoverAnswerParsing {
     ) async -> PaneContextPopoverParsedAnswer {
         guard let message = message(messageId, source: source, snapshot: snapshot) else { return .failure(.notFound) }
         guard case .ask(_, let form, _, _) = message.shape else { return .failure(.invalidAnswer(.formMismatch)) }
+        return answer(form: form, draft: draft)
+    }
+
+    nonisolated static func answer(form: AskForm, draft: AskFormDraft) -> PaneContextPopoverParsedAnswer {
         switch form {
         case .approval:
             guard let decision = draft.approvalDecision else { return .failure(.invalidAnswer(.formMismatch)) }

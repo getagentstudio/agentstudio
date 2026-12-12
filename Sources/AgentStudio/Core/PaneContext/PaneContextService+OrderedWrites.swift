@@ -68,10 +68,13 @@ extension PaneContextService {
             let now = wallNow
             let result: PaneOrderedWriteResult = try await sqliteAccess.write { database in
                 guard try admission(request.paneId, database) else { return .refused(.paneGone) }
-                if case .session(_, _, let generation) = request.writer,
-                    try binding(request.paneId, database) != generation
-                {
-                    return .stale(.writerReplaced)
+                if case .session(_, _, let generation) = request.writer {
+                    let activeGeneration = try binding(request.paneId, database)
+                    if activeGeneration != generation {
+                        guard request.line == nil, activeGeneration == nil,
+                            try PaneContextStorage.line(database, paneId: request.paneId)?.writer == request.writer
+                        else { return .stale(.writerReplaced) }
+                    }
                 }
                 if let stale = try PaneContextStorage.admitWrite(
                     request.writeNumber, paneId: request.paneId, writer: request.writer, stream: .line,

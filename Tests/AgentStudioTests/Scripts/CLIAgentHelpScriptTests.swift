@@ -16,12 +16,15 @@ struct CLIAgentHelpScriptTests {
         #expect(output.process.standardError.isEmpty)
         #expect(output.connections == 0)
         let text = try #require(String(data: output.process.standardOutput, encoding: .utf8))
+        let lines = text.split(separator: "\n")
+        let eligibilitySuffixes = [
+            "[agent: own pane]", "[agent: any target]", "[agent: not yet allowed]", "[agent: own provider session]",
+        ]
         for entry in IPCBuiltInMethodIndex().entries {
-            let line = try #require(text.split(separator: "\n").first { $0.contains("\(entry.name) — ") })
+            // The exact listing prefix keeps session.event from selecting native.session.event.
+            let line = try #require(lines.first { $0.hasPrefix("  \(entry.name) — ") })
             #expect(line.contains(entry.summary))
-            #expect(
-                ["[agent: own pane]", "[agent: any target]", "[agent: not yet allowed]"].contains { line.hasSuffix($0) }
-            )
+            #expect(eligibilitySuffixes.contains { line.hasSuffix($0) })
         }
         #expect(!text.contains("Discovery: agentstudio system.capabilities"))
         #expect(text.contains("Method help: agentstudio <method> --help"))

@@ -20,6 +20,8 @@ struct AgentApprovalToolbarActions {
         IPCActionTimedGrantPolicy.defaultWindow
     }
     var savePreferredGrantWindow: @MainActor (IPCActionTimedGrantPolicy.WindowOption) -> Void = { _ in }
+    var submitNativeRequest: @MainActor (UUID, AskFormDraft) -> Void = { _, _ in }
+    var goToNativeRequestPane: @MainActor (UUID, UUID) -> Void = { _, _ in }
 }
 
 struct AgentApprovalToolbarControl: View {
@@ -37,6 +39,7 @@ struct AgentApprovalToolbarControl: View {
     @State private var selectedItem: ApprovalsPopoverModel.Selection?
     @State private var isDetailDismissed = false
     @State private var drafts: [UUID: Draft] = [:]
+    @State private var nativeDrafts: [UUID: AskFormDraft] = [:]
     @State private var preferredGrantWindow: IPCActionTimedGrantPolicy.WindowOption =
         IPCActionTimedGrantPolicy.defaultWindow
     @State private var anchor = PaneContextPopoverAnchor.Reference()
@@ -109,6 +112,7 @@ struct AgentApprovalToolbarControl: View {
                     selectedItem = nil
                     isDetailDismissed = false
                     drafts.removeAll()
+                    nativeDrafts.removeAll()
                     labels = .empty
                 }
             }
@@ -167,7 +171,7 @@ struct AgentApprovalToolbarControl: View {
     }
 
     static func toolbarFlagTone(for model: ApprovalsPopoverModel) -> ToolbarFlagTone {
-        if !model.requests.isEmpty { return .pending }
+        if !model.requests.isEmpty || !model.nativeRequests.isEmpty { return .pending }
         if !model.grants.isEmpty { return .activeGrant }
         return model.hasContent ? .neutral : .disabled
     }
@@ -266,7 +270,7 @@ struct AgentApprovalToolbarControl: View {
                 scrollTarget: activeSelection.map(AnyHashable.init)
             ) {
                 HStack(spacing: AppStyles.General.Spacing.standard) {
-                    Text("Approvals")
+                    Text(Self.toolbarControl.label)
                         .font(.system(size: AppStyles.General.Typography.textBase, weight: .semibold))
                     if model.badge != nil {
                         Text(model.count, format: .number)
@@ -275,6 +279,32 @@ struct AgentApprovalToolbarControl: View {
                     }
                 }
             } content: {
+                if !model.nativeRequests.isEmpty {
+                    section(
+                        PaneContextPopoverControlProjection.control(
+                            .showPaneMessageKind(.needsYou), identifier: "native-requests.heading"
+                        ).label,
+                        count: model.nativeRequests.count, identifier: "native-requests.pending"
+                    ) {
+                        ForEach(model.nativeRequests) { request in
+                            NativeRequestFormSection(
+                                request: request,
+                                draft: Binding(
+                                    get: { nativeDrafts[request.id] ?? AskFormDraft() },
+                                    set: { nativeDrafts[request.id] = $0 }),
+                                onSubmit: { actions.submitNativeRequest(request.id, $0) })
+                            if let pane = request.paneId, actions.paneExists(pane) {
+                                PaneContextActionButton(
+                                    AgentApprovalControl.toPane.presentation, role: .utility(octiconLoader),
+                                    scope: request.id.uuidString
+                                ) {
+                                    actions.goToNativeRequestPane(request.id, pane)
+                                    isPopoverPresented = false
+                                }
+                            }
+                        }
+                    }
+                }
                 if !model.requests.isEmpty {
                     section("Pending", count: model.requests.count, identifier: "agent-approvals.pending") {
                         ForEach(model.requests) {
@@ -509,7 +539,9 @@ struct AgentApprovalToolbarControl: View {
                         AgentApprovalControl.dismissAllNotices.presentation, role: .utility(octiconLoader)
                     ) {
                         actions.dismissAllNotices()
-                        if model.requests.isEmpty && model.grants.isEmpty { isPopoverPresented = false }
+                        if model.requests.isEmpty && model.grants.isEmpty && model.nativeRequests.isEmpty {
+                            isPopoverPresented = false
+                        }
                     }
                 }
                 Spacer(minLength: 0)

@@ -306,7 +306,10 @@ struct CodexPackageInstallerTests {
         #expect(Self.command(sessionStart[0]) == "/usr/local/bin/mine.sh")
         #expect(Self.command(sessionStart[1])?.contains(CodexPackageInstaller.ownedCommandFragment) == true)
 
-        #expect(installed.groups(event: "PostToolUse").count == 1)
+        let completion = installed.groups(event: "PostToolUse")
+        #expect(completion.count == 2)
+        #expect(Self.command(completion[0]) == "/usr/local/bin/audit.sh")
+        #expect(Self.command(completion[1])?.contains(CodexPackageInstaller.ownedCommandFragment) == true)
         let data = try #require(home.hooksData())
         let document = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let hooks = try #require(document["hooks"] as? [String: Any])

@@ -62,6 +62,8 @@ package struct IPCBuiltInMethodIndex: Sendable {
             IPCLayoutMethodDescriptors.drawerToggleEntry.erased,
             IPCEventMethodDescriptors.eventsSubscribeEntry.erased,
             IPCEventMethodDescriptors.eventsUnsubscribeEntry.erased,
+            IPCNativeRequestMethodDescriptors.requestAskEntry.erased,
+            IPCNativeRequestMethodDescriptors.sessionEventEntry.erased,
             IPCLayoutMethodDescriptors.paneCloseEntry.erased,
             IPCPaneContextMethodDescriptors.messageSendEntry.erased,
             IPCPaneContextMethodDescriptors.messageAskEntry.erased,

@@ -87,6 +87,15 @@ enum PaneContextPopoverHostActions {
                 // fire-and-forget: Input capture retains and drains the producer with this opening.
                 _ = bindings.inputs.forwardBodyGeometry(
                     geometry, row: row, for: handle.key, opening: handle.opening.epoch)
+            },
+            submitNativeRequest: { id, draft in
+                guard isCurrentOpening() else { return }
+                start(
+                    onCompleted: onActionCompleted, onStarted: onActionTaskStarted,
+                    presentation: presentationObservation
+                ) {
+                    await bindings.submitNativeRequest(id: id, draft: draft)
+                }
             })
     }
 

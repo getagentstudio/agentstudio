@@ -140,7 +140,7 @@ struct ClaudeCodePackageInstallerTests {
         }
     }
 
-    @Test("every installed Claude lifecycle and report-only permission hook is async with its existing timeout")
+    @Test("Claude reporting hooks stay async; only PermissionRequest waits for the human answer policy")
     func ownedHooksAreAsync() throws {
         let fixture = try ClaudeCodePackageFixture.make()
         defer { fixture.tearDown() }
@@ -148,6 +148,21 @@ struct ClaudeCodePackageInstallerTests {
         for event in ClaudeCodeHookEvent.allCases {
             let groups = try fixture.hookGroups(for: event.rawValue)
             let fields = try #require(Self.ownedHandler(groups))
+            Self.expectExecutionPolicy(fields, event: event)
+        }
+        let permissionTimeout = ProviderNativeHookPolicy.claudePermissionHandlerTimeoutSeconds
+        #expect(permissionTimeout == 67)
+        let nativeWork: Duration =
+            CLIPolicy.hookCallLimit + ProviderNativeHookPolicy.humanAnswerWait
+            + ProviderNativeHookPolicy.askTransportMargin
+        #expect(Duration.seconds(permissionTimeout) > nativeWork)
+    }
+
+    private static func expectExecutionPolicy(_ fields: [String: JSONValue], event: ClaudeCodeHookEvent) {
+        if event == .permissionRequest {
+            #expect(fields["async"] == .bool(false))
+            #expect(fields["timeout"] == .number(ProviderNativeHookPolicy.claudePermissionHandlerTimeoutSeconds))
+        } else {
             #expect(fields["async"] == .bool(true))
             #expect(fields["timeout"] == .number(ClaudeCodePackageInstallation.hookTimeoutSeconds))
         }
@@ -200,8 +215,7 @@ struct ClaudeCodePackageInstallerTests {
                     "\"\(fixture.configurationDirectory.appending(path: "agentstudio/agentstudio-claude-hook.sh").path)\" \(event.rawValue)"
                 ])
             let handler = try #require(Self.ownedHandler(groups))
-            #expect(handler["async"] == .bool(true))
-            #expect(handler["timeout"] == .number(ClaudeCodePackageInstallation.hookTimeoutSeconds))
+            Self.expectExecutionPolicy(handler, event: event)
         }
         let fields = try fixture.settingsFields()
         #expect(fields["model"] == .string("user-model"))

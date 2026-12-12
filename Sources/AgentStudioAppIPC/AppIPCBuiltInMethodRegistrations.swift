@@ -38,6 +38,7 @@ package enum AppIPCBuiltInMethodRegistrations {
             + presentationAndEventRegistrations(inputs: inputs)
             + sessionRegistrations(inputs: inputs)
             + paneContextRegistrations(inputs: inputs)
+            + nativeRequestRegistrations(inputs: inputs)
             + actionControlRegistrations(inputs: inputs)).sorted {
                 $0.descriptor.metadata.name < $1.descriptor.metadata.name
             }

@@ -101,6 +101,9 @@ struct WorkspaceLocalMigrationTests {
         }
         let expectedTableNames: Set<String> = [
             "local_workspace_cursor",
+            "native_request_connection",
+            "native_request",
+            "native_request_revision",
             "local_tab_cursor",
             "local_arrangement_cursor",
             "local_drawer_cursor",

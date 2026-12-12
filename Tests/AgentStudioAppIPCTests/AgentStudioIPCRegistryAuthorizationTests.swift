@@ -25,8 +25,8 @@ struct AgentStudioIPCRegistryAuthorizationTests {
             registrations: fixture.registrations(), recognizedCommands: [], channel: .debug)
         let names = registry.capabilities.methods.map(\.name)
 
-        #expect(names.count == 65)
-        #expect(Set(names).count == 65)
+        #expect(names.count == 67)
+        #expect(Set(names).count == 67)
         #expect(registry.registration(named: "system.capabilities") != nil)
         #expect(registry.registration(named: "pane.snapshot") != nil)
         #expect(registry.registration(named: "permission.request") == nil)
@@ -48,6 +48,7 @@ struct AgentStudioIPCRegistryAuthorizationTests {
                 == Set([
                     "actions.run", "actions.status", "auth.claimLocalSession", "auth.login", "auth.status",
                     "events.subscribe", "events.unsubscribe", "pane.restore", "pane.start",
+                    "native.session.event", "native.request.ask",
                     "session.event", "session.query", "session.refusal", "session.status",
                     "system.capabilities", "system.identify", "system.ping", "system.version",
                     "drawer.addPane", "drawer.browse", "pane.close", "pane.current", "pane.list", "pane.snapshot",

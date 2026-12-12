@@ -230,7 +230,7 @@ struct CodexHookInvocationTests {
         // Arrange
         let recorder = DeliveryRecorder()
         let props = try Self.props(
-            eventName: "PostToolUse", environment: Self.paneEnvironment, recorder: recorder)
+            eventName: "PreCompact", environment: Self.paneEnvironment, recorder: recorder)
 
         // Act
         let status = ProviderHookInvocation.runCodexHook(props)

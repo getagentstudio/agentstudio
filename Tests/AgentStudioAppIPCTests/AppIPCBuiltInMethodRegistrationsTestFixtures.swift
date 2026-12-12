@@ -68,7 +68,8 @@ struct BuiltInMethodRegistrationsFixture {
         sessionsPort: (any AppIPCSessionsPort)? = nil,
         eventBroker: IPCEventBroker = IPCEventBroker(),
         paneClaimAdmission: AppIPCPaneClaimAdmission = .init(membershipRefusal: { _ in .appUnavailable }),
-        paneContextPort: any AppIPCPaneContextPort = UnavailableAppIPCPaneContextPort()
+        paneContextPort: any AppIPCPaneContextPort = UnavailableAppIPCPaneContextPort(),
+        nativeRequestsPort: any AppIPCNativeRequestsPort = UnavailableAppIPCNativeRequestsPort()
     ) throws -> [AnyAppIPCMethodRegistration] {
         try AppIPCBuiltInMethodRegistrations.make(
             inputs: AppIPCBuiltInRegistrationInputs(
@@ -92,7 +93,8 @@ struct BuiltInMethodRegistrationsFixture {
                     permissionApprovalPort: FakePermissionApprovalPort(),
                     ownPaneScopePort: StaticOwnPaneScopePort(),
                     agentAuthorizationTelemetry: RecordingAgentAuthorizationTelemetry(),
-                    paneContextPort: paneContextPort, paneClaimAdmission: paneClaimAdmission
+                    paneContextPort: paneContextPort, paneClaimAdmission: paneClaimAdmission,
+                    nativeRequestsPort: nativeRequestsPort
                 ),
                 eventBroker: eventBroker
             )

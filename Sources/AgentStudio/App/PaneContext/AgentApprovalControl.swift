@@ -35,7 +35,9 @@ enum AgentApprovalControl: String {
     }
 
     static func toolbarActionSpec() -> ActionSpec {
-        ActionSpec(label: "Approvals", helpText: "Review approvals and active grants", icon: .system(.checkmarkShield))
+        ActionSpec(
+            label: "Requests", helpText: "Review agent questions, approvals and active grants",
+            icon: .system(.checkmarkShield))
     }
 
     static func review(

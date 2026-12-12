@@ -276,6 +276,9 @@ package struct AgentStudioAppIPCPorts: Sendable {
     package let ownPaneScopePort: any AppIPCOwnPaneScopePort
     package let agentAuthorizationTelemetry: any AppIPCAgentAuthorizationTelemetry
     package let actionControlPort: (any AppIPCActionControlPort)?
+    /// Defaults to unavailable, which refuses every native report and ask. App
+    /// boot injects the live port.
+    package let nativeRequestsPort: any AppIPCNativeRequestsPort
 
     package init(
         queryPort: any AppIPCQueryPort,
@@ -292,7 +295,8 @@ package struct AgentStudioAppIPCPorts: Sendable {
         agentAuthorizationTelemetry: any AppIPCAgentAuthorizationTelemetry,
         paneContextPort: any AppIPCPaneContextPort = UnavailableAppIPCPaneContextPort(),
         paneClaimAdmission: AppIPCPaneClaimAdmission = .init(membershipRefusal: { _ in .appUnavailable }),
-        actionControlPort: (any AppIPCActionControlPort)? = nil
+        actionControlPort: (any AppIPCActionControlPort)? = nil,
+        nativeRequestsPort: any AppIPCNativeRequestsPort = UnavailableAppIPCNativeRequestsPort()
     ) {
         self.queryPort = queryPort
         self.layoutPort = layoutPort
@@ -309,6 +313,7 @@ package struct AgentStudioAppIPCPorts: Sendable {
         self.ownPaneScopePort = ownPaneScopePort
         self.agentAuthorizationTelemetry = agentAuthorizationTelemetry
         self.actionControlPort = actionControlPort
+        self.nativeRequestsPort = nativeRequestsPort
     }
 }
 

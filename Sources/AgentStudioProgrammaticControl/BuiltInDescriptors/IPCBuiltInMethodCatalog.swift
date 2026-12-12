@@ -11,6 +11,7 @@ package struct IPCBuiltInMethodCatalog: Sendable {
     package let sessions: IPCSessionMethodDescriptors
     package let actionControl: IPCActionControlMethodDescriptors
     package let paneContext: IPCPaneContextMethodDescriptors
+    package let nativeRequests: IPCNativeRequestMethodDescriptors
     package let descriptorRepresentations: [any IPCMethodDescriptorRepresentation]
     package let erasedDescriptors: [IPCAnyMethodDescriptor]
 
@@ -27,6 +28,7 @@ package struct IPCBuiltInMethodCatalog: Sendable {
         sessions = try IPCSessionMethodDescriptors(representations: byName)
         actionControl = try IPCActionControlMethodDescriptors(representations: byName)
         paneContext = try IPCPaneContextMethodDescriptors(representations: byName)
+        nativeRequests = try IPCNativeRequestMethodDescriptors(representations: byName)
         self.descriptorRepresentations = descriptorRepresentations
         erasedDescriptors = descriptorRepresentations.map(\.erasedDescriptor)
     }

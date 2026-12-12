@@ -131,6 +131,7 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
     package let badge: String?
     package let count: Int
     package let timing: Timing
+    package var nativeRequests: [NativeRequestRowModel] = []
 
     package static let empty = Self(
         requests: [], requestByID: [:], firstTargetPaneId: nil, grants: [], grantByID: [:], resolved: [],
@@ -186,12 +187,13 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
         }
         let selections: [Selection] =
             requests.map { .request($0.id) } + grants.map { .grant($0.id) } + resolved.map { .resolved($0.id) }
-        let count = requests.count + grants.count
+        let count = requests.count + grants.count + snapshot.nativeRequests.count
         let grantBadge = snapshot.activeGrants
             .map { $0.expiresAt.timeIntervalSince($0.grantedAt) }
             .max()
             .map { grantDurationLabels(for: $0).short }
-        let badge = requests.isEmpty ? grantBadge : String(requests.count)
+        let pendingCount = requests.count + snapshot.nativeRequests.count
+        let badge = pendingCount == 0 ? grantBadge : String(pendingCount)
         let firstPane = requests.first?.actions.first?.targetPaneId ?? resolved.first?.targetPaneId
         return .init(
             requests: requests, requestByID: Dictionary(uniqueKeysWithValues: requests.map { ($0.id, $0) }),
@@ -200,7 +202,8 @@ package struct ApprovalsPopoverModel: Sendable, Equatable {
             resolvedByID: Dictionary(uniqueKeysWithValues: resolved.map { ($0.id, $0) }),
             orderedSelections: selections, orderedSelectionSet: Set(selections),
             keyboardItems: selections.map { SelectablePopoverKeyboardItem(id: $0) },
-            hasContent: !selections.isEmpty, badge: badge, count: count, timing: .init(deadlines: deadlines, ages: ages)
+            hasContent: !selections.isEmpty || !snapshot.nativeRequests.isEmpty, badge: badge, count: count,
+            timing: .init(deadlines: deadlines, ages: ages), nativeRequests: snapshot.nativeRequests
         )
     }
 

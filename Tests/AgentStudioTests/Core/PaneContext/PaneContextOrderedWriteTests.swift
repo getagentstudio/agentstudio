@@ -8,6 +8,93 @@ import Testing
 
 @Suite("Pane context ordered writes")
 struct PaneContextOrderedWriteTests {
+    enum EndedLineScenario: CaseIterable, Sendable {
+        case ownedLine, paneOverlay, otherEndedSession, activeReplacement
+    }
+
+    @Test(
+        "an ended session clears only its own retained line without an active binding",
+        arguments: EndedLineScenario.allCases)
+    func endedSessionClearPreservesOwnership(scenario: EndedLineScenario) async throws {
+        try await withPaneContextService { fixture, service in
+            // Arrange
+            let epoch = try await fixture.epoch(service, stream: .line)
+            try #require(await service.setLine(fixture.line("old activity", epoch: epoch, counter: 2)) == .applied)
+            let replacement = AgentMessageSender.session(
+                provider: try BridgeAgentProviderName("claude-code"),
+                sessionRef: try BridgeAgentSessionRef("replacement-line-owner"), bindingGeneration: UUIDv7.generate())
+            if scenario == .paneOverlay || scenario == .otherEndedSession {
+                let writer: AgentMessageSender = scenario == .paneOverlay ? .pane(fixture.paneId) : replacement
+                if scenario == .otherEndedSession { try await fixture.bind(writer) }
+                let overlayEpoch = try await fixture.epoch(service, stream: .line, writer: writer)
+                let overlay = PaneLineWriteRequest(
+                    paneId: fixture.paneId, writer: writer, line: .init(summary: "different writer", refs: []),
+                    writeNumber: .init(epoch: overlayEpoch, counter: 1))
+                try #require(await service.setLine(overlay) == .applied)
+            }
+            try await fixture.databasePool.write { database in
+                try database.execute(
+                    sql: "DELETE FROM test_pane_context_binding WHERE pane_id = ?",
+                    arguments: [fixture.paneId.uuidString])
+            }
+            if scenario == .activeReplacement { try await fixture.bind(replacement) }
+            let before = try await fixture.detail(service).agentLine
+
+            // Act / Assert: retirement never authorizes fresh text.
+            #expect(
+                await service.setLine(fixture.line("late text", epoch: epoch, counter: 3)) == .stale(.writerReplaced))
+            let cleared = await service.setLine(fixture.line(nil, epoch: epoch, counter: 3))
+            if scenario == .ownedLine {
+                #expect(cleared == .applied)
+                #expect(try await fixture.detail(service).agentLine == nil)
+            } else {
+                #expect(cleared == .stale(.writerReplaced))
+                #expect(try await fixture.detail(service).agentLine == before)
+            }
+        }
+    }
+
+    @Test("an ended session's owned clear still requires a newer write number")
+    func endedSessionClearKeepsOrdering() async throws {
+        try await withPaneContextService { fixture, service in
+            let epoch = try await fixture.epoch(service, stream: .line)
+            try #require(await service.setLine(fixture.line("retained", epoch: epoch, counter: 2)) == .applied)
+            try await fixture.databasePool.write { database in
+                try database.execute(
+                    sql: "DELETE FROM test_pane_context_binding WHERE pane_id = ?",
+                    arguments: [fixture.paneId.uuidString])
+            }
+            #expect(
+                await service.setLine(fixture.line(nil, epoch: epoch, counter: 2))
+                    == .stale(.lastAccepted(.init(epoch: epoch, counter: 2))))
+            #expect(try await fixture.detail(service).agentLine?.summary == "retained")
+            #expect(await service.setLine(fixture.line(nil, epoch: epoch, counter: 3)) == .applied)
+            #expect(try await fixture.detail(service).agentLine == nil)
+        }
+    }
+
+    @Test("a replacement binding committed during an ended-session clear keeps the line")
+    func endedSessionClearRechecksBindingInsideCommit() async throws {
+        try await withPaneContextService { fixture, service in
+            let epoch = try await fixture.epoch(service, stream: .line)
+            try #require(await service.setLine(fixture.line("retained", epoch: epoch, counter: 1)) == .applied)
+            try await fixture.databasePool.write { database in
+                try database.execute(
+                    sql: "DELETE FROM test_pane_context_binding WHERE pane_id = ?",
+                    arguments: [fixture.paneId.uuidString])
+            }
+            let replacement = AgentMessageSender.session(
+                provider: try BridgeAgentProviderName("codex"),
+                sessionRef: try BridgeAgentSessionRef("replacement-during-clear"), bindingGeneration: UUIDv7.generate())
+            let result = try await withHeldPaneContextWrite(
+                fixture: fixture, name: "ended-session clear awaiting its atomic binding check",
+                operation: { await service.setLine(fixture.line(nil, epoch: epoch, counter: 2)) },
+                whileHeld: { try await fixture.bind(replacement) })
+            #expect(result == .stale(.writerReplaced))
+            #expect(try await fixture.detail(service).agentLine?.summary == "retained")
+        }
+    }
+
     @Test("The full UInt64 counter is retained exactly across restart")
     func fullWidthCounterRoundTrip() async throws {
         try await withPaneContextService { fixture, service in

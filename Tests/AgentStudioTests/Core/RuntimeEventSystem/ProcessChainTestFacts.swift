@@ -35,6 +35,8 @@ final class ScriptedChainFacts: ProcessChainFactsReading {
 
     var totalReads: Int { state.withLock { $0.totalReads } }
 
+    func reads(of pid: Int32) -> Int { state.withLock { $0.readsByPID[pid, default: 0] } }
+
     func pidVersion(of pid: Int32) -> UInt32? {
         state.withLock {
             $0.totalReads += 1
